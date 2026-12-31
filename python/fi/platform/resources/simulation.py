@@ -128,19 +128,19 @@ async def _apoll(read: Callable[[], Any], done: Callable[[Any], bool], what: str
         await asyncio.sleep(poll_interval)
 
 
-class RlRunPolicy(TypedDict):
+class _RlPolicyRequired(TypedDict):
+    base_url: str
+    api_key: str
+
+
+class RlRunPolicy(_RlPolicyRequired, total=False):
     """Trainer OpenAI-compatible endpoint passed to RL runs (server refuses extra keys)."""
 
-    base_url: str
-    api_key: str
+    url_mode: Literal["header", "path"]
+    model: str
 
 
-class _RlEvalPolicyRequired(TypedDict):
-    base_url: str
-    api_key: str
-
-
-class RlEvalPolicy(_RlEvalPolicyRequired, total=False):
+class RlEvalPolicy(_RlPolicyRequired, total=False):
     """Trainer endpoint passed to RL evaluations; ``model`` is required in ``policy_only`` mode and omitted in ``hosted_agent`` mode."""
 
     model: str
@@ -161,6 +161,8 @@ class _RlEvaluationsResource(SimulationRlEvaluationsResource):
         env_name: str | None | NotGiven = NOT_GIVEN,
         trials: int | None | NotGiven = NOT_GIVEN,
         agent_prompt: str | None | NotGiven = NOT_GIVEN,
+        harness: Dict[str, Any] | None | NotGiven = NOT_GIVEN,
+        training_run: str | None | NotGiven = NOT_GIVEN,
         idempotency_key: str | None = None,
         extra_query: Dict[str, Any] | None = None,
         extra_body: Dict[str, Any] | None = None,
@@ -174,6 +176,8 @@ class _RlEvaluationsResource(SimulationRlEvaluationsResource):
                 env_name=NOT_GIVEN if env_name is None else env_name,
                 trials=NOT_GIVEN if trials is None else trials,
                 agent_prompt=NOT_GIVEN if agent_prompt is None else agent_prompt,
+                harness=NOT_GIVEN if harness is None else harness,
+                training_run=NOT_GIVEN if training_run is None else training_run,
                 idempotency_key=idempotency_key,
                 extra_query=extra_query,
                 extra_body=extra_body,
@@ -208,6 +212,11 @@ class _RlRunsResource(SimulationRlRunsResource):
         lock_id: str | None | NotGiven = NOT_GIVEN,
         release_digest: str | None | NotGiven = NOT_GIVEN,
         parallelism: int | None | NotGiven = NOT_GIVEN,
+        harness: Dict[str, Any] | None | NotGiven = NOT_GIVEN,
+        training_run: str | None | NotGiven = NOT_GIVEN,
+        round: int | None | NotGiven = NOT_GIVEN,
+        checkpoint: str | None | NotGiven = NOT_GIVEN,
+        max_credits: float | None | NotGiven = NOT_GIVEN,
         idempotency_key: str | None = None,
         extra_query: Dict[str, Any] | None = None,
         extra_body: Dict[str, Any] | None = None,
@@ -221,6 +230,11 @@ class _RlRunsResource(SimulationRlRunsResource):
             lock_id=NOT_GIVEN if lock_id is None else lock_id,
             release_digest=NOT_GIVEN if release_digest is None else release_digest,
             parallelism=NOT_GIVEN if parallelism is None else parallelism,
+            harness=NOT_GIVEN if harness is None else harness,
+            training_run=NOT_GIVEN if training_run is None else training_run,
+            round=NOT_GIVEN if round is None else round,
+            checkpoint=NOT_GIVEN if checkpoint is None else checkpoint,
+            max_credits=NOT_GIVEN if max_credits is None else max_credits,
             idempotency_key=idempotency_key,
             extra_query=extra_query,
             extra_body=extra_body,
@@ -246,6 +260,8 @@ class _AsyncRlEvaluationsResource(AsyncSimulationRlEvaluationsResource):
         env_name: str | None | NotGiven = NOT_GIVEN,
         trials: int | None | NotGiven = NOT_GIVEN,
         agent_prompt: str | None | NotGiven = NOT_GIVEN,
+        harness: Dict[str, Any] | None | NotGiven = NOT_GIVEN,
+        training_run: str | None | NotGiven = NOT_GIVEN,
         idempotency_key: str | None = None,
         extra_query: Dict[str, Any] | None = None,
         extra_body: Dict[str, Any] | None = None,
@@ -259,6 +275,8 @@ class _AsyncRlEvaluationsResource(AsyncSimulationRlEvaluationsResource):
                 env_name=NOT_GIVEN if env_name is None else env_name,
                 trials=NOT_GIVEN if trials is None else trials,
                 agent_prompt=NOT_GIVEN if agent_prompt is None else agent_prompt,
+                harness=NOT_GIVEN if harness is None else harness,
+                training_run=NOT_GIVEN if training_run is None else training_run,
                 idempotency_key=idempotency_key,
                 extra_query=extra_query,
                 extra_body=extra_body,
@@ -293,6 +311,11 @@ class _AsyncRlRunsResource(AsyncSimulationRlRunsResource):
         lock_id: str | None | NotGiven = NOT_GIVEN,
         release_digest: str | None | NotGiven = NOT_GIVEN,
         parallelism: int | None | NotGiven = NOT_GIVEN,
+        harness: Dict[str, Any] | None | NotGiven = NOT_GIVEN,
+        training_run: str | None | NotGiven = NOT_GIVEN,
+        round: int | None | NotGiven = NOT_GIVEN,
+        checkpoint: str | None | NotGiven = NOT_GIVEN,
+        max_credits: float | None | NotGiven = NOT_GIVEN,
         idempotency_key: str | None = None,
         extra_query: Dict[str, Any] | None = None,
         extra_body: Dict[str, Any] | None = None,
@@ -306,6 +329,11 @@ class _AsyncRlRunsResource(AsyncSimulationRlRunsResource):
             lock_id=NOT_GIVEN if lock_id is None else lock_id,
             release_digest=NOT_GIVEN if release_digest is None else release_digest,
             parallelism=NOT_GIVEN if parallelism is None else parallelism,
+            harness=NOT_GIVEN if harness is None else harness,
+            training_run=NOT_GIVEN if training_run is None else training_run,
+            round=NOT_GIVEN if round is None else round,
+            checkpoint=NOT_GIVEN if checkpoint is None else checkpoint,
+            max_credits=NOT_GIVEN if max_credits is None else max_credits,
             idempotency_key=idempotency_key,
             extra_query=extra_query,
             extra_body=extra_body,

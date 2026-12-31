@@ -168,6 +168,46 @@ CASES = [
         201,
     ),
     (
+        lambda c: c.simulation.rl.runs.create(
+            policy=POLICY, harness={"kind": "react"}, training_run="tr-1", round=2, checkpoint="ckpt-1", max_credits=5.5
+        ),
+        "POST",
+        RL + "runs/",
+        {"policy": POLICY, "harness": {"kind": "react"}, "training_run": "tr-1", "round": 2, "checkpoint": "ckpt-1", "max_credits": 5.5},
+        {},
+        201,
+    ),
+    (
+        lambda c: c.simulation.rl.runs.create(
+            policy=POLICY, harness=None, training_run=None, round=None, checkpoint=None, max_credits=None
+        ),
+        "POST",
+        RL + "runs/",
+        {"policy": POLICY},
+        {},
+        201,
+    ),
+    (
+        lambda c: c.simulation.rl.evaluations.create(
+            checkpoint_id="ckpt-1", mode="hosted_agent", policy=POLICY, harness={"kind": "react"}, training_run="tr-1"
+        ),
+        "POST",
+        RL + "evaluations/",
+        {"checkpoint_id": "ckpt-1", "mode": "hosted_agent", "policy": POLICY, "harness": {"kind": "react"}, "training_run": "tr-1"},
+        {},
+        202,
+    ),
+    (
+        lambda c: c.simulation.rl.evaluations.create(
+            checkpoint_id="ckpt-1", mode="hosted_agent", policy=POLICY, harness=None, training_run=None
+        ),
+        "POST",
+        RL + "evaluations/",
+        {"checkpoint_id": "ckpt-1", "mode": "hosted_agent", "policy": POLICY},
+        {},
+        202,
+    ),
+    (
         lambda c: c.simulation.rl.runs.create(policy=POLICY, lock_id=None, release_digest=None, parallelism=None),
         "POST",
         RL + "runs/",
@@ -289,6 +329,21 @@ def test_rl_create_operations_send_idempotency_key():
     assert sent[3].headers["Idempotency-Key"] == "run-key-1"
 
 
+def test_rl_wrappers_accept_every_generated_argument():
+    import inspect
+
+    from fi.platform.resources import base
+
+    async_client = _async_client([])
+    for rl, generated in (
+        (_client([]).simulation.rl, (base.SimulationRlRunsResource, base.SimulationRlEvaluationsResource)),
+        (async_client.simulation.rl, (base.AsyncSimulationRlRunsResource, base.AsyncSimulationRlEvaluationsResource)),
+    ):
+        for resource, parent in zip((rl.runs, rl.evaluations), generated):
+            expected = set(inspect.signature(parent.create).parameters) - {"self"}
+            assert set(inspect.signature(resource.create).parameters) == expected
+
+
 def test_rl_evaluations_wrapper_preserves_signature_and_omits_explicit_none():
     import inspect
 
@@ -327,7 +382,7 @@ def test_rl_evaluations_wrapper_preserves_signature_and_omits_explicit_none():
     from fi.platform.resources.simulation import RlEvalPolicy, RlRunPolicy
 
     assert RlRunPolicy.__required_keys__ == frozenset({"base_url", "api_key"})
-    assert RlRunPolicy.__optional_keys__ == frozenset()
+    assert RlRunPolicy.__optional_keys__ == frozenset({"url_mode", "model"})
     assert RlEvalPolicy.__required_keys__ == frozenset({"base_url", "api_key"})
     assert RlEvalPolicy.__optional_keys__ == frozenset({"model"})
 
