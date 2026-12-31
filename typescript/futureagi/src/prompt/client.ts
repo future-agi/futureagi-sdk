@@ -10,6 +10,7 @@ import { handwrittenUserAgent } from '../api/user-agent';
 import { HttpMethod, RequestConfig } from '../api/types';
 import { Routes } from '../utils/routes';
 import { ModelConfig, PromptTemplate, MessageBase, Variables } from './types';
+import { CompilablePromptTemplate, compileMessages, withCompile } from './compile';
 import { PromptLabels, findVersionEntry, setDefaultVersion as labelsSetDefaultVersion, getTemplateLabels as labelsGetTemplateLabels, assignLabelToTemplateVersion as labelsAssign, removeLabelFromTemplateVersion as labelsRemove } from './labels';
 import {
   InvalidAuthError,
@@ -103,7 +104,7 @@ class PromptResponseHandler extends ResponseHandler<
     });
   }
 
-  private static _toPromptTemplate(data: Record<string, any>): PromptTemplate {
+  private static _toPromptTemplate(data: Record<string, any>): CompilablePromptTemplate {
     const promptConfigRaw = data.prompt_config;
     let modelConfiguration: ModelConfig | undefined;
     let messages: MessageBase[] = [];
@@ -114,7 +115,7 @@ class PromptResponseHandler extends ResponseHandler<
       messages = pc.messages || [];
     }
 
-    const template = new PromptTemplate({
+    const template = new CompilablePromptTemplate({
       id: data.id,
       name: data.name,
       description: data.description ?? '',
@@ -182,6 +183,14 @@ class PromptResponseHandler extends ResponseHandler<
     return data;
   }
 
+  /** The name that a lookup asked for: the server's answer does not say it. */
+  private static _requestedName(response: AxiosResponse): string {
+    const { params, url = '' } = response.config ?? {};
+    if (typeof params?.name === 'string' && params.name) return params.name;
+    const inUrl = /[?&]name=([^&]+)/.exec(url)?.[1];
+    return inUrl ? decodeURIComponent(inUrl) : 'unknown';
+  }
+
   public static _handleError(response: AxiosResponse): never {
     // Optional debug output
     if (process.env.FI_SDK_DEBUG === '1' || process.env.FI_SDK_DEBUG === 'true') {
@@ -194,11 +203,7 @@ class PromptResponseHandler extends ResponseHandler<
       throw authError(response);
     }
     if (response.status === 404) {
-      // Attempt to parse the template name from query string if present
-      const url = response.config.url ?? '';
-      const match = url.match(/name=([^&]+)/);
-      const name = match ? decodeURIComponent(match[1]) : 'unknown';
-      throw new TemplateNotFound(name);
+      throw new TemplateNotFound(this._requestedName(response));
     }
     if (response.status === 400) {
       const detail = response.data ?? {};
@@ -217,7 +222,7 @@ class PromptResponseHandler extends ResponseHandler<
           .filter((value): value is string => typeof value === 'string')
           .join(' ');
         if (text.includes(TEMPLATE_NOT_FOUND_TEXT)) {
-          throw new TemplateNotFound('unknown');
+          throw new TemplateNotFound(this._requestedName(response));
         }
       }
 
@@ -526,7 +531,7 @@ export class Prompt extends APIKeyAuth {
   }
 
   /**
-   * Fetch a template by its exact name.
+   * Fetch a template by its exact name. `compile(variables)` on it fills in the variables, as `Prompt.compile` does.
    *
    * With a version or a label, that version is fetched, and an `SDKException` is raised when it does not exist. With
    * neither, the version with the 'production' label is fetched. When no version has that label, the server chooses: the
@@ -554,17 +559,17 @@ export class Prompt extends APIKeyAuth {
       PromptOpenOptions & {
         fallback?: PromptTemplate;
       } = {},
-  ): Promise<PromptTemplate> {
+  ): Promise<CompilablePromptTemplate> {
     const client = new APIKeyAuth({ ...options, userAgent: options.userAgent ?? handwrittenUserAgent() });
     try {
-      return await lookupTemplateByName(client, name, {
+      return withCompile(await lookupTemplateByName(client, name, {
         label,
         version,
         environment,
         fallbackSelector,
         fallbackChain,
         allowDefaultFallback,
-      });
+      }));
     } catch (err) {
       if (fallback && templateMissing(err)) {
         // eslint-disable-next-line no-console
@@ -572,7 +577,7 @@ export class Prompt extends APIKeyAuth {
           `[futureagi] Prompt template '${name}' was not found (${err instanceof Error ? err.message : String(err)}); ` +
             'using the fallback template passed by the caller.',
         );
-        return fallback;
+        return withCompile(fallback);
       }
       throw err;
     } finally {
@@ -730,7 +735,7 @@ export class Prompt extends APIKeyAuth {
           method: HttpMethod.POST,
           url: `${this.baseUrl}/${Routes.create_template}`,
           json: jsonPayload,
-          timeout: 60000, // 60 second timeout for create operations
+          timeout: this._timeoutOfAtLeast(60_000),
         } as RequestConfig,
         PromptResponseHandler,
       );
@@ -794,7 +799,7 @@ export class Prompt extends APIKeyAuth {
         method: HttpMethod.POST,
         url,
         json: body,
-        timeout: 60000, // 60 second timeout for create operations
+        timeout: this._timeoutOfAtLeast(60_000),
       } as RequestConfig,
       PromptResponseHandler,
     );
@@ -825,7 +830,7 @@ export class Prompt extends APIKeyAuth {
           method: HttpMethod.GET,
           url: `${this.baseUrl}/${Routes.get_template_version_history}`,
           params: { template_id: this.template.id, page },
-          timeout: 60000, // 60 second timeout for history operations
+          timeout: this._timeoutOfAtLeast(60_000),
         } as RequestConfig,
       )) as AxiosResponse;
       const data = (res.data ?? res) as any;
@@ -851,7 +856,7 @@ export class Prompt extends APIKeyAuth {
       this.baseUrl,
       String(this.template.id),
       String(this.template.version),
-      60000, // same 60 second timeout the history read always had; the client default is far shorter
+      this._timeoutOfAtLeast(60_000),
     );
     return entry?.is_draft === true;
   }
@@ -906,7 +911,7 @@ export class Prompt extends APIKeyAuth {
         method: HttpMethod.POST,
         url: `${this.baseUrl}/${Routes.run_template.replace('{template_id}', this.template.id)}`,
         json: body,
-        timeout: 60000, // 60 second timeout for save operations
+        timeout: this._timeoutOfAtLeast(60_000),
       } as RequestConfig,
       SimpleJsonResponseHandler,
     );
@@ -932,7 +937,7 @@ export class Prompt extends APIKeyAuth {
         method: HttpMethod.POST,
         url: `${this.baseUrl}/${Routes.commit_template.replace('{template_id}', this.template.id)}`,
         json: body,
-        timeout: 60000, // 60 second timeout for commit operations
+        timeout: this._timeoutOfAtLeast(60_000),
       } as RequestConfig,
       SimpleJsonResponseHandler,
     );
@@ -1046,7 +1051,7 @@ export class Prompt extends APIKeyAuth {
       {
         method: HttpMethod.DELETE,
         url: `${this.baseUrl}/${Routes.delete_template.replace('{template_id}', this.template.id)}`,
-        timeout: 60000, // 60 second timeout for delete operations
+        timeout: this._timeoutOfAtLeast(60_000),
       } as RequestConfig,
     );
 
@@ -1142,75 +1147,7 @@ export class Prompt extends APIKeyAuth {
       throw new SDKException('Template must be loaded before compilation.');
     }
 
-    const substitute = (text: string): string =>
-      text.replace(/\{\{([^{}]+)\}\}/g, (written, inner: string) => {
-        const name = inner.trim();
-        if (Object.prototype.hasOwnProperty.call(variables, name)) return String((variables as any)[name]);
-        // The name of a variable without a value has no blanks around it, so that a later step finds `{{name}}`.
-        return /^\w+$/.test(name) ? `{{${name}}}` : written;
-      });
-
-    const isPlainTextBlock = (part: any): boolean => {
-      if (!part || typeof part !== 'object' || Array.isArray(part)) return false;
-      if (part.type !== 'text' || typeof part.text !== 'string') return false;
-      return Object.keys(part).every((k) => k === 'type' || k === 'text');
-    };
-
-    const normalizeContent = (content: any): string | any[] => {
-      if (content === null || content === undefined) {
-        return '';
-      }
-      if (typeof content === 'string') {
-        return substitute(content);
-      }
-      if (Array.isArray(content)) {
-        if (plainText && content.every(isPlainTextBlock)) {
-          return content.map((part: any) => substitute(part.text)).join('');
-        }
-        return content.map((part: any) => {
-          if (part && typeof part === 'object' && !Array.isArray(part) && typeof part.text === 'string') {
-            return { ...part, text: substitute(part.text) };
-          }
-          if (typeof part === 'string') {
-            return substitute(part);
-          }
-          return part;
-        });
-      }
-      return substitute(String(content));
-    };
-
-    const isLeftOut = (role: string, content: string | any[]): boolean =>
-      plainText && role === 'system' && typeof content === 'string' && content.trim() === '';
-
-    const compiled: Array<{ role: string; content: string | any[] }> = [];
-    for (const msg of this.template.messages) {
-      // Placeholder message support: { type: 'placeholder', name: 'messagesVar' }
-      if ((msg as any).type === 'placeholder') {
-        const ph = msg as any;
-        const arr = (variables as any)?.[ph.name];
-        if (Array.isArray(arr)) {
-          for (const it of arr) {
-            const r = it.role;
-            const normalized = normalizeContent(it.content);
-            if (isLeftOut(r, normalized)) continue;
-            compiled.push({ role: r, content: normalized });
-          }
-          continue;
-        }
-        // if not provided, keep placeholder as-is
-        compiled.push({ role: 'placeholder', content: [{ type: 'text', text: ph.name }] });
-        continue;
-      }
-
-      const role: string = (msg as any).role;
-      const normalized = normalizeContent((msg as any).content);
-      if (isLeftOut(role, normalized)) {
-        continue;
-      }
-      compiled.push({ role, content: normalized });
-    }
-    return compiled;
+    return compileMessages(this.template.messages, variables, { plainText });
   }
 }
 

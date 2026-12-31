@@ -7,7 +7,7 @@ import {
   valueWarnings, written,
 } from "../eval-inputs";
 import { DatasetsResource } from "./base";
-import type { Evals, TraceScoreStatus } from "./evals";
+import type { Evals } from "./evals";
 
 export interface EvalRunParams {
   /** Dataset UUID or exact name. */
@@ -39,28 +39,51 @@ export interface EvalRunParams {
   passThreshold?: number;
 }
 
+/** The results of a row by evaluation name. */
 export interface EvalRowScore {
   rowId: string;
   rowIndex: number;
   scores: Record<string, number | null>;
   results: Record<string, unknown>;
+  /** Null without a verdict: `errors` has the reason, or is null when the evaluator skipped the row ("N/A"). */
   passed: Record<string, boolean | null>;
   errors: Record<string, string | null>;
 }
 
-export interface EvalRunSummary {
-  totalRows: number;
+/**
+ * - `completed`: every evaluation has a result for every row that it did not skip.
+ * - `partial`: some results are missing. `rows` has the others, and `error` says where one is missing.
+ * - `failed`: there is no result, and `error` says why.
+ * - `pending`: the run was not waited for, or had not ended when the time was over.
+ */
+export type EvalRunStatus = "completed" | "partial" | "failed" | "pending";
+
+/** How many rows passed, failed, have no result, and were skipped. Without rows, each number is 0. */
+export interface EvalRunCounts {
+  /** Judged as passed. */
   passed: number;
+  /** Judged as failed. */
   failed: number;
+  /** Not judged, because the evaluation broke or was stopped, or its result cannot be read. */
+  noResult: number;
+  /** Left out by the evaluator, with the result "N/A". */
+  skipped: number;
   pending: number;
-  passRate: number;
-  perEval: Record<string, {
-    passed: number;
-    failed: number;
-    pending: number;
-    averageScore: number | null;
-    passRate: number;
-  }>;
+  /**
+   * `passed` / (`passed` + `failed`), or null when nothing was judged. For a gate, count a missing result as not
+   * passed: `passed` / (`totalRows` - `skipped`).
+   */
+  passRate: number | null;
+}
+
+/**
+ * The counts of the rows. A row with several evaluations failed when one of them failed. Else it has no result when one
+ * of them has none, and it passed when the evaluations that did not skip it passed.
+ */
+export interface EvalRunSummary extends EvalRunCounts {
+  totalRows: number;
+  /** `averageScore` is the mean of the rows with a score. */
+  perEval: Record<string, EvalRunCounts & { averageScore: number | null }>;
 }
 
 export interface EvalRunResult {
@@ -68,10 +91,10 @@ export interface EvalRunResult {
   datasetName: string | null;
   evalNames: string[];
   userEvalIds: string[];
-  status: TraceScoreStatus;
+  status: EvalRunStatus;
   rows: EvalRowScore[];
   summary: EvalRunSummary;
-  /** Why there are no rows: the run failed, or it had not ended when the time was over. Else null. */
+  /** Why results are missing: the run failed, or had not ended when the time was over, or some rows have none. Else null. */
   error: string | null;
 }
 
@@ -425,14 +448,16 @@ async function failureReasons(datasets: DatasetsResource, datasetId: string, met
   }
 }
 
+/** The result in a cell. Without one it neither passed nor failed; `error` is null when the evaluator skipped the row. */
 function parseCell(cell: unknown, limit: number) {
   if (!isRecord(cell) || (cell.status != null && cell.status !== "pass")) {
-    return { score: null, result: null, passed: false, error: "Missing or errored evaluation cell" };
+    return { score: null, result: null, passed: null, error: "Missing or errored evaluation cell" };
   }
   const result = cell.cell_value;
   let value = isRecord(result) ? result.score : result;
   if (typeof value === "string") {
     let text = value.trim().toLowerCase();
+    if (text === "n/a") return { score: null, result, passed: null, error: null };
     const choice = /^\{\s*['"]score['"]\s*:\s*([^,]+),\s*['"]choices?['"]\s*:.*\}$/.exec(text);
     if (choice) text = choice[1];
     if (["passed", "pass", "true", "yes"].includes(text)) value = true;
@@ -443,22 +468,43 @@ function parseCell(cell: unknown, limit: number) {
   if (typeof value === "number" && value >= 0 && value <= 1) {
     return { score: value, result, passed: value >= limit, error: null };
   }
-  return { score: null, result: result ?? null, passed: false, error: "Unscorable evaluation result" };
+  return { score: null, result: result ?? null, passed: null, error: "Unscorable evaluation result" };
+}
+
+/** Counts the rows by what the evaluations `names` say about each of them. */
+function countRows(rows: EvalRowScore[], names: string[]): EvalRunCounts {
+  const counts = { passed: 0, failed: 0, noResult: 0, skipped: 0, pending: 0 };
+  for (const { passed, errors } of rows) {
+    if (names.some(name => passed[name] === false)) counts.failed++;
+    else if (names.some(name => errors[name] !== null)) counts.noResult++;
+    else if (names.some(name => passed[name])) counts.passed++;
+    else counts.skipped++;
+  }
+  const judged = counts.passed + counts.failed;
+  return { ...counts, passRate: judged ? Number((counts.passed / judged).toFixed(4)) : null };
 }
 
 function summarize(rows: EvalRowScore[], names: string[]): EvalRunSummary {
-  const totalRows = rows.length;
-  const ratio = (count: number) => totalRows ? Number((count / totalRows).toFixed(4)) : 0;
-  const passed = rows.filter(row => names.every(name => row.passed[name])).length;
   const perEval = Object.fromEntries(names.map(name => {
-    const count = rows.filter(row => row.passed[name]).length;
     const values = rows.map(row => row.scores[name]).filter((n): n is number => n != null);
-    return [name, {
-      passed: count, failed: totalRows - count, pending: 0, passRate: ratio(count),
-      averageScore: values.length ? Number((values.reduce((a, b) => a + b, 0) / values.length).toFixed(4)) : null,
-    }];
+    const averageScore = values.length ? Number((values.reduce((a, b) => a + b, 0) / values.length).toFixed(4)) : null;
+    return [name, { ...countRows(rows, [name]), averageScore }];
   }));
-  return { totalRows, passed, failed: totalRows - passed, pending: 0, passRate: ratio(passed), perEval };
+  return { totalRows: rows.length, ...countRows(rows, names), perEval };
+}
+
+/** The status of a run that has ended, and the text on the rows without a result. */
+function outcome(rows: EvalRowScore[], names: string[]): [EvalRunStatus, string | null] {
+  const missing = names.flatMap(name => {
+    const ids = rows.filter(row => row.errors[name] !== null).map(row => row.rowId);
+    const more = ids.length > 5 ? ` and ${ids.length - 5} more` : "";
+    return ids.length ? [`'${name}' for ${ids.length} of ${rows.length} rows (${ids.slice(0, 5).join(", ")}${more})`] : [];
+  });
+  if (!missing.length) return ["completed", null];
+  if (rows.some(row => names.some(name => row.passed[name] !== null))) {
+    return ["partial", `Some rows have no result: ${missing.join(", ")}. The others are in the result.`];
+  }
+  return ["failed", `No row has a result: ${missing.join(", ")}.`];
 }
 
 export async function runDatasetEvals(
@@ -502,16 +548,28 @@ export async function runDatasetEvals(
   for (const name of evalNames) {
     const matches = existing.filter(m => m.name === name);
     if (matches.length > 1) throw new EvalRunError("Ambiguous attached evaluation: " + name);
-    let id = matches[0]?.template_id;
-    if (!id) {
+    const metric = matches[0];
+    const evaluatorsNamed = async () => {
       const result = await evals.templates.list({ search: name, page_size: 100, owner_filter: "all", filters: { names: [name] } }, options);
-      const templates = result.items?.filter(t => t?.name === name && t.id) ?? [];
+      return result.items?.filter(t => t?.name === name && t.id) ?? [];
+    };
+    let id = metric?.template_id;
+    if (!id) {
+      const templates = await evaluatorsNamed();
       const selected = templates.find(t => t?.owner === "user") ?? templates[0];
       if (!selected?.id) throw new EvalRunError("Eval template not found: " + name);
       id = selected.id;
     }
     const template = await evals.templates.get(id, options);
-    const metric = matches[0];
+    // The evaluator was renamed, or the evaluation got another name than its evaluator, and the name is that of another one now.
+    if (metric && template.name && template.name !== name && (await evaluatorsNamed()).some(t => t?.id !== metric.template_id)) {
+      throw new EvalRunError(
+        `The evaluation '${name}' attached to this dataset uses the evaluator '${template.name}', not the evaluator named '${name}'. ` +
+          `Nothing was run or changed. To run the evaluator named '${name}', attach it to the dataset under another name ` +
+          "(client.datasets.evals.add) and pass that name. " +
+          `To run the attached evaluation, start it by its ID '${metric.id}' (client.datasets.evals.run).`,
+      );
+    }
     const current = isRecord(metric?.config) ? metric.config : {};
     const attachedMapping = mappingOf(current);
     if (code && (template.owner === "system" || template.template_type === "composite" || (template.eval_type ?? "code") !== "code")) {
@@ -707,7 +765,7 @@ export async function runDatasetEvals(
   const userEvalIds = checks.map(c => c.metric.id);
   await datasets.evals.run(datasetId, { user_eval_ids: userEvalIds }, options);
   const rows: EvalRowScore[] = [];
-  const result = (status: TraceScoreStatus, error: string | null = null): EvalRunResult => ({
+  const result = (status: EvalRunStatus, error: string | null = null): EvalRunResult => ({
     datasetId, datasetName, evalNames, userEvalIds, status, rows, summary: summarize(rows, evalNames), error,
   });
   if (params.wait === false) return result("pending");
@@ -727,14 +785,16 @@ export async function runDatasetEvals(
       // After a failed run, the list says "Failed" until the next run has ended. The table has the state of that run.
       const table = (await datasets.get(datasetId, { column_config_only: true }, options)).column_config ?? [];
       const stateOf = (metric: Metric) => table.find(col => col?.id && col.id === metric.column_id)?.status ?? "";
-      const failed = stopped.filter(metric => !RUNNING.has(stateOf(metric)) && stateOf(metric) !== "Completed");
+      // One that failed for some rows only has ended, and the other rows have their results.
+      const unended = stopped.filter(metric => stateOf(metric) !== "PartialCompleted");
+      const failed = unended.filter(metric => !RUNNING.has(stateOf(metric)) && stateOf(metric) !== "Completed");
       if (failed.length) {
         const reasons = await failureReasons(datasets, datasetId, failed, options);
         const states = failed.map((metric, i) => `'${metric.name}' is ${stateOf(metric) || metric.status}${reasons[i] ? ` (${reasons[i]})` : ""}`);
         return result("failed", `The run failed: ${states.join(", ")}`);
       }
       // For one that has just ended, the list follows at the next look.
-      pending.push(...stopped.map(metric => `'${metric.name}' is ${RUNNING.has(stateOf(metric)) ? stateOf(metric) : "Running"}`));
+      pending.push(...unended.map(metric => `'${metric.name}' is ${RUNNING.has(stateOf(metric)) ? stateOf(metric) : "Running"}`));
     }
     if (!pending.length) break;
     const remaining = deadline - Date.now();
@@ -782,5 +842,5 @@ export async function runDatasetEvals(
     }
     cursor = metadata.next_cursor;
   }
-  return result("completed");
+  return result(...outcome(rows, evalNames));
 }

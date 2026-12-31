@@ -289,7 +289,7 @@ export class KnowledgeBase extends APIKeyAuth {
                 method: HttpMethod.PATCH,
                 url,
                 ...body,
-                timeout: 300_000 // 5-min timeout similar to Python
+                timeout: this._timeoutOfAtLeast(300_000) // 5-min timeout similar to Python
             } as RequestConfig, KBResponseHandler) as KnowledgeBaseUpdateResponse;
 
             // Check if server reported any files that failed to upload
@@ -529,7 +529,7 @@ export class KnowledgeBase extends APIKeyAuth {
                 method: HttpMethod.POST,
                 url,
                 ...await uploadBody({ name: finalKbName }, paths),
-                timeout: 300_000
+                timeout: this._timeoutOfAtLeast(300_000)
             } as RequestConfig, KBResponseHandler) as KnowledgeBaseCreateResponse;
 
             // Check if server reported any files that failed to upload during creation

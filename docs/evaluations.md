@@ -32,6 +32,16 @@ const result = await client.evals.run({
 console.log(result.status);
 ```
 
+A check in CI must not pass because results are missing. This one counts a row without a result as not passed, and leaves out the rows that the evaluator skipped:
+
+```ts
+const { totalRows, passed, skipped } = result.summary;
+const rows = totalRows - skipped;
+console.log(`${passed} of ${rows} rows passed`);
+if (result.error) console.error(result.error); // names the rows without a result
+if (rows === 0 || passed / rows < 0.9) process.exitCode = 1;
+```
+
 ## Where a Value Comes From
 
 The inputs of a code evaluator are the parameters of its `evaluate` (or `main`) function.

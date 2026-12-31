@@ -29,6 +29,8 @@ const runPreview = await client.experiments.run({
 
 Normal invocations (without `preview`, `dryRun`, or `noUpload`) retain the standard `POST` behavior.
 
+`summary.passed` of `runExperiment` is the answer of its gate: `true` or `false` with `failUnder` or `maxErrorRate`. Without them it is `null`, because no gate was set, and `false` only when a task or an evaluator threw. The verdict of each row is in `rows[i].scores`.
+
 ## Python `pytest` Experiment Reporter
 
 The `pytest` reporter plugin is strictly opt-in and is not auto-loaded when `futureagi` is installed. Enable it explicitly with `-p fi.experiments.reporter` (or add `pytest_plugins = ["fi.experiments.reporter"]` in your `conftest.py`), and pass `--fi-experiment-report` to write a report:

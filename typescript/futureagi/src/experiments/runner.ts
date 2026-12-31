@@ -3,21 +3,27 @@ import * as path from "node:path";
 import type { Experiments } from "../platform/resources/experiments";
 import type { Datasets } from "../platform/resources/datasets";
 import { asList } from "../utils/lists";
+import { readScore, type VerdictWord } from "./verdict";
 
 export type ExperimentDatasetRow = Record<string, unknown>;
 
+/** Needs a `score` or `passed`: without either there is no result, which counts as an error of the evaluator. */
 export interface EvaluatorOutput {
-  score: number;
-  passed?: boolean;
+  /** Without it, `passed` counts as 1 or 0. */
+  score?: number;
+  passed?: boolean | VerdictWord;
   reason?: string;
   metadata?: Record<string, unknown>;
 }
+
+/** A score, a verdict, or both. `Passed` and `Failed`, as `client.evals.test` answers, are 1 and 0. */
+export type EvaluatorResult = number | boolean | VerdictWord | EvaluatorOutput;
 
 export type EvaluatorFn<TOutput = unknown> = (ctx: {
   row: ExperimentDatasetRow;
   output: TOutput;
   index: number;
-}) => number | boolean | EvaluatorOutput | Promise<number | boolean | EvaluatorOutput>;
+}) => EvaluatorResult | Promise<EvaluatorResult>;
 
 export interface NamedEvaluator<TOutput = unknown> {
   name: string;
@@ -91,7 +97,11 @@ export interface LocalExperimentSummary {
   evaluatorErrorRows: number;
   meanScore: number | null;
   perEvaluator: Record<string, { meanScore: number | null; count: number }>;
-  passed: boolean;
+  /**
+   * Whether the run meets `failUnder` and `maxErrorRate`. Null when neither is given: no gate was set, whatever the
+   * scores are. A row whose task or an evaluator threw still makes it false then.
+   */
+  passed: boolean | null;
 }
 
 export interface LocalExperimentResult<TOutput = unknown> {
@@ -140,17 +150,17 @@ function normalizeEvaluators<TOutput>(
 }
 
 /** The result of an evaluator. Without a finite score it is an error: a mean that leaves the row out would pass the gate. */
-function normalizeScore(raw: number | boolean | EvaluatorOutput): {
+function normalizeScore(raw: EvaluatorResult): {
   score: number;
   passed?: boolean;
   reason?: string;
 } {
-  if (typeof raw === "boolean") return { score: raw ? 1 : 0, passed: raw };
-  const result = typeof raw === "object" && raw !== null ? raw : { score: raw };
-  if (!Number.isFinite(result.score)) {
-    throw new Error(`The evaluator returned no finite score, got ${String(result.score)}`);
+  const { score, passed } = readScore(raw);
+  const result = typeof raw === "object" && raw !== null ? raw : undefined;
+  if (score === null) {
+    throw new Error(`The evaluator returned no finite score, got ${String(result ? result.score ?? result.passed : raw)}`);
   }
-  return { score: result.score, passed: result.passed, reason: result.reason };
+  return { score, passed, ...(result ? { reason: result.reason } : {}) };
 }
 
 function assertNumber(name: string, value: number | undefined): void {
@@ -325,8 +335,9 @@ export async function runExperiment<TOutput = unknown>(
   const meanScore =
     allScores.length > 0 ? allScores.reduce((a, b) => a + b, 0) / allScores.length : null;
 
-  let passed = true;
-  if (params.failUnder !== undefined && (meanScore === null || meanScore < params.failUnder)) {
+  const hasGate = params.failUnder != null || params.maxErrorRate != null;
+  let passed: boolean | null = hasGate ? true : null;
+  if (params.failUnder != null && (meanScore === null || meanScore < params.failUnder)) {
     passed = false;
   }
   if (erroredRate > (params.maxErrorRate ?? 0)) {

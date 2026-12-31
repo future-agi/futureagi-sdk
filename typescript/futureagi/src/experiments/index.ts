@@ -49,6 +49,7 @@ export {
   runExperiment,
   type EvaluatorFn,
   type EvaluatorOutput,
+  type EvaluatorResult,
   type ExperimentDatasetRow,
   type ExperimentEvaluator,
   type LocalExperimentResult,
@@ -83,3 +84,5 @@ export {
   type VitestTaskLike,
   type VitestTestCaseLike,
 } from "./reporter";
+
+export { type VerdictWord } from "./verdict";

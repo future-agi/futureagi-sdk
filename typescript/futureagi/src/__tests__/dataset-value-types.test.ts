@@ -1,5 +1,5 @@
 // Values of dataset cells in the type of their column, and helpers that return the value of a cell.
-import { Client, DataTypeChoices, DatasetTableUtils, type DatasetTable } from "../index";
+import { Client, DataTypeChoices, DatasetTableUtils, type DatasetTable, type SourceChoices } from "../index";
 
 /** The values that records hold for a column with these cells. */
 function valuesOf(data_type: string, cells: unknown[]): unknown[] {
@@ -69,6 +69,76 @@ test.each(["json", "array", "persona", "images"])("a %s cell with an integer tha
 
 test("a text column stays as it is", () => {
   expect(valuesOf("text", ["007", "true", "", "1"])).toEqual(["007", "true", "", "1"]);
+});
+
+describe("an evaluation without a result is empty, and the results next to it keep their type", () => {
+  const STOPPED = "Evaluation failed. Please rerun the evaluation.";
+  type State = [value: unknown, status?: string];
+
+  function table(source: string | undefined, data_type: string, cells: State[]): DatasetTable {
+    return {
+      id: "d",
+      columns: [{ id: "c", name: "result", data_type: data_type as DataTypeChoices, source: source as SourceChoices }],
+      rows: cells.map(([value, status], i) => ({ id: `r${i}`, cells: [{ column_id: "c", value, status }] })),
+    };
+  }
+  const values = (...of: Parameters<typeof table>) => DatasetTableUtils.toRecords(table(...of)).map((record) => record.result);
+  const lines = (...of: Parameters<typeof table>) => DatasetTableUtils.toCsv(table(...of)).split("\n").slice(1);
+
+  // The server keeps the value of the run before in a cell that failed, was stopped or runs again.
+  const WITHOUT_RESULT: State[] = [
+    ["error", "error"], [STOPPED, "error"], ["Passed", "error"], ["Passed", "running"], ["Passed", "Running"], ["", "running"], [null, "error"],
+    ["N/A", "pass"], ["n/a"], ["error"],
+  ];
+
+  test.each(["evaluation", "experiment_evaluation", "optimisation_evaluation", "EVALUATION"])("in a pass-fail column of source %s", (source) => {
+    const cells: State[] = [["Passed", "pass"], ["Failed", "pass"], ["Failed"], ...WITHOUT_RESULT];
+    expect(values(source, "boolean", cells)).toEqual([true, false, false, ...WITHOUT_RESULT.map(() => null)]);
+    expect(lines(source, "boolean", cells)).toEqual(["Passed", "Failed", "Failed", ...WITHOUT_RESULT.map(() => "")]);
+    // Each of them on its own changes nothing in the others.
+    for (const cell of WITHOUT_RESULT) {
+      expect(values(source, "boolean", [["Passed", "pass"], cell, ["Failed", "pass"]])).toEqual([true, null, false]);
+    }
+  });
+
+  test("in a column of scores", () => {
+    const cells: State[] = [["1.0", "pass"], ["0.25"], ["0.5", "error"], ["0.5", "running"], ["N/A", "pass"], [STOPPED, "error"]];
+    expect(values("evaluation", "float", cells)).toEqual([1, 0.25, null, null, null, null]);
+    expect(lines("evaluation", "float", cells)).toEqual(["1.0", "0.25", "", "", "", ""]);
+  });
+
+  test("in a column of choices, where N/A and error can be a choice", () => {
+    const cells: State[] = [["Good", "pass"], ["Good", "running"], [STOPPED, "error"], ["N/A", "pass"], ["error", "pass"]];
+    expect(values("evaluation", "text", cells)).toEqual(["Good", null, null, "N/A", "error"]);
+    expect(lines("evaluation", "text", cells)).toEqual(["Good", "", "", "N/A", "error"]);
+  });
+
+  test("the column of the reasons still says why", () => {
+    const cells: State[] = [["Well said", "pass"], [STOPPED, "error"]];
+    expect(values("evaluation_reason", "text", cells)).toEqual(["Well said", STOPPED]);
+    expect(lines("evaluation_reason", "text", cells)).toEqual(["Well said", STOPPED]);
+  });
+
+  test("a column of your own keeps its values, and only a failed typed cell is null", () => {
+    expect(values("OTHERS", "text", [["error", "error"], ["N/A"], ["old", "running"]])).toEqual(["error", "N/A", "old"]);
+    expect(values("OTHERS", "boolean", [["true"], ["N/A"]])).toEqual(["true", "N/A"]);
+    expect(values("run_prompt", "json", [['{"a":1}', "pass"], ["error", "error"]])).toEqual([{ a: 1 }, null]);
+    expect(lines("run_prompt", "json", [["error", "error"]])).toEqual(["error"]);
+    expect(values(undefined, "integer", [["1"], ["2", "running"]])).toEqual([1, 2]);
+  });
+
+  test("a download into memory has the cells as the server sent them", () => {
+    const sent = table("evaluation", "boolean", [["Passed", "error"]]);
+    DatasetTableUtils.toRecords(sent);
+    expect(JSON.parse(DatasetTableUtils.toJson(sent)).rows[0].cells[0]).toEqual({ column_id: "c", value: "Passed", status: "error" });
+  });
+});
+
+test("convertValue reads a boolean from the words of the platform, and gives null for a text that says neither", () => {
+  const convert = (value: unknown) => DatasetTableUtils.convertValue(value, DataTypeChoices.BOOLEAN);
+  expect(["Passed", " true ", "TRUE", "1", true].map(convert)).toEqual([true, true, true, true, true]);
+  expect(["Failed", "false", "0", false].map(convert)).toEqual([false, false, false, false]);
+  expect(["error", "", "N/A", "running", null, undefined].map(convert)).toEqual([null, null, null, null, null, null]);
 });
 
 test("a dataset helper that waits returns the values of cells that are keyed by their column's id", async () => {
