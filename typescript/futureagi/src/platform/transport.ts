@@ -492,8 +492,47 @@ async function send(config: ResolvedConfig, url: string, init: RequestInit & { m
   return config.fetch(url, init);
 }
 
+/** The settings without the credentials, for printing and serializing. Any default header can hold a credential. */
+function printable(config: ResolvedConfig): Record<string, unknown> {
+  const hide = (names: string[]) => Object.fromEntries(names.map((name) => [name, "[REDACTED]"]));
+  const { auth, baseUrl, workspaceId, timeout, maxRetries, defaultHeaders, strictResponses, allowInsecureHttp } = config;
+  return {
+    ...(auth === undefined ? hide(["apiKey", "secretKey"]) : { auth: { ...hide(Object.keys(auth)), type: auth.type } }),
+    baseUrl: baseUrl.replace(/\/\/[^/]*@/, "//[REDACTED]@"),
+    workspaceId,
+    timeout,
+    maxRetries,
+    // The values are not read: a getter may fetch a token, or throw.
+    defaultHeaders: defaultHeaders && hide(Object.keys(Symbol.iterator in defaultHeaders ? flattenHeaders([defaultHeaders]) : defaultHeaders)),
+    strictResponses,
+    allowInsecureHttp,
+  };
+}
+
+/** Holds the config for a transport. The property is enumerable, so that a deep copy of a client takes it along, and a
+ * getter, which `inspect` does not read. */
+class ConfigHolder {
+  declare readonly value: ResolvedConfig;
+
+  constructor(config: ResolvedConfig) {
+    Object.defineProperty(this, "value", { enumerable: true, get: () => config });
+  }
+
+  toJSON(): Record<string, unknown> {
+    return printable(this.value);
+  }
+
+  [Symbol.for("nodejs.util.inspect.custom")](): Record<string, unknown> {
+    return this.toJSON();
+  }
+}
+
 export class Transport {
-  constructor(readonly config: ResolvedConfig) {
+  declare readonly config: ResolvedConfig;
+  private _held!: ConfigHolder;
+
+  constructor(config: ResolvedConfig) {
+    this._held = new ConfigHolder(config);
     if (config.auth !== undefined) {
       validateAuth(config.auth);
       if (config.apiKey !== undefined || config.secretKey !== undefined) throw new Error("auth cannot be combined with apiKey or secretKey");
@@ -501,11 +540,19 @@ export class Transport {
       if (url.username || url.password) throw new Error("explicit auth does not allow URL credentials");
       const copy = { ...config, auth: Object.freeze({ ...config.auth }), defaultHeaders: { ...config.defaultHeaders } };
       // The copy keeps the "caller gave no fetch" mark, so a keyed plain-http request takes the direct route.
-      this.config = usesRuntimeFetch(config) ? markRuntimeFetch(copy) : copy;
+      this._held = new ConfigHolder(usesRuntimeFetch(config) ? markRuntimeFetch(copy) : copy);
     } else if (!config.apiKey || !config.secretKey) {
       throw new Error("apiKey and secretKey are required without auth");
     }
     this.headers();
+  }
+
+  toJSON(): Record<string, unknown> {
+    return { config: printable(this.config) };
+  }
+
+  [Symbol.for("nodejs.util.inspect.custom")](): Record<string, unknown> {
+    return this.toJSON();
   }
 
   private validateHeaders(headers?: Record<string, string>): void {
@@ -547,6 +594,10 @@ export class Transport {
     }
     if (this.config.workspaceId) headers["X-Workspace-Id"] = this.config.workspaceId;
     let merged = mergeHeaders(headers, defaults, perCall);
+    // fetch rejects such a value with an error that repeats it; name only the header. fetch itself removes line ends and
+    // blanks around a value.
+    const unsendable = Object.keys(merged).find((name) => /[^\t\x20-\x7e\x80-\xff]/.test(merged[name].replace(/^[\t\r\n ]+|[\t\r\n ]+$/g, "")));
+    if (unsendable !== undefined) throw new APIConnectionError(`${unsendable} holds a character that an HTTP header cannot carry`);
     if (pinnedIdentity) return mergeHeaders(merged, pinnedIdentity);
     for (const [name, value] of Object.entries({ "X-Context-Resolution": options?.resolutionId, "Idempotency-Key": options?.idempotencyKey })) {
       if (value === undefined) continue;
@@ -693,3 +744,14 @@ export class Transport {
     }, spec);
   }
 }
+
+// Not an accessor in the class itself: a subclass that declares `config` as a property would no longer compile.
+Object.defineProperty(Transport.prototype, "config", {
+  configurable: true,
+  get(this: { _held: ConfigHolder }) {
+    return this._held.value;
+  },
+  set(this: { _held: ConfigHolder }, config: ResolvedConfig) {
+    this._held = new ConfigHolder(config);
+  },
+});

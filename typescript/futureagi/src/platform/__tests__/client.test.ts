@@ -1,6 +1,9 @@
 // What the catalog guarantees about the generated client, and how it is extended (no backend).
 
+import { format, inspect } from "node:util";
+
 import { Client } from "../client";
+import { APIConnectionError } from "../errors";
 import { OP_DATASETS_ROWS_ADD } from "../_operations";
 import { DatasetsColumnsResource, DatasetsResource } from "../resources/base";
 import { Datasets } from "../resources/datasets";
@@ -31,6 +34,81 @@ describe("configuration", () => {
     delete process.env.FI_SECRET_KEY;
     expect(() => new Client({ fetch: ok })).toThrow(/FI_API_KEY/);
     expect(() => new Client({ apiKey: "k", secretKey: "s", fetch: ok, maxRetries: -1 })).toThrow(/maxRetries/);
+  });
+
+  test.each([
+    { apiKey: "print-me-not", secretKey: "print-me-not" },
+    { auth: { type: "api_key", apiKey: "print-me-not", secretKey: "print-me-not" } },
+    { auth: { type: "context", credential: "print-me-not" } },
+  ] as const)("printing or serializing any part of a client shows its settings and no credentials (%#)", (keys) => {
+    const client = new Client({ ...keys, baseUrl: "https://unused", timeout: 1234, maxRetries: 7, defaultHeaders: { "X-Tenant": "print-me-not" }, fetch: ok });
+    for (const part of [client, client.transport, client.datasets, client.datasets.rows, client.insights, { ...client.transport }]) {
+      const hidden = inspect(part, { depth: Infinity, showHidden: true, customInspect: false });
+      for (const printed of [inspect(part, { depth: Infinity }), format("%o", part), JSON.stringify(part), hidden]) {
+        expect(printed).not.toContain("print-me-not");
+      }
+    }
+    const settings = { config: { baseUrl: "https://unused", timeout: 1234, maxRetries: 7, defaultHeaders: { "X-Tenant": "[REDACTED]" } } };
+    expect(JSON.parse(JSON.stringify(client.datasets))).toMatchObject({ _t: settings, rows: { _t: settings } });
+    expect(inspect(client.transport)).toContain("timeout: 1234");
+    expect(client.transport.config.baseUrl).toBe("https://unused");
+  });
+
+  test("a deep copy of a client works, and prints no credentials either", async () => {
+    const deepCopy = (value: any, seen = new Map()): any => {
+      if (typeof value !== "object" || value === null) return value;
+      if (!seen.has(value)) {
+        const copy = Object.create(Object.getPrototypeOf(value));
+        seen.set(value, copy);
+        for (const key of Object.keys(value)) copy[key] = deepCopy(value[key], seen);
+      }
+      return seen.get(value);
+    };
+    const sent: Array<Record<string, string>> = [];
+    const fetch: FetchLike = async (url, init) => (sent.push(init.headers as Record<string, string>), ok(url, init));
+    const copy: Client = deepCopy(new Client({ apiKey: "print-me-not", secretKey: "s", baseUrl: "https://unused", timeout: 1234, fetch }));
+    await copy.datasets.rows.add("d1", { rows: [] } as any);
+    expect(sent).toMatchObject([{ "X-Api-Key": "print-me-not" }]);
+    expect(copy.transport.config.timeout).toBe(1234);
+    expect(inspect(copy.datasets, { depth: Infinity }) + JSON.stringify(copy.datasets)).not.toContain("print-me-not");
+  });
+
+  test("the config can be changed and replaced", () => {
+    const { transport } = new Client({ apiKey: "k", secretKey: "s", baseUrl: "https://unused", fetch: ok });
+    transport.config.timeout = 7;
+    expect(transport.config.timeout).toBe(7);
+    (transport as { config: object }).config = { ...transport.config, timeout: 8 };
+    expect(transport.config.timeout).toBe(8);
+  });
+
+  test("printing does not read a default header", () => {
+    const read = jest.fn(() => "t");
+    const defaultHeaders = Object.defineProperty({}, "X-Token", { enumerable: true, get: read });
+    const client = new Client({ apiKey: "k", secretKey: "s", baseUrl: "https://unused", defaultHeaders, fetch: ok });
+    read.mockClear();
+    expect(inspect(client.transport)).toContain("'X-Token': '[REDACTED]'");
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  test("a password in the base URL is not printed", () => {
+    const client = new Client({ apiKey: "k", secretKey: "s", baseUrl: "https://me:print-me-not@unused/x", fetch: ok });
+    expect(JSON.stringify(client.transport)).toContain('"baseUrl":"https://[REDACTED]@unused/x"');
+  });
+
+  test.each(["print\nme-not", "print✓me-not", "print-me-not\f"])("a key that no header can carry is refused by header name (%#)", (secretKey) => {
+    const create = () => new Client({ apiKey: "k", secretKey, baseUrl: "https://unused", fetch: ok });
+    expect(create).toThrow("X-Secret-Key holds a character that an HTTP header cannot carry");
+  });
+
+  test("a header of one call that cannot be sent is a connection error, as from fetch", async () => {
+    const client = new Client({ apiKey: "k", secretKey: "s", baseUrl: "https://unused", fetch: ok });
+    const error = await client.request("GET", "/x/", {}, { headers: { "X-N": "a\nb" } }).catch((e) => e);
+    expect(error).toEqual(new APIConnectionError("X-N holds a character that an HTTP header cannot carry"));
+    expect(error).toBeInstanceOf(APIConnectionError);
+  });
+
+  test("a key with a line end after it, as read from a file, is accepted", () => {
+    expect(() => new Client({ apiKey: "k\n", secretKey: "s\r\n", baseUrl: "https://unused", fetch: ok })).not.toThrow();
   });
 });
 
