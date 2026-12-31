@@ -389,6 +389,20 @@ class FleetSchedule(_FleetModel):
         validation_alias=AliasChoices("updatedAt", "updated_at"),
     )
 
+    @model_validator(mode="after")
+    def _fill_in(self) -> "FleetSchedule":
+        """The console says ``enabled`` and an agent server ``paused``: both can be read for either. The console names
+        the agent in the plan of the schedule."""
+        plan = (self.model_extra or {}).get("automation")
+        if self.agent_id is None and isinstance(plan, dict):
+            named = [step.get("agentId") for step in plan.get("actions") or [] if isinstance(step, dict)]
+            self.agent_id = next((name for name in named if isinstance(name, str)), None)
+        if self.enabled is None and self.paused is not None:
+            self.enabled = not self.paused
+        elif self.paused is None and self.enabled is not None:
+            self.paused = not self.enabled
+        return self
+
 
 class FleetTrigger(_FleetModel):
     """A signed webhook trigger bound to a Fleet agent."""
