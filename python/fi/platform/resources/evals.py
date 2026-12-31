@@ -369,15 +369,17 @@ def _value_notes(
 
     around = inputs.contexts - {*mapping, *given, *asked}
     if columns is None:
-        flags = {key: True for key in sorted(around) if key in ("span_context", "trace_context", "session_context")}
+        flags = {key: True for key in sorted(around) if key in ("span_context", "trace_context")}
+        never = sorted(around & {"row_context", "session_context", "call_context"})  # the platform has no flag that works
         if flags and not whole_row:
             takes = accepted is None or not accepted.isdisjoint(flags)
             notes.append(f"The code of eval template {name!r} reads {quoted(flags)}, which has no value here. "
                          f'Pass config={{"run_config": {{"data_injection": {flags}}}}}.'
                          + ("" if takes else f" The function must take {quoted(flags)} or **kwargs."))
-        elif "row_context" in around:
-            notes.append(f"The code of eval template {name!r} reads 'row_context', which a span does not have. Use the inputs of the "
-                         "mapping, or span_context.")
+        elif never:
+            notes.append(f"The code of eval template {name!r} reads {quoted(never)}, which score_traces does not hand over. Use the "
+                         'inputs of the mapping, or take span_context in the function instead and pass config={"run_config": '
+                         '{"data_injection": {"span_context": True}}}.')
         elif "context" in around and "span_context" not in inputs.contexts:  # it has no span, whatever the config asks for
             alone = "which JavaScript code does not get" if inputs.own_defaults else 'and context["row"] has only the inputs of the mapping'
             notes.append(f"The code of eval template {name!r} reads 'context', {alone}. To read the span, take span_context in the "
