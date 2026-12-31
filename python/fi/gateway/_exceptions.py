@@ -374,7 +374,28 @@ class GuardrailWarning(APIStatusError):
 
 
 class StreamError(AgentCCError):
-    """Error during streaming: malformed SSE, unexpected connection drop."""
+    """Error during streaming: malformed SSE, unexpected connection drop, or an error the gateway sent as an event."""
+
+    # When a guardrail blocked the streamed answer: the error the same block raises without `stream=True`.
+    _blocked: APIStatusError | None = None
+
+    @classmethod
+    def from_event(cls, error: Any, response: Any) -> StreamError:
+        """The exception for ``error``, the ``error`` field of an event in the stream ``response``."""
+        from types import SimpleNamespace
+
+        raised = cls(f"Stream error: {error}")
+        if isinstance(error, dict) and error.get("type") == "guardrail_error":
+            answer = SimpleNamespace(status_code=403, headers=response.headers, json=lambda: {"error": error})
+            raised._blocked = APIStatusError.from_response(answer)
+            raised._blocked.response = None
+        return raised
+
+    def __reduce__(self) -> Any:
+        # `_blocked` is for the callbacks of this client. A copy, such as the one a worker process sends back, goes
+        # without it: an `APIStatusError` cannot be rebuilt from its arguments.
+        rebuild, args = super().__reduce__()[:2]
+        return rebuild, args, {name: value for name, value in self.__dict__.items() if name != "_blocked"}
 
 
 # --- Status code → exception class mapping ---

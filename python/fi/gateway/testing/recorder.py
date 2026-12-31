@@ -11,6 +11,7 @@ from fi.gateway.callbacks.base import (
     CallbackHandler,
     CallbackRequest,
     CallbackResponse,
+    StreamInfo,
     redact_body,
     redact_response_body,
 )
@@ -34,11 +35,18 @@ class RequestRecorder(CallbackHandler):
             client = AgentCC(api_key="sk-...", base_url="...", callbacks=[recorder])
             client.chat.completions.create(...)
         # recordings.json now contains all request/response pairs
+
+    A chat stream is recorded with the completion its chunks add up to, another stream with no body.
     """
 
     def __init__(self, file_path: str) -> None:
         self._file_path = file_path
         self._recordings: list[dict[str, Any]] = []
+        self._streamed: dict[int, Any] = {}  # by the id of a request that is about to end
+
+    def on_stream_end(self, request: CallbackRequest, stream: StreamInfo, completion: Any) -> None:
+        if completion is not None:
+            self._streamed[id(request)] = completion.model_dump()
 
     def on_request_end(self, request: CallbackRequest, response: CallbackResponse) -> None:
         self._recordings.append({
@@ -49,7 +57,7 @@ class RequestRecorder(CallbackHandler):
             },
             "response": {
                 "status_code": response.status_code,
-                "body": response.body,
+                "body": self._streamed.pop(id(request), response.body),
             },
         })
 

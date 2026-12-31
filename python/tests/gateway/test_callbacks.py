@@ -398,7 +398,7 @@ async def test_raw_request_callback_receives_http_details_and_metadata(
                 )
 
     assert result == payload
-    assert [name for name, _ in callback.calls] == ["on_request_start", "on_request_end"]
+    assert [name for name, _ in callback.calls] == ["on_request_start", "on_request_end", "on_cache_hit"]
     _, cb_resp = callback.calls[1][1]
     assert isinstance(cb_resp, CallbackResponse)
     assert cb_resp.status_code == 201
@@ -448,7 +448,7 @@ async def test_plain_dict_request_callback_receives_http_details_and_json_cache_
                 result = client._get_base_client()._request_with_retry(opts, dict)
 
     assert result == expected_body
-    assert [name for name, _ in callback.calls] == ["on_request_start", "on_request_end"]
+    assert [name for name, _ in callback.calls] == ["on_request_start", "on_request_end", "on_cache_hit"]
     _, cb_resp = callback.calls[1][1]
     assert isinstance(cb_resp, CallbackResponse)
     assert cb_resp.status_code == 202

@@ -608,7 +608,10 @@ class BaseClient(ABC):
             self._dispatch_callback("on_cost_update", self._for_callbacks(options), cost, cumulative)
 
     def _dispatch_callback(self, method_name: str, *args: Any) -> None:
-        """Call a method on all registered callbacks, swallowing exceptions."""
+        """Call a method on all registered callbacks, swallowing exceptions, then the methods of the more
+        specific events it means (a cache hit, a fallback, a guardrail result)."""
+        from fi.gateway.callbacks.base import events_after
+
         for callback in self._callbacks:
             fn = getattr(callback, method_name, None)
             if fn is not None:
@@ -618,6 +621,8 @@ class BaseClient(ABC):
                     logger.debug(
                         "Callback %s.%s raised an exception", type(callback).__name__, method_name, exc_info=True
                     )
+        for event in events_after(method_name, args) if self._callbacks else ():
+            self._dispatch_callback(*event)
 
     @contextmanager
     def _request_callbacks(self, request: RequestOptions) -> Iterator[None]:
