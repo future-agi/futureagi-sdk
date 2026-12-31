@@ -3,8 +3,10 @@
 import json
 from uuid import uuid4
 
+import httpx
 import pytest
 from fi.context import release
+from fi.platform._errors import APIConnectionError, ConflictError, error_from_response
 
 A, B, REVIEWER = str(uuid4()), str(uuid4()), str(uuid4())
 DIGEST = {A: "sha256:" + "a" * 64, B: "sha256:" + "b" * 64}
@@ -85,6 +87,108 @@ def test_moved_draft_or_edited_plan_publishes_nothing():
     plan["contexts"][0]["warnings"] = 0
     with pytest.raises(ValueError):
         release.publish_set(fake, plan, **publish_args(plan))
+
+
+class Server(Fake):
+    """Drafts as the server keeps them: recording the head moves a draft on, publishing removes it."""
+
+    def __init__(self, lose=()):
+        super().__init__()
+        self.lose = list(lose)
+        self.drafts = {context: {"revision": 4, "digest": DIGEST[context], "base_version": 1, "expected_head_version": 1,
+                                 "head_acknowledged": False, "review_fingerprint": "", "resolved_lock": {"links": []}} for context in (A, B)}
+        self.versions = {context: [{"number": 1, "digest": "sha256:" + "0" * 64}] for context in (A, B)}
+
+    def refuse(self, status, code):
+        return error_from_response(httpx.Response(status, json={"code": code}, request=httpx.Request("POST", "http://test.invalid")))
+
+    def request(self, method, path, body=None, query=None, options=None):
+        context = A if A in path else B
+        action = path.rstrip("/").rsplit("/", 1)[-1]
+        draft = self.drafts[context]
+        if action == "versions":
+            return {"results": self.versions[context]}
+        if draft is None:
+            raise self.refuse(404, "draft_not_found") if action == "draft" else self.refuse(409, "revision_conflict")
+        if method == "POST" and body["revision"] != draft["revision"]:
+            raise self.refuse(409, "revision_conflict")
+        answer = super().request(method, path, body=body, query=query, options=options)
+        lost = (context, action, "request") in self.lose
+        if not lost and action == "acknowledge-head":
+            draft.update(revision=5, head_acknowledged=True, review_fingerprint="ack-" + context[:4])
+        if not lost and action == "publish":
+            assert body["review_fingerprint"] == draft["review_fingerprint"]
+            self.drafts[context] = None
+            self.versions[context].insert(0, {"number": 2, "digest": DIGEST[context]})
+        if self.lose and self.lose[0][:2] == (context, action):
+            self.lose.pop(0)
+            raise APIConnectionError("connection lost")
+        return dict(draft) if action == "draft" else answer
+
+
+@pytest.mark.parametrize("lost", ["request", "answer"])
+@pytest.mark.parametrize("action", ["review", "acknowledge-head", "publish"])
+@pytest.mark.parametrize("context", [A, B], ids=["first", "second"])
+def test_the_same_plan_finishes_a_set_that_stopped_half_way(context, action, lost):
+    server = Server(lose=[])
+    plan = release.plan_publish(server, [A, B])
+    server.lose = [(context, action, lost)]
+    seen = []
+    with pytest.raises(APIConnectionError):
+        release.publish_set(server, plan, **publish_args(plan), on_published=seen.append)
+    assert [row["context_id"] for row in seen] == ([] if context == A else [A])
+    expected = [{"context_id": A, "version": 2, "digest": DIGEST[A]}, {"context_id": B, "version": 2, "digest": DIGEST[B]}]
+    for _ in range(2):
+        assert release.publish_set(server, plan, **publish_args(plan))["published"] == expected
+    assert [len(server.versions[each]) for each in (A, B)] == [2, 2]
+
+
+@pytest.mark.parametrize("change", [{"digest": "sha256:" + "c" * 64}, {"head_acknowledged": False}, {"expected_head_version": 3}, {"base_version": 3}])
+def test_a_draft_that_moved_on_for_another_reason_is_not_published(change):
+    server = Server()
+    plan = release.plan_publish(server, [A])
+    server.drafts[A].update({"revision": 6, "head_acknowledged": True, "review_fingerprint": "ack", **change})
+    with pytest.raises(ConflictError):
+        release.publish_set(server, plan, **publish_args(plan))
+    assert len(server.versions[A]) == 1
+
+
+def test_a_discarded_draft_is_not_reported_as_published():
+    server = Server()
+    plan = release.plan_publish(server, [A])
+    server.drafts[A] = None
+    server.versions[A] = [{"number": 1, "digest": "sha256:" + "0" * 64}]
+    with pytest.raises(ConflictError):
+        release.publish_set(server, plan, **publish_args(plan))
+
+
+def test_the_command_names_what_was_published_before_an_error(tmp_path, monkeypatch, capsys):
+    server = Server()
+    monkeypatch.setenv("FI_ORGANIZATION_ID", str(uuid4()))
+    monkeypatch.setenv("FI_WORKSPACE_ID", str(uuid4()))
+
+    class Transport:
+        def __init__(self, **kwargs):
+            pass
+
+        def __enter__(self):
+            return server
+
+        def __exit__(self, *args):
+            pass
+    monkeypatch.setattr(release, "Client", Transport)
+    out = tmp_path / "plan.json"
+    assert release.main(["plan-publish", A, B, "--out", str(out)]) == 0
+    digest = json.loads(capsys.readouterr().out)["plan_digest"]
+    command = ["publish-set", "--plan", str(out), "--reviewed-plan", digest, "--reviewed-changes", "--acknowledge-warnings"]
+    server.lose = [(B, "publish", "request")]
+    assert release.main(command) == 1
+    stopped = capsys.readouterr()
+    assert stopped.out == ""
+    assert f"Published before this error: context {A}, version 2." in stopped.err
+    assert "The same command again continues this set" in stopped.err
+    assert release.main(command) == 0
+    assert [row["version"] for row in json.loads(capsys.readouterr().out)["published"]] == [2, 2]
 
 
 def test_release_requests_are_per_context_independent_and_never_move_a_label():
