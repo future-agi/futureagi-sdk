@@ -291,6 +291,20 @@ def decode(content: str | None) -> bytes | None:
     return value
 
 
+def is_utf8(content: bytes | None) -> bool:
+    try:
+        (content or b"").decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
+def shown_text(content: bytes | None) -> str:
+    """Text for a review. A character that is not UTF-8 is shown as "?"; the file keeps its bytes."""
+    text = (content or b"").decode("utf-8", "replace")
+    return text if is_utf8(content) else text.replace("\ufffd", "?")
+
+
 class Change(FrozenModel):
     path: str
     before_sha256: str | None
@@ -379,6 +393,18 @@ class InstallPlan(FrozenModel):
         return canonical_json(self.model_dump())
 
     def review(self) -> dict[str, object]:
+        warnings = list(self.warnings)
+        other = [
+            c.path
+            for c in self.changes
+            if c.path in ("AGENTS.md", "CLAUDE.md") and not is_utf8(c.after_bytes)
+        ]
+        if other:
+            # Said here and not in the plan, whose digest covers its own warnings.
+            warnings.append(
+                f"Not UTF-8 text: {', '.join(other)}. Your bytes are kept; a character that cannot be read is "
+                'shown as "?" in the comparison and in exports.'
+            )
         return {
             "schema": 1,
             "operation": self.operation,
@@ -401,7 +427,7 @@ class InstallPlan(FrozenModel):
                 for c in self.changes
             ],
             "preserved": self.preserved,
-            "warnings": self.warnings,
+            "warnings": warnings,
             "delivery": "not_observed",
             "globally_atomic": False,
         }

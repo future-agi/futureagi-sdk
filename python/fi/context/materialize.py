@@ -25,7 +25,6 @@ from .adapters.codex import (
     managed_block,
     preserve_local,
     project_entrypoint,
-    require_utf8_local,
     split_managed,
 )
 from .journal import (
@@ -37,6 +36,7 @@ from .journal import (
     decode,
     encode,
     parse_plan,
+    shown_text,
     transact,
 )
 from .lock import (
@@ -433,9 +433,6 @@ def plan_install(
                     prefix, _, suffix = split_managed(
                         before, bundle.identity.context_id
                     )
-                    # Checked separately: a split character must not pass as joined text.
-                    require_utf8_local(prefix)
-                    require_utf8_local(suffix)
                     content = prefix + content + suffix
                     if path == "AGENTS.md":
                         local = prefix + suffix
@@ -557,9 +554,6 @@ def plan_remove(*, project: str | Path) -> InstallPlan:
                 except InstallationError:
                     preserved.append(file.destination)
                 else:
-                    # Outside the try: undecodable local text refuses, not preserves.
-                    require_utf8_local(prefix)
-                    require_utf8_local(suffix)
                     after = prefix + suffix
                     if not after and file.ownership == "managed":
                         after = None
@@ -719,8 +713,8 @@ def inspect_plan(plan: InstallPlan, *, include_diff: bool = False) -> dict[str, 
                 continue
             difference = "".join(
                 difflib.unified_diff(
-                    (before or b"").decode("utf-8").splitlines(keepends=True),
-                    (after or b"").decode("utf-8").splitlines(keepends=True),
+                    shown_text(before).splitlines(keepends=True),
+                    shown_text(after).splitlines(keepends=True),
                     fromfile="before/" + change.path,
                     tofile="after/" + change.path,
                 )
