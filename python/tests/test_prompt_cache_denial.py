@@ -1,9 +1,12 @@
 """A cached prompt is never served after the server refuses it.
 
-``Prompt.get_template_by_name`` caches a template for its TTL. During one more TTL after that, a call answers with the
-cached copy at once and a cache worker fetches the template again. A 401/403 (access lost) or 404 (template deleted)
-is an answer: the worker removes the cached copy, and every later call fetches and raises the error. So does any
-other refusal, such as a bad request. Only a connection error, timeout, 429 or 5xx keeps the cached copy.
+``Prompt.get_template_by_name`` caches a template for its TTL, and the next call fetches it again. A 401/403 (access
+lost) or 404 (template deleted) is an answer: that call removes the cached copy and raises the error. Only a
+connection error, timeout, 429 or 5xx is answered with the cached copy.
+
+With ``refresh_in_background=True`` a call during one more TTL answers with the cached copy at once and a cache worker
+fetches the template again. After a refusal the worker removes the cached copy, and every later call fetches and raises
+the error.
 """
 
 import json
@@ -89,7 +92,7 @@ def server(monkeypatch):
 
 
 def expire_cache():
-    """Expire every cached template a second ago, well within the TTL in which it is still served."""
+    """Expire every cached template a second ago, well within the TTL in which a background refresh still serves it."""
     for item in prompt_cache._store.values():
         item.expiry = time.time() - 1
 
@@ -100,7 +103,37 @@ def fetch(lookup, **options):
 
 @pytest.mark.parametrize("lookup", LOOKUPS)
 @pytest.mark.parametrize("denial", DENIALS)
-def test_a_refusal_after_expiry_drops_the_cached_prompt_and_later_calls_raise(server, lookup, denial):
+def test_a_refusal_after_expiry_is_raised_at_once_and_drops_the_cached_prompt(server, lookup, denial):
+    fetch(lookup)
+    expire_cache()
+    server.failure = DENIALS[denial]
+
+    with pytest.raises(type(server.failure())):
+        fetch(lookup)
+    assert prompt_cache._store == {}
+
+
+@pytest.mark.parametrize("lookup", LOOKUPS)
+@pytest.mark.parametrize("failure", TRANSIENT)
+def test_a_fetch_after_expiry_with_no_answer_returns_the_cached_prompt_and_says_so(server, warnings, lookup, failure):
+    first = fetch(lookup).template
+    expire_cache()
+    server.failure = TRANSIENT[failure]
+
+    for asked in (1, 2):  # each call asks the server again
+        before = len(server.calls)
+        assert fetch(lookup).template == first
+        assert len(server.calls) == before + 1
+        assert len(warnings) == asked and "stale cached template 'support'" in warnings[-1]
+
+    server.failure = None
+    fetch(lookup)
+    assert len(warnings) == 2 and not next(iter(prompt_cache._store.values())).is_stale()
+
+
+@pytest.mark.parametrize("lookup", LOOKUPS)
+@pytest.mark.parametrize("denial", DENIALS)
+def test_a_refusal_of_a_background_refresh_drops_the_cached_prompt_and_later_calls_raise(server, lookup, denial):
     first = fetch(lookup).template
     assert first.name == "support"
     assert len(prompt_cache._store) == 1
@@ -109,7 +142,7 @@ def test_a_refusal_after_expiry_drops_the_cached_prompt_and_later_calls_raise(se
     expected = type(server.failure())
 
     # The call after expiry answers with the cached copy; the refresh it starts gets the refusal.
-    assert fetch(lookup).template == first
+    assert fetch(lookup, refresh_in_background=True).template == first
     wait_for_refreshes()
     assert prompt_cache._store == {}
 
@@ -121,23 +154,23 @@ def test_a_refusal_after_expiry_drops_the_cached_prompt_and_later_calls_raise(se
 
 @pytest.mark.parametrize("lookup", LOOKUPS)
 @pytest.mark.parametrize("failure", TRANSIENT)
-def test_a_fetch_with_no_answer_keeps_serving_the_stale_prompt(server, lookup, failure):
+def test_a_background_refresh_with_no_answer_keeps_serving_the_stale_prompt(server, lookup, failure):
     first = fetch(lookup).template
     expire_cache()
     server.failure = TRANSIENT[failure]
 
-    assert fetch(lookup).template == first
+    assert fetch(lookup, refresh_in_background=True).template == first
     wait_for_refreshes()
     assert len(prompt_cache._store) == 1
 
     before = len(server.calls)
-    served = fetch(lookup)
+    served = fetch(lookup, refresh_in_background=True)
     assert served.template == first
     wait_for_refreshes()
     assert len(server.calls) == before + 1  # each call after expiry asks the server again, on a worker
     assert len(prompt_cache._store) == 1
     served.template.messages.append({"role": "system", "content": "local edit"})
-    assert fetch(lookup).template.messages == []
+    assert fetch(lookup, refresh_in_background=True).template.messages == []
 
 
 @pytest.mark.parametrize(
@@ -145,12 +178,12 @@ def test_a_fetch_with_no_answer_keeps_serving_the_stale_prompt(server, lookup, f
     [lambda: http_error(400), lambda: SDKException("Bad request – please verify request body.")],
     ids=["http-400", "sdk-400"],
 )
-def test_other_refusals_drop_the_stale_prompt_and_reach_the_next_call(server, failure):
+def test_other_refusals_of_a_background_refresh_drop_the_stale_prompt_and_reach_the_next_call(server, failure):
     first = fetch("label").template
     expire_cache()
     server.failure = failure
 
-    assert fetch("label").template == first
+    assert fetch("label", refresh_in_background=True).template == first
     wait_for_refreshes()
     assert prompt_cache._store == {}
     with pytest.raises(type(failure())):
@@ -255,7 +288,7 @@ def test_a_deleted_template_or_version_from_the_server_drops_the_cached_copy(mon
     monkeypatch.setattr(FuturesSession, "request", request)
 
     # The call after expiry answers with the cached copy; the refresh it starts learns the template is gone.
-    assert fetch(lookup, **options).template.version == "v2"
+    assert fetch(lookup, refresh_in_background=True, **options).template.version == "v2"
     wait_for_refreshes()
     assert key not in prompt_cache._store
     assert queue == [] and len(seen) == len(answers)

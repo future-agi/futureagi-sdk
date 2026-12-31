@@ -22,6 +22,7 @@ from fi.utils.errors import InvalidAuthError, SDKException, TemplateAlreadyExist
 from fi.utils.errors import PromptLabelAssignmentFailed, TemplateNotFound
 from fi.utils.logging import logger
 from fi.utils.routes import Routes
+from fi.api.auth import _ANSWERED_ATTR
 from fi.prompt.cache import MAX_TTL_SEC, PromptCache, prompt_cache
 from fi.prompt.label_management import LabelManagementMixin
 from fi.utils import _http_guard as _guard
@@ -315,8 +316,19 @@ class _PromptRequestScope:
         final_req = getattr(response, "request", None)
         if initial_req is None or final_req is None:
             return
-        initial = {name.lower(): value for name, value in initial_req.headers.items()}
-        final = {name.lower(): value for name, value in final_req.headers.items()}
+        self._observe_redirect(initial_req.headers, final_req.headers)
+
+    def observe_no_answer(self, exc: BaseException) -> None:
+        """No final response: the identity is that of the request that got no answer, which ``requests`` names."""
+        session = self.client._session_for_headers()
+        if session is None:  # not known, so no copy covers it
+            self.value = None
+        elif getattr(exc, _ANSWERED_ATTR, False):  # a redirect was followed first, and may have changed the identity
+            self._observe_redirect({**session.headers, **self.client._request_headers()}, exc.request.headers)
+
+    def _observe_redirect(self, sent: Mapping[str, str], redirected: Mapping[str, str]) -> None:
+        initial = {name.lower(): value for name, value in sent.items()}
+        final = {name.lower(): value for name, value in redirected.items()}
         # Keep explicitly configured headers and changes made by redirects, not
         # unchanged transport defaults (User-Agent, Content-Length, etc.). This
         # preserves the same key as a direct request under the final identity.
@@ -366,8 +378,9 @@ def _scoped_request(client: APIKeyAuth, config: RequestConfig, response_handler=
             and getattr(exc, "request", None) is not None
         ):
             # A failed transport may have followed redirects without a final
-            # response. Do not fall back to an unconfirmed earlier identity.
-            scope.value = None
+            # response. Only a copy kept for the identity it ended with may
+            # cover it, never one of an earlier identity.
+            scope.observe_no_answer(exc)
         raise
 
 
@@ -1284,6 +1297,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         environment: Optional[str] = None,
         fallback_selector: Optional[FallbackSelectorInput] = None,
         fallback_chain: Optional[Sequence[FallbackSelectorInput]] = None,
+        refresh_in_background: bool = False,
         allow_insecure_http: Optional[bool] = None,
         fallback: Optional[PromptTemplate] = None,
         allow_default_fallback: Optional[bool] = None,
@@ -1311,18 +1325,20 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         in the cache does not change a template already returned.
 
         Templates are cached per name, version or label, and caller (keys, base URL and plain http opt-in) for
-        ``ttl_sec`` seconds, 5 minutes by default. Within that time a call is answered from the cache. During one
-        more TTL after it, a call returns the cached copy at once and a background worker fetches the template
-        again and caches the result. When the server refuses that fetch, or answers that the template is gone,
-        the cached copy is dropped and the next call fetches and raises the error; a connection error, timeout,
-        429 or 5xx keeps the copy. A call made later than that, or when no cache worker runs in this process (for
-        example in a process forked after the cache was created), fetches itself and returns the cached copy only
-        when that fetch gets no answer; after a 429 it does so at once, and waits to ask again only when there is
-        no cached copy. So while the server answers, no call returns a copy fetched more than twice its TTL
-        ago. ``ttl_sec`` sets how long the template this call (or its background fetch) stores
-        stays fresh, and so how long it may then be served while it is fetched again. It does not change entries
-        other calls stored. It must be a number of seconds from 0 to one day (86400); a negative, NaN, infinite
-        or larger value raises ``ValueError``. With ``ttl_sec=0`` the call neither uses nor stores a cached copy:
+        ``ttl_sec`` seconds, 5 minutes by default. Within that time a call is answered from the cache. The next
+        call after it fetches the template again and returns the result. It returns the cached copy, however old,
+        with a warning, only when that fetch gets no answer (a connection error, timeout, 429 or 5xx); after a
+        429 it does so at once, and waits to ask again only when there is no cached copy. Every other error is
+        raised, and an answer that the keys are refused or the template is gone also drops the cached copy.
+
+        With ``refresh_in_background=True`` a call does not wait for that fetch during one more TTL: it returns
+        the cached copy at once, and a background worker fetches the template again for the calls after it. So
+        a call can return a copy fetched up to twice its TTL ago. A call made later than that, or when no cache
+        worker runs in this process (for example in a process forked after the cache was created), fetches itself.
+
+        ``ttl_sec`` sets how long the template this call (or its background fetch) stores stays fresh. It does not
+        change entries other calls stored. It must be a number of seconds from 0 to one day (86400); a negative,
+        NaN, infinite or larger value raises ``ValueError``. With ``ttl_sec=0`` the call neither uses nor stores a cached copy:
         it always fetches in the foreground, does not return a copy another call cached (fresh or stale, even
         when its fetch gets no answer), and stores nothing. It still drops the cached copy when the server
         refuses the template or answers that it is gone.
@@ -1382,10 +1398,10 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
 
         # With ttl_sec=0 no cached copy is used, not even when the fetch below gets no answer.
         stale, servable = cache.get_stale_in_window(cache_key) if use_cache else (None, False)
-        if stale is not None and servable:
+        if refresh_in_background and stale is not None and servable:
             # Expired less than one TTL ago: answer with the cached copy now and fetch the template again on a cache
-            # worker. With no worker running in this process, or a copy expired for longer, fetch here instead; the
-            # copy then only covers a fetch that gets no answer.
+            # worker. In every other case, also with no worker running in this process, fetch here; the copy then
+            # only covers a fetch that gets no answer.
             refresh = _template_refresh(
                 cache,
                 cache_key,
@@ -1470,9 +1486,8 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
                     prompt.template = fallback.model_copy(deep=True)
                     return prompt
                 raise
-            # A stale copy covers only a fetch that got no usable answer
-            # under a confirmed identity, never a refusal or an unconfirmed
-            # transport failure.
+            # A stale copy covers only a fetch that got no usable answer, and
+            # only under the identity of that fetch, never a refusal.
             if use_cache and effective_key is not None and _template_fetch_transient(exc):
                 effective_stale = (
                     stale if effective_key == cache_key else cache.get_stale(effective_key)
