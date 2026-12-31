@@ -13,6 +13,7 @@ from requests import Response
 from requests.exceptions import ConnectionError, Timeout
 from tqdm import tqdm
 
+from fi.api._server_errors import auth_error, server_reason
 from fi.api.auth import APIKeyAuth, ResponseHandler, _may_resend
 from fi.utils._user_agent import handwritten_user_agent
 from fi.api.types import HttpMethod, RequestConfig
@@ -235,18 +236,8 @@ class DatasetResponseHandler(ResponseHandler[DatasetConfig, DatasetTable]):
         if 500 < response.status_code < 600 and error_cls == DatasetError:
             error_cls = ServerError
 
-        try:
-            error_data = response.json()
-            message = (
-                error_data.get("detail")
-                or error_data.get("message")
-                or error_data.get("error")
-                or str(error_data)
-            )
-        except ValueError:
-            message = response.text or f"HTTP error {response.status_code} with no descriptive message."
-
-        raise error_cls(message)
+        reason = server_reason(response) or f"HTTP {response.status_code}: the server gave no reason."
+        raise error_cls(reason)
 
 
 class EvalInfoResponseHandler(ResponseHandler[dict, None]):
@@ -266,8 +257,9 @@ class EvalInfoResponseHandler(ResponseHandler[dict, None]):
     @classmethod
     def _handle_error(cls, response: Response) -> None:
         if response.status_code in (401, 403):
-            raise InvalidAuthError()
-        raise DatasetError(f"Failed to get evaluation info: {response.status_code}")
+            raise auth_error(response)
+        reason = server_reason(response) or "the server gave no reason"
+        raise DatasetError(f"Failed to get evaluation info: {response.status_code}: {reason}")
 
 
 class Dataset(APIKeyAuth):

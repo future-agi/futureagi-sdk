@@ -6,13 +6,20 @@ import numpy as np
 import pandas as pd
 from requests import Response
 
+from fi.api._server_errors import auth_error, request_refused
 from fi.api.auth import APIKeyAuth, ResponseHandler
 from fi.utils._user_agent import handwritten_user_agent
 from fi.api.types import HttpMethod, RequestConfig
 from fi.annotations.types import AnnotationLabel, BulkAnnotationResponse, Project
-from fi.utils.errors import InvalidAuthError, SDKException
+from fi.utils.errors import SDKException
 from fi.utils.logging import logger
 from fi.utils.routes import Routes
+
+
+def _raise_for_status(response: Response) -> None:
+    if response.status_code in (401, 403):
+        raise auth_error(response)
+    raise request_refused(response)
 
 
 class _AnnotationResponseHandler(ResponseHandler[Dict[str, Any], BulkAnnotationResponse]):
@@ -34,16 +41,7 @@ class _AnnotationResponseHandler(ResponseHandler[Dict[str, Any], BulkAnnotationR
 
     @classmethod
     def _handle_error(cls, response: Response) -> None:
-        if response.status_code in (401, 403):
-            raise InvalidAuthError()
-        try:
-            detail = response.json()
-        except Exception:
-            response.raise_for_status()
-            return
-        if isinstance(detail, dict):
-            raise SDKException(detail.get("message", response.text))
-        response.raise_for_status()
+        _raise_for_status(response)
 
 
 class _AnnotationLabelsResponseHandler(ResponseHandler[List[Dict[str, Any]], List[AnnotationLabel]]):
@@ -62,10 +60,7 @@ class _AnnotationLabelsResponseHandler(ResponseHandler[List[Dict[str, Any]], Lis
 
     @classmethod
     def _handle_error(cls, response: Response) -> None:
-        if response.status_code in (401, 403):
-            raise InvalidAuthError()
-        else:
-            response.raise_for_status()
+        _raise_for_status(response)
 
 
 class _ProjectsResponseHandler(ResponseHandler[List[Dict[str, Any]], List[Project]]):
@@ -93,10 +88,7 @@ class _ProjectsResponseHandler(ResponseHandler[List[Dict[str, Any]], List[Projec
 
     @classmethod
     def _handle_error(cls, response: Response) -> None:
-        if response.status_code in (401, 403):
-            raise InvalidAuthError()
-        else:
-            response.raise_for_status()
+        _raise_for_status(response)
 
 
 # The type at the end of a column name, and the type of the label it writes to.

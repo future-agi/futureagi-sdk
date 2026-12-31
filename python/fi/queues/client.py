@@ -5,6 +5,7 @@ from urllib.parse import parse_qs, urlparse
 
 from requests import Response
 
+from fi.api._server_errors import auth_error, server_reason
 from fi.api.auth import APIKeyAuth, ResponseHandler
 from fi.utils._user_agent import handwritten_user_agent
 from fi.api.types import HttpMethod, RequestConfig
@@ -21,7 +22,6 @@ from fi.queues.types import (
     Score,
 )
 from fi.utils.errors import (
-    InvalidAuthError,
     RateLimitError,
     SDKException,
     ServerError,
@@ -203,19 +203,15 @@ class _LabelListResponseHandler(ResponseHandler[Dict[str, Any], List[AnnotationL
 def _raise_for_status(response: Response) -> None:
     status = response.status_code
     if status == 401 or status == 403:
-        raise InvalidAuthError()
+        raise auth_error(response)
+    reason = server_reason(response)
     if status == 429:
-        raise RateLimitError()
+        raise RateLimitError(reason)
     if status == 503:
-        raise ServiceUnavailableError()
+        raise ServiceUnavailableError(reason)
     if status >= 500:
-        raise ServerError()
-    try:
-        detail = response.json()
-        msg = detail.get("message", detail.get("detail", response.text))
-    except Exception:
-        msg = None
-    raise SDKException(msg or f"HTTP {status}")
+        raise ServerError(reason)
+    raise SDKException(reason or f"HTTP {status}")
 
 
 # ---------------------------------------------------------------------------
