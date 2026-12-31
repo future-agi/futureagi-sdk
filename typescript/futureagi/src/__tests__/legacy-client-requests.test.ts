@@ -299,10 +299,13 @@ test.each([
         await watch(new Prompt(template(), options), {}).delete();
         expect(limits.splice(0)).toEqual([write, write, write, write, write, write]);
 
-        const kb = watch(new KnowledgeBase(undefined, options), { id: 'kb-id', result: { kb_id: 'kb-id', kb_name: 'library', file_ids: [] } });
-        await kb.createKb('library', [file]).catch(() => undefined);
-        expect(limits).toContain(upload);
-        expect(limits.filter(limit => limit !== undefined && limit !== upload)).toEqual([]);
+        const library = { id: 'kb-id', name: 'library', kb_id: 'kb-id', kb_name: 'library', file_ids: ['file-id'], files: ['file-id'] };
+        const kb = () => watch(new KnowledgeBase(undefined, options), { ...library, result: { ...library, table_data: [library] } });
+        // The upload is the last request of a call.
+        await kb().createKb('library', [file]).catch(() => undefined);
+        expect(limits.splice(0).filter(limit => limit !== undefined)).toEqual([upload]);
+        await kb().updateKb({ kbName: 'library', newName: 'books' }).catch(() => undefined);
+        expect(limits.splice(0).filter(limit => limit !== undefined)).toEqual([upload]);
     } finally {
         rmSync(folder, { recursive: true });
     }
