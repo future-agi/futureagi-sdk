@@ -420,8 +420,9 @@ def _reject_inline_scores(items: Sequence[Mapping[str, Any]]) -> None:
         if present:
             fields = ", ".join(present)
             raise ValueError(
-                f"upload_results does not accept inline {fields} fields (row {index}); "
-                "use score_refs or evaluate_external_run() to score uploaded results."
+                f"upload_results does not accept inline {fields} fields (row {index}). To have scores on the "
+                "platform, create the run with evaluator_metric_ids and call evaluate_external_run(), or "
+                "send score_refs for these evaluators."
             )
 
 
@@ -431,7 +432,7 @@ def _validate_external_evaluation_scope(
     mapping: Optional[Mapping[str, str]],
 ) -> tuple[str, Optional[List[str]], Optional[Dict[str, str]]]:
     version_id = str(evaluator_version_id or "").strip()
-    normalized_item_ids = as_list(item_ids) if item_ids is not None else None
+    normalized_item_ids = _normalize_uuid_identifiers(item_ids)
     normalized_mapping = dict(mapping) if mapping is not None else None
     if not version_id and (not normalized_item_ids or not normalized_mapping):
         raise ValueError(
@@ -1999,8 +2000,12 @@ class Experiments(ExperimentsResource):
         (stored as ``output``) or a mapping containing ``output``, ``status`` and
         related result fields.  Rows are fetched in bounded pages and retain their
         source ``row_id`` when uploaded.
+
+        ``score``, ``scores`` and ``passed`` of a result are not uploaded.  To score the
+        rows on the platform, pass ``evaluators=[metric_id]`` and call
+        `evaluate_external_run` with the ``run_id`` of the result.
         """
-        dataset_id = _normalize_uuid_identifier(dataset_id)
+        dataset_id =_normalize_uuid_identifier(dataset_id)
         experiment_id = _normalize_uuid_identifier(experiment_id)
         run_id = _normalize_uuid_identifier(run_id)
         dataset_version_id = _normalize_uuid_identifier(dataset_version_id)
@@ -2775,7 +2780,19 @@ class Experiments(ExperimentsResource):
         mapping: Optional[Mapping[str, str]] = None,
         options: Optional[RequestOptions] = None,
     ) -> Dict[str, Any]:
-        """Score an external experiment run with an evaluator metric (W7)."""
+        """Score an external experiment run with an evaluator metric (W7).
+
+        ``evaluator_metric_id`` is the ID of an evaluation of the dataset, as
+        ``datasets.evals.list(dataset_id, eval_type="user")`` gives it.  With
+        ``evaluator_version_id`` the evaluation must be bound to the run: name it in
+        ``evaluator_metric_ids`` of `upload_results`, and read its version from
+        ``evaluator_bindings`` of `get_external_run`.  ``mapping`` names what the evaluator
+        reads, for example ``{"output": "output"}``.  The scores are in a run of their own,
+        which this call returns.
+        """
+        run_id, eval_run_id, evaluator_metric_id = map(
+            _normalize_uuid_identifier, (run_id, eval_run_id, evaluator_metric_id)
+        )
         version_id, normalized_item_ids, normalized_mapping = _validate_external_evaluation_scope(
             evaluator_version_id, item_ids, mapping
         )
@@ -2865,7 +2882,17 @@ class Experiments(ExperimentsResource):
         options: Optional[RequestOptions] = None,
         sleep_fn: Callable[[float], None] = time.sleep,
     ) -> Dict[str, Any]:
-        """Upload per-row experiment run results with strict schema & <=100 batching."""
+        """Upload per-row experiment run results with strict schema & <=100 batching.
+
+        A row has no ``score``, ``scores`` or ``passed``.  ``evaluator_metric_ids`` binds
+        evaluations of the dataset to the run that this call creates; a run that exists
+        already keeps its own.  Only bound evaluations can score the run with
+        `evaluate_external_run` and a version, and only for these a row can bring its own
+        ``score_refs``; see ``docs/experiments-reporter.md`` in the repository.
+        """
+        dataset_id, run_id, dataset_version_id, experiment_id = map(
+            _normalize_uuid_identifier, (dataset_id, run_id, dataset_version_id, experiment_id)
+        )
         if not (1 <= batch_size <= 100):
             raise ValueError("batch_size must be between 1 and 100")
         rows = [dict(r) for r in as_list(items)]
@@ -2895,7 +2922,7 @@ class Experiments(ExperimentsResource):
             elif dataset_id:
                 create_body["dataset_id"] = dataset_id
             if evaluator_metric_ids is not None:
-                create_body["evaluator_metric_ids"] = as_list(evaluator_metric_ids)
+                create_body["evaluator_metric_ids"] = _normalize_uuid_identifiers(evaluator_metric_ids)
             if experiment_id is not None:
                 create_body["experiment_id"] = experiment_id
             if model_config is not None:
@@ -4000,6 +4027,9 @@ class AsyncExperiments(AsyncExperimentsResource):
         mapping: Optional[Mapping[str, str]] = None,
         options: Optional[RequestOptions] = None,
     ) -> Dict[str, Any]:
+        run_id, eval_run_id, evaluator_metric_id = map(
+            _normalize_uuid_identifier, (run_id, eval_run_id, evaluator_metric_id)
+        )
         version_id, normalized_item_ids, normalized_mapping = _validate_external_evaluation_scope(
             evaluator_version_id, item_ids, mapping
         )
@@ -4089,6 +4119,9 @@ class AsyncExperiments(AsyncExperimentsResource):
         options: Optional[RequestOptions] = None,
         sleep_fn: Callable[[float], Any] = asyncio.sleep,
     ) -> Dict[str, Any]:
+        dataset_id, run_id, dataset_version_id, experiment_id = map(
+            _normalize_uuid_identifier, (dataset_id, run_id, dataset_version_id, experiment_id)
+        )
         if not (1 <= batch_size <= 100):
             raise ValueError("batch_size must be between 1 and 100")
         rows = [dict(r) for r in as_list(items)]
@@ -4118,7 +4151,7 @@ class AsyncExperiments(AsyncExperimentsResource):
             elif dataset_id:
                 create_body["dataset_id"] = dataset_id
             if evaluator_metric_ids is not None:
-                create_body["evaluator_metric_ids"] = as_list(evaluator_metric_ids)
+                create_body["evaluator_metric_ids"] = _normalize_uuid_identifiers(evaluator_metric_ids)
             if experiment_id is not None:
                 create_body["experiment_id"] = experiment_id
             if model_config is not None:

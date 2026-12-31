@@ -47,7 +47,8 @@ export interface RunExperimentParams<TOutput = unknown> {
     datasets?: Pick<Datasets, "getExamples">;
   };
   /**
-   * Upload task outputs and errors via client.experiments.uploadResults() (local evaluator scores stay local).
+   * Upload task outputs and errors via client.experiments.uploadResults(). The scores of `evaluators` stay local.
+   * To score the rows on the platform, call uploadResults() yourself with `evaluatorMetricIds`, then evaluateExternalRun().
    * Every row needs its platform dataset row UUID in `row_id` (or `id`); omit `dataset` to run the platform rows.
    */
   upload?: boolean;

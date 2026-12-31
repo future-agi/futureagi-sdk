@@ -184,6 +184,42 @@ def test_evaluate_external_run_requires_scope_without_version() -> None:
     assert transport.calls[-1][3]["mapping"] == {"output": "output"}
 
 
+@pytest.mark.parametrize("async_mode", [False, True])
+def test_external_run_calls_take_uuid_objects(async_mode: bool) -> None:
+    dataset, run, metric, version, item = (uuid.uuid4() for _ in range(5))
+    transport = _AsyncTransport() if async_mode else _SyncTransport()
+    exps: Any = AsyncExperiments(transport) if async_mode else Experiments(transport)
+    upload = exps.upload_results(
+        [{"row_id": item, "output": "x"}],
+        dataset_id=dataset, run_id=run, experiment_id=item, evaluator_metric_ids=[metric],
+    )
+    if async_mode:
+        asyncio.run(upload)
+    created, stored = transport.calls[0], transport.calls[1]
+    assert created[3]["run_id"] == str(run)
+    assert created[3]["dataset_id"] == str(dataset)
+    assert created[3]["experiment_id"] == str(item)
+    assert created[3]["evaluator_metric_ids"] == [str(metric)]
+    assert stored[3]["items"][0]["example_id"] == str(item)
+
+    transport.calls.clear()
+    scored = exps.evaluate_external_run(
+        run, evaluator_metric_id=metric, eval_run_id=item, evaluator_version_id=version, item_ids=[item]
+    )
+    if async_mode:
+        asyncio.run(scored)
+    assert transport.calls[0][1] == f"/model-hub/experiment-runs/{run}/evaluate/"
+    assert transport.calls[0][3] == {
+        "run_id": str(item), "evaluator_metric_id": str(metric),
+        "evaluator_version_id": str(version), "item_ids": [str(item)],
+    }
+
+
+def test_refused_scores_name_what_the_server_needs() -> None:
+    with pytest.raises(ValueError, match=r"evaluator_metric_ids.*evaluate_external_run\(\).*score_refs"):
+        Experiments(_SyncTransport()).upload_results([{"row_id": "r-1", "scores": {"a": 1}}], dataset_id="ds-1")
+
+
 @pytest.mark.asyncio
 async def test_async_evaluate_external_run_requires_scope_without_version() -> None:
     transport = _AsyncTransport()
