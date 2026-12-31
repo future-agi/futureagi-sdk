@@ -669,6 +669,20 @@ def test_a_key_that_the_code_does_not_take_is_left_out_of_a_mapping(attached, is
     assert "extra" in _CodeEvalServer(BOTH, attached=attached).run(is_async, mapping={"output": "output", "extra": "answer"})["mapping"]
 
 
+@pytest.mark.parametrize("code,language,mapping,warned", [
+    (BOTH, "python", {"output": "output", "expectd": "answer"}, True),
+    ("function evaluate({ output, expected, ...rest }) { return output === expected; }", "javascript", {"output": "output", "expectd": "answer"}, True),
+    (BOTH, "python", {"output": "output", "row_context": "answer"}, False),
+    # The code may read the name from its **kwargs, and nothing else is left out.
+    ("def evaluate(output, **kwargs):\n    return kwargs.get('gold') == output\n", "python", {"output": "output", "gold": "answer"}, False),
+    (ANY_NAME, "python", {"gold": "answer"}, False),
+])
+def test_a_key_that_the_code_does_not_list_is_named(code, language, mapping, warned, recwarn) -> None:
+    sent = _CodeEvalServer(code, language=language).run(mapping=mapping)
+    assert sent["mapping"].keys() == mapping.keys()
+    assert any("The mapping names 'expectd'" in str(w.message) for w in recwarn.list) == warned
+
+
 @pytest.mark.parametrize("code", [
     "def main(output):\n    return 1.0\nevaluate = score\n",
     "def evaluate(output):\n    return 1.0\nif True:\n    def evaluate(output, gold):\n        return 1.0\n",

@@ -1305,6 +1305,11 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
                         used_mapping = {**used_mapping, **by_name}
                     warnings.warn(_named_like_settings(name, by_name, by_name.keys() <= used_mapping.keys()),
                                   UserWarning, stacklevel=4)
+        if requested_mapping is not None and inputs is not None and (new_code or declared_inputs(details[name]) is None):
+            unknown = inputs.not_listed(used_mapping)
+            if unknown:
+                warnings.warn(f"The mapping names {quoted(unknown)}, which the code of eval template {name!r} does not list. "
+                              "Check the name.", UserWarning, stacklevel=4)
         settings["mapping"] = used_mapping
 
         if metric:

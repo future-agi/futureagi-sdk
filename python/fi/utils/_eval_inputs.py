@@ -56,6 +56,15 @@ class EvalInputs:
             return False
         return self.accepted is None or key in self.accepted
 
+    def not_listed(self, mapping: Mapping[str, Any]) -> List[str]:
+        """The keys of ``mapping`` that the code gets, but does not list. They may be misspelt."""
+        if not self.names and not self.settings:
+            return []
+        others = [key for key in mapping if key not in {*self.names, *self.settings, *_NOT_INPUTS}]
+        # Code that uses ``**kwargs`` may read another name, so that is only doubtful while an input is left out.
+        left_out = any(key not in mapping and key not in self.optional for key in self.names)
+        return others if left_out or not self.any_name else []
+
 
 _UNREADABLE = EvalInputs(any_name=True, readable=False)
 # The ``eval_type_id`` of evaluators with a prompt. They read its variables, which they declare as required keys.
