@@ -35,6 +35,7 @@ from typing import (
 )
 from urllib.parse import quote, urlparse
 
+from fi.experiments._verdict import task_status
 from fi.utils._json_values import refuse, to_json_value
 
 from ...utils._lists import as_list, one_list
@@ -2020,8 +2021,8 @@ class Experiments(ExperimentsResource):
         source ``row_id`` when uploaded.
 
         A row is ``failed`` when ``task`` raises, and also when it returns a mapping with
-        an ``error`` that is not empty and no ``status`` of its own.  The error text is
-        uploaded with the row.
+        an ``error`` that is not empty, or a ``status`` such as ``failed``.  The error text
+        is uploaded with the row.  With the status ``completed`` the row is completed.
 
         ``score``, ``scores`` and ``passed`` of a result are not uploaded.  To score the
         rows on the platform, pass ``evaluators=[metric_id]`` and call
@@ -2086,13 +2087,7 @@ class Experiments(ExperimentsResource):
                         )
                 else:
                     item = {"output": result}
-                error = item.get("error")
-                if isinstance(error, BaseException):
-                    item["error"] = f"{type(error).__name__}: {error}"
-                if not item.get("status"):
-                    # A task that catches its own error returns it. An empty one is no error.
-                    has_error = bool(error.strip() if isinstance(error, str) else error)
-                    item["status"] = "failed" if has_error else "completed"
+                item["status"], item["error"] = task_status(item.get("status"), item.get("error"))
             except Exception as exc:
                 item = {"status": "failed", "error": f"{type(exc).__name__}: {exc}"}
             if row_id:
