@@ -19,7 +19,7 @@ from pathlib import Path
 from urllib.parse import quote, urlparse
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from fi.experiments._verdict import read_score, read_verdict
+from fi.experiments._verdict import read_score, read_verdict, task_status
 from fi.utils._json_values import to_json_value, to_single
 from fi.utils.constants import get_base_url
 
@@ -126,7 +126,10 @@ def _build_parser() -> argparse.ArgumentParser:
         "--max-error-rate",
         type=float,
         default=None,
-        help="Maximum fraction of failed trials allowed (0.0 to 1.0); with --fail-under also of rows without a score",
+        help=(
+            "Maximum fraction of rows (0.0 to 1.0) that may fail (the target raised or returned an error) or give "
+            '"score" or "passed" without a result, such as None; with --fail-under also of rows without a score'
+        ),
     )
     run_p.add_argument("--json", action="store_true", dest="as_json", help="Emit structured JSON report")
     run_p.add_argument("--no-env-file", action="store_true", help="Do not load .env files automatically")
@@ -705,7 +708,9 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         )
         completed = 0
         failed = 0
+        skipped = 0
         unscored = 0  # completed rows with a score that is not finite
+        no_verdict = 0  # completed rows with a "score" or "passed" that says nothing, such as None
         scores: List[float] = []
         row_results: List[Dict[str, Any]] = []
         enable_trace = not bool(args.no_trace)
@@ -729,18 +734,25 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             if row_span_id:
                 row_entry["root_span_id"] = row_span_id
             if row_exc is None:
-                score = _coerce_score(out)
+                status, error = task_status(out.get("status"), out.get("error")) if isinstance(out, dict) else ("completed", None)
+                has_answer = status == "completed"
+                score = _coerce_score(out) if has_answer else None
                 if score is not None and not math.isfinite(score):
                     # A NaN mean is never below --fail-under, so such a score fails the gate by itself.
                     # The target did its work: the row keeps its output, also in an upload.
                     row_entry["score_error"] = f"score is not a finite number: {score}"
-                    row_entry["passed"] = False
                     unscored += 1
                     score = None
+                elif has_answer and score is None and isinstance(out, dict) and not out.keys().isdisjoint(("score", "passed")):
+                    no_verdict += 1
                 if score is not None:
                     scores.append(score)
-                completed += 1
-                row_entry["status"] = "completed"
+                completed += has_answer
+                skipped += status == "skipped"
+                failed += status == "failed"
+                row_entry["status"] = status
+                if error is not None:
+                    row_entry["error"] = error
                 row_entry["latency_ms"] = latency_ms
                 if isinstance(out, dict):
                     if "output" in out:
@@ -752,7 +764,7 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
                     else:
                         row_entry["output"] = to_json_value(out)
                     passed = read_verdict(out.get("passed"))
-                    if passed is not None and "score_error" not in row_entry:
+                    if passed is not None and has_answer and "score_error" not in row_entry:
                         row_entry["passed"] = passed
                 else:
                     row_entry["output"] = to_json_value(out)
@@ -772,7 +784,7 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         trials = len(rows)
         # Without a score there is no mean, and --fail-under cannot pass (see "missing" below).
         mean_score = (sum(scores) / len(scores)) if scores else None
-        error_rate = ((failed + unscored) / trials) if trials > 0 else 0.0
+        error_rate = ((failed + unscored + no_verdict) / trials) if trials > 0 else 0.0
 
         gate_code = 0
         gate_text: Dict[str, Any] = {}
@@ -799,14 +811,13 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
         elif failed + unscored > 0 and args.max_error_rate is None:
             gate_code = 5
         has_gate = args.fail_under is not None or args.max_error_rate is not None
-        if not has_gate:
-            verdicts = [entry.get("passed") if "score_error" not in entry else None for entry in row_results]
-            text = (
-                f"no gate was set. {verdicts.count(True)} of {trials} rows passed, {verdicts.count(False)} failed, "
-                f"{verdicts.count(None)} without a result"
+        if args.fail_under is None and not args.as_json:
+            verdicts = [entry.get("passed") for entry in row_results]
+            print(
+                f"{label}: {'' if has_gate else 'no gate was set. '}{verdicts.count(True)} of {trials} rows passed, "
+                f"{verdicts.count(False)} failed, {verdicts.count(None)} without a result",
+                file=sys.stderr, flush=True,
             )
-            if not args.as_json:
-                print(f"{label}: {text}", file=sys.stderr, flush=True)
 
         if gate_code == 1 or (gate_code == 5 and worst == 0):
             worst = gate_code
@@ -983,7 +994,7 @@ def _run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
                 "trials": trials,
                 "completed": completed,
                 "failed": failed,
-                "skipped": 0,
+                "skipped": skipped,
                 "mean_score": None if mean_score is None else round(mean_score, 6),
             },
             "gate": {

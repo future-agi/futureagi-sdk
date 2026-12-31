@@ -70,6 +70,8 @@ from fi.utils._eval_inputs import (
     running_version,
     version_inputs,
 )
+from fi.utils._lists import as_list as _as_list
+from fi.utils._result_cells import is_result_column
 from fi.utils.routes import Routes
 from fi.utils.utils import get_tempfile_path, get_keys_from_env, get_base_url_from_env  # noqa: F401 (names importable from this module since 0.8.0)
 
@@ -80,6 +82,7 @@ IMPORT_POLL_INTERVAL = 1  # seconds
 # From 3.1 on, pandas reads every digit of a CSV file by itself, and warns about float_precision and convert_dates.
 _PANDAS_3_1 = tuple(int(part) for part in re.findall(r"\d+", pd.__version__)[:2]) >= (3, 1)
 _CSV_EXACT: Dict[str, Any] = {} if _PANDAS_3_1 else {"float_precision": "round_trip"}
+_UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
 
 
 def _numbers_as_read_json(cells: pd.Series) -> pd.Series:
@@ -680,24 +683,27 @@ class Dataset(APIKeyAuth):
         if not model:
             raise DatasetValidationError("Model cannot be empty for evaluation.")
 
-        # Query backend for all evals and match by name (case-insensitive)
+        # Query backend for all evals and match by name: the exact one, else the only one without regard to case
         evals_url = f"{self._base_url}/sdk/api/v1/get-evals/"
         all_evals = self.request_with_retry(
             config=RequestConfig(method=HttpMethod.GET, url=evals_url, timeout=DEFAULT_API_TIMEOUT),
             response_handler=EvalInfoResponseHandler,
         )
-        eval_id = None
-        matched_eval = None
-        if isinstance(all_evals, list):
-            for ev in all_evals:
-                if ev.get("name", "").lower() == eval_template.lower():
-                    candidate_id = ev.get("eval_id")
-                    if candidate_id is not None:
-                        eval_id = candidate_id
-                        matched_eval = ev
-                        break
+        listed = all_evals if isinstance(all_evals, list) else []
+        usable = [ev for ev in listed if ev.get("eval_id") is not None]
+        matches = [ev for ev in usable if ev.get("name") == eval_template]
+        if not matches:
+            matches = [ev for ev in usable if (ev.get("name") or "").lower() == eval_template.lower()]
+            names = sorted({ev["name"] for ev in matches})
+            if len(names) > 1:
+                raise DatasetValidationError(
+                    f"Evaluation template '{eval_template}' fits more than one evaluator: {quoted(names)}. "
+                    "Nothing was added. Use the exact name."
+                )
+        matched_eval = matches[0] if matches else None
+        eval_id = matched_eval["eval_id"] if matched_eval else None
         if eval_id is None:
-            available = sorted({ev.get("name", "") for ev in all_evals}) if isinstance(all_evals, list) else []
+            available = sorted({ev.get("name") or "" for ev in listed})
             raise DatasetValidationError(
                 f"Unknown template: '{eval_template}'. Available: {available}"
             )
@@ -1158,6 +1164,7 @@ class Dataset(APIKeyAuth):
         structured_cells: Optional[Dict[str, List[Any]]] = None
         text_cells: Optional[Dict[str, List[Any]]] = {} if load_to_pandas else None
         column_types: Dict[str, DataTypeChoices] = {}
+        result_columns: Dict[str, None] = {}
         if parse_json and load_to_pandas:
             structured_cells = {}
         if not file_path and load_to_pandas:
@@ -1182,6 +1189,7 @@ class Dataset(APIKeyAuth):
                 structured_cells=structured_cells,
                 text_cells=text_cells,
                 column_types=column_types,
+                result_columns=result_columns,
             )
             if load_to_pandas:
                 frame = self._read_downloaded_file(file_path, format=format)
@@ -1202,6 +1210,7 @@ class Dataset(APIKeyAuth):
                 if suffix != ".csv":
                     frame = self._parse_datetime_cells(frame, column_types)
                 frame = self._restore_missing_cells(frame, column_types)
+                self._warn_about_missing_results(frame, result_columns)
                 if renamed:
                     frame.columns = labels
                 return frame
@@ -1217,6 +1226,7 @@ class Dataset(APIKeyAuth):
         structured_cells: Optional[Dict[str, List[Any]]] = None,
         text_cells: Optional[Dict[str, List[Any]]] = None,
         column_types: Optional[Dict[str, DataTypeChoices]] = None,
+        result_columns: Optional[Dict[str, None]] = None,
     ) -> int:
         """Write every page of the dataset to ``file_path`` and return the number of rows.
 
@@ -1239,6 +1249,7 @@ class Dataset(APIKeyAuth):
         type of every column by name. A column that stays text because a cell would lose
         something in its type counts as a text column in all three. Without
         ``structured_cells`` so do the JSON and array columns of a CSV file.
+        A ``result_columns`` dict gets the names of the columns with results of evaluations.
         """
         # The same dispatch as DatasetTable.to_file: by the end of the path.
         extension = None
@@ -1298,6 +1309,10 @@ class Dataset(APIKeyAuth):
                         column_types.update(
                             (column.name, column.data_type)
                             for column in dataset_table.columns
+                        )
+                    if result_columns is not None:
+                        result_columns.update(
+                            (column.name, None) for column in dataset_table.columns if is_result_column(column.source)
                         )
                     if text_cells is not None:
                         for column in dataset_table.columns:
@@ -1490,6 +1505,17 @@ class Dataset(APIKeyAuth):
                 cells = cells.astype(object)
                 frame[column_name] = cells.where(cells.notna(), None)
         return frame
+
+    def _warn_about_missing_results(self, frame: pd.DataFrame, result_columns: Collection[str]) -> None:
+        """One warning for a DataFrame with evaluations that have no result in some rows."""
+        missing = {name: int(frame[name].isna().sum()) for name in result_columns if name in frame.columns}
+        found = [f"{name!r} in {count}" for name, count in missing.items() if count]
+        if found:
+            logging.warning(
+                "Dataset '%s': evaluations without a result, of %d rows: %s. These cells are empty (NaN or <NA>), and NaN "
+                "counts as true in an 'if'. Check .isna() before you use the values.",
+                self.dataset_config.name if self.dataset_config else "", len(frame), ", ".join(found),
+            )
 
     @staticmethod
     def _read_json(file_path: str, *, lines: bool) -> pd.DataFrame:
@@ -1728,14 +1754,20 @@ class Dataset(APIKeyAuth):
         """The dataset that has this name now, as a ``Dataset`` with the settings of this call.
 
         Every call asks the server: a dataset can be renamed at any time, and another one can get its name.
-        An empty name is refused."""
+        An empty name is refused. ``excluded_datasets`` are the IDs or names of datasets that are never returned."""
+        if not isinstance(dataset_name, str) and hasattr(dataset_name, "__iter__"):
+            raise DatasetValidationError(f"Give one dataset name as text, not a {type(dataset_name).__name__}.")
         if dataset_name is None or not str(dataset_name).strip():
             raise DatasetValidationError("Dataset name must be provided.")
         request_instance = cls._get_instance(**kwargs)
 
         params = {"search_text": dataset_name}
-        if excluded_datasets:
-            params["excluded_datasets"] = excluded_datasets
+        given = _as_list(() if excluded_datasets is None else excluded_datasets)
+        excluded = {(value if isinstance(value, str) else str(value)).strip() for value in given}
+        # The server takes only IDs. A dataset that it leaves out is no second one with the same name.
+        excluded_ids = sorted(value.lower() for value in excluded if _UUID.fullmatch(value))
+        if excluded_ids:
+            params["excluded_dataset"] = excluded_ids
 
         url = f"{request_instance._base_url}/{Routes.dataset_names.value}"
         
@@ -1749,6 +1781,10 @@ class Dataset(APIKeyAuth):
                 ),
                 response_handler=DatasetResponseHandler,
             )
+            if isinstance(fetched_dataset_config, DatasetConfig) and (
+                str(fetched_dataset_config.id) in excluded_ids or fetched_dataset_config.name in excluded
+            ):
+                raise DatasetNotFoundError("The dataset with this name is excluded.")
         except DatasetNotFoundError:
             raise DatasetNotFoundError(f"Dataset named '{dataset_name}' not found (excluded: {excluded_datasets}).")
         except Exception as e:

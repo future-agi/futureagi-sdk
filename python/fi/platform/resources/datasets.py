@@ -29,6 +29,7 @@ from typing import (
 from urllib.parse import quote
 
 from ...utils._lists import as_list, one_list
+from ...utils._result_cells import is_result_column, stored_result
 from .. import _operations as _ops
 from .. import models
 from .._errors import ResponseValidationError
@@ -1131,6 +1132,7 @@ def _extract_examples_from_table_payload(
     col_entries = data.get("column_config") or data.get("columns") or []
     id_to_name: Dict[str, str] = {}
     ordered_col_names: List[str] = []
+    result_columns: Dict[str, Tuple[Any, Any]] = {}  # source and type by name
     for col in col_entries:
         if not isinstance(col, Mapping):
             continue
@@ -1140,6 +1142,15 @@ def _extract_examples_from_table_payload(
             id_to_name[cid] = cname
         if cname and cname not in ordered_col_names:
             ordered_col_names.append(cname)
+        source = col.get("origin_type") or col.get("originType") or col.get("source")
+        if is_result_column(source):
+            result_columns[cname] = source, col.get("data_type") or col.get("dataType")
+
+    def _with_result(cname: str, val: Any, cell: Any) -> Any:
+        if cname not in result_columns:
+            return val
+        status = cell.get("status") if isinstance(cell, Mapping) else None
+        return stored_result(val, status, *result_columns[cname])
 
     field_allowlist: Optional[List[str]] = None
     if fields is not None:
@@ -1197,7 +1208,7 @@ def _extract_examples_from_table_payload(
                     val = cell.get("cell_value")
                 if val is None and "cellValue" in cell:
                     val = cell.get("cellValue")
-                values[cname] = val
+                values[cname] = _with_result(cname, val, cell)
                 if cname not in ordered_col_names:
                     ordered_col_names.append(cname)
         else:
@@ -1216,7 +1227,7 @@ def _extract_examples_from_table_payload(
                         val = dict(raw_cell)
                 else:
                     val = raw_cell
-                values[cname] = val
+                values[cname] = _with_result(cname, val, raw_cell)
                 if cname not in ordered_col_names:
                     ordered_col_names.append(cname)
 
@@ -1355,7 +1366,8 @@ class Datasets(DatasetsResource):
         Supports row selection (``row_ids``), field allowlisting (``fields``), deterministic ordering
         (``order_by``, ``order``), and per-field character caps (``max_field_chars``). ``order_by``
         is the name or id of a column. When no column has that name, ``"order"`` is the position of
-        the row and ``"row_id"`` or ``"id"`` its id; these read the whole dataset. ``order`` without ``order_by`` orders only the rows that ``limit`` and ``offset`` select.
+        the row and ``"row_id"`` or ``"id"`` its id; these read the whole dataset. In a column with results of an
+        evaluation, a cell without a result is ``None``, as in a download. ``order`` without ``order_by`` orders only the rows that ``limit`` and ``offset`` select.
         """
         row_ids = None if row_ids is None else as_list(row_ids)  # read more than once below
         ds_id, norm_order = _validate_examples_params(

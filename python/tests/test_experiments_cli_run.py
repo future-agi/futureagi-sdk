@@ -618,6 +618,80 @@ def test_cli_without_a_gate_says_so_and_counts_the_rows(tmp_path, capsys):
     assert f"{report['runs'][0]['label']}: {said}" in capsys.readouterr().err.splitlines()
     experiments_cli_main(["run", *files, "--fail-under", "0.5"])
     assert "no gate" not in capsys.readouterr().err
+    experiments_cli_main(["run", *files, "--max-error-rate", "1"])
+    said = "2 of 6 rows passed, 1 failed, 3 without a result"
+    assert f"{report['runs'][0]['label']}: {said}" in capsys.readouterr().err.splitlines()
+
+
+_GIVEN = "def run(row):\n    return row['given']\n"
+
+
+@pytest.mark.parametrize("given,error,output", [
+    ({"output": None, "error": "model is down"}, "model is down", None),
+    ({"output": "half", "error": "cut off", "score": 1.0, "passed": True}, "cut off", "half"),
+    ({"error": {"code": 500}}, '{"code": 500}', {"error": {"code": 500}}),
+    ({"output": "a", "status": "failed"}, 'The task returned the status "failed".', "a"),
+    ({"output": "a", "status": "Error", "error": "no quota"}, "no quota", "a"),
+    ({"output": "a", "status": "running", "passed": True}, 'The task returned the status "running".', "a"),
+    ({"output": "a", "status": "stopped", "score": 0.9}, 'The task returned the status "stopped".', "a"),
+])
+def test_cli_counts_an_error_that_the_target_returns(tmp_path, capsys, monkeypatch, given, error, output):
+    rows = [{"row_id": ROW_1, "given": {"output": "fine", "score": 1.0}}, {"row_id": ROW_2, "given": given}]
+    for gate, code in ((["--max-error-rate", "0"], 5), (["--max-error-rate", "0.5"], 0), ([], 5), (["--fail-under", "0.5"], 5)):
+        found, report = _run(tmp_path, capsys, _GIVEN, rows, *gate)
+        [run] = report["runs"]
+        assert (found, run["gate"]["passed"]) == (code, code == 0)
+        assert (run["status"], run["summary"]["completed"], run["summary"]["failed"]) == ("failed", 1, 1)
+        row = run["rows"][1]
+        assert (row["status"], row["error"], row["output"]) == ("failed", error, output)
+        assert "score" not in row and "passed" not in row
+
+    transport = _Transport()
+    _use_platform(monkeypatch, transport)
+    _run(tmp_path, capsys, _GIVEN, rows, "--dataset-id", "ds-1", "--upload", "--no-trace")
+    first, second = transport.calls[-1][2]["items"]
+    assert (first["status"], "error" in first) == ("completed", False)
+    assert (second["status"], second["error"]) == ("failed", error)
+
+
+def test_cli_keeps_the_type_of_an_exception_that_the_target_returns(tmp_path, capsys):
+    source = "def run(row):\n    return {'output': None, 'error': ValueError('too long')}\n"
+    _, report = _run(tmp_path, capsys, source, [{"id": "a"}])
+    assert report["runs"][0]["rows"][0]["error"] == "ValueError: too long"
+
+
+@pytest.mark.parametrize("given", [
+    {"error": None}, {"error": ""}, {"error": "  "}, {"error": False}, {"error": 0}, {"error": []}, {"error": {}},
+    {"status": "completed"}, {"status": "Completed", "error": "a warning"}, {"status": "archived"}, {"status": 200}, {"status": None},
+])
+def test_cli_takes_an_empty_error_and_a_status_of_the_answer_for_no_error(tmp_path, capsys, monkeypatch, given):
+    rows = [{"row_id": ROW_1, "given": {"output": "a", "score": 1.0, **given}}]
+    transport = _Transport()
+    _use_platform(monkeypatch, transport)
+    code, report = _run(tmp_path, capsys, _GIVEN, rows, "--dataset-id", "ds-1", "--upload", "--no-trace", "--max-error-rate", "0")
+    [row] = report["runs"][0]["rows"]
+    assert (code, row["status"], row["score"], row["passed"]) == (0, "completed", 1.0, True)
+    [item] = transport.calls[-1][2]["items"]
+    assert item["status"] == "completed" and "error" not in item
+
+
+def test_cli_counts_a_row_that_the_target_skipped(tmp_path, capsys):
+    rows = [{"given": {"output": "a", "score": 1.0}}, {"given": {"output": None, "status": "skipped", "passed": True}}]
+    code, report = _run(tmp_path, capsys, _GIVEN, rows, "--max-error-rate", "0")
+    [run] = report["runs"]
+    assert (code, run["summary"]["completed"], run["summary"]["failed"], run["summary"]["skipped"]) == (0, 1, 0, 1)
+    assert run["rows"][1]["status"] == "skipped" and "passed" not in run["rows"][1]
+
+
+@pytest.mark.parametrize("given,counts", [
+    ({"passed": None}, True), ({"score": None}, True), ({"passed": "N/A"}, True), ({"score": "N/A", "passed": "running"}, True),
+    ({"output": "a"}, False), (None, False), ("N/A", False), ({"score": 0.9, "passed": "N/A"}, False), ({"passed": False}, False),
+])
+def test_cli_counts_a_verdict_without_a_result_against_the_error_rate(tmp_path, capsys, given, counts):
+    rows = [{"given": {"output": "a", "score": 1.0}}, {"given": given}]
+    assert _run(tmp_path, capsys, _GIVEN, rows, "--max-error-rate", "0")[0] == (5 if counts else 0)
+    assert _run(tmp_path, capsys, _GIVEN, rows, "--max-error-rate", "0.5")[0] == 0
+    assert _run(tmp_path, capsys, _GIVEN, rows)[0] == 0  # no gate
 
 
 @pytest.mark.parametrize("flag", ["--run-id", "--resume"])
@@ -756,7 +830,7 @@ def test_cli_score_that_is_not_finite_fails_the_gate(tmp_path, capsys, score):
     assert code == 5
     assert run["status"] == "failed"
     assert run["summary"]["mean_score"] == 1.0
-    assert [row["passed"] for row in run["rows"]] == [True, False]
+    assert [row.get("passed") for row in run["rows"]] == [True, None]  # no result is no fail
     assert run["rows"][1]["score_error"] == f"score is not a finite number: {score}"
     assert "score" not in run["rows"][1]
 

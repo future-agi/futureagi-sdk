@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from enum import Enum
 from types import SimpleNamespace
 from urllib.parse import urlencode
 
@@ -35,12 +36,13 @@ class Server:
         url, params = config.url, dict(config.params or {})
         if url.endswith("get-datasets-names/"):
             self.lookups += 1
-            wanted = str(params.get("search_text") or "")
+            wanted, left_out = params.get("search_text") or "", params.pop("excluded_dataset", [])
             result = {"datasets": [
                 {"dataset_id": key, "name": name, "model_type": "GenerativeLLM"}
-                for key, name in self.datasets.items() if wanted in name
+                for key, name in self.datasets.items() if wanted in name and key not in left_out
             ]}
-            url += "?" + urlencode({key: "" if value is None else value for key, value in params.items()})
+            # doseq, as requests writes a query: the value of an enum and not its name.
+            url += "?" + urlencode({key: "" if value is None else value for key, value in params.items()}, doseq=True)
             return DatasetResponseHandler._parse_success(self._answer(url, result))
         if config.method.value == "DELETE":
             self.used += config.json["dataset_ids"]
@@ -137,6 +139,42 @@ def test_an_empty_name_is_refused_also_with_one_dataset(serve, call, name):
         CALLS[call](name)
 
     assert (server.lookups, server.used) == (0, [])
+
+
+class _Names(str, Enum):
+    DAILY = "daily"
+
+
+@pytest.mark.parametrize("name", [["daily", "weekly"], ("daily",), {"daily"}, {"daily": 1}, iter(["daily"])], ids=lambda name: type(name).__name__)
+@calls
+def test_more_than_one_name_is_refused(serve, call, name):
+    server = serve({FIRST: "daily", SECOND: "weekly"})
+
+    with pytest.raises(DatasetError, match="Give one dataset name as text, not a "):
+        CALLS[call](name)
+
+    assert (server.lookups, server.used) == (0, [])
+
+
+@calls
+def test_a_name_from_an_enum_is_a_name(serve, call):
+    server = serve({FIRST: "daily", SECOND: "weekly"})
+    CALLS[call](_Names.DAILY)
+    assert set(server.used) == {FIRST}
+
+
+@pytest.mark.parametrize("excluded", [[FIRST], FIRST, [uuid.UUID(FIRST)], [FIRST.upper()], ["daily"], [_Names.DAILY], (SECOND, FIRST)], ids=str)
+def test_an_excluded_dataset_is_never_returned(serve, excluded):
+    server = serve({FIRST: "daily"})
+    with pytest.raises(DatasetNotFoundError):
+        Dataset.get_dataset_config("daily", excluded, **KEYS).delete()
+    assert server.datasets == {FIRST: "daily"}
+
+
+def test_of_two_datasets_with_one_name_the_other_is_found(serve):
+    """The server reads the IDs under ``excluded_dataset``, and leaves these datasets out."""
+    serve({FIRST: "daily", SECOND: "daily"})
+    assert str(Dataset.get_dataset_config("daily", [FIRST, "another"], **KEYS).dataset_config.id) == SECOND
 
 
 def test_an_answer_to_a_lookup_without_a_name_is_no_dataset():

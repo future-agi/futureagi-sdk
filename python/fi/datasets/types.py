@@ -19,6 +19,7 @@ import numpy as np
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
+from fi.utils._result_cells import stored_result as _stored_result
 from fi.utils.errors import DatasetValidationError
 from fi.utils.types import ModelTypes
 
@@ -320,11 +321,6 @@ _EMPTY_IS_MISSING = frozenset(
         DataTypeChoices.JSON,
         DataTypeChoices.ARRAY,
     }
-)
-
-# Columns with the results of evaluations. Those with their reasons keep the text of a failed one: it says why.
-_RESULT_SOURCES = (
-    SourceChoices.EVALUATION, SourceChoices.EXPERIMENT_EVALUATION, SourceChoices.OPTIMISATION_EVALUATION
 )
 
 _INT64 = range(-(2**63), 2**63)  # pandas reads no larger integer back from a JSON file
@@ -834,18 +830,11 @@ class DatasetTable(BaseModel):
                 col = columns_by_id.get(cell.column_id)
                 if col is None:
                     raise ValueError(f"Column not found for cell {cell.column_id}")
-                value = cell.value
-                has_failed = (cell.status or "pass").strip().lower() != "pass"
-                if col.source in _RESULT_SOURCES and has_failed:
-                    # An evaluation that failed, was stopped or runs has a sentence there, or the result of an earlier run.
-                    value = None
-                elif col.data_type in _EMPTY_IS_MISSING and isinstance(value, str):
+                value = _stored_result(cell.value, cell.status, col.source, col.data_type)
+                if col.data_type in _EMPTY_IS_MISSING and isinstance(value, str):
                     text = value.strip()
-                    if text == "error":
-                        is_missing = has_failed or "evaluation" in (col.source or "")
-                    else:  # an evaluation that was skipped has "N/A"
-                        is_missing = not text or (text == "N/A" and col.source in _RESULT_SOURCES)
-                    if is_missing:
+                    has_failed = (cell.status or "pass").strip().lower() != "pass"
+                    if not text or (text == "error" and (has_failed or "evaluation" in (col.source or ""))):
                         value = None
                 values[col.name] = value
             for name, value in values.items():

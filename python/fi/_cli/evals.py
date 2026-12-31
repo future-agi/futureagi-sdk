@@ -148,7 +148,13 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     p.add_argument("--timeout", type=float, default=120.0, help="polling timeout in seconds (default: 120)")
     p.add_argument("--poll-interval", type=float, default=2.0, help="poll interval in seconds (default: 2)")
     p.add_argument("--pass-threshold", type=float, default=None, help="numeric score threshold for pass/fail")
-    p.add_argument("--fail-under", type=float, default=None, help="exit 1 if pass_rate is below this value (0..1, default: 1)")
+    p.add_argument(
+        "--fail-under",
+        type=float,
+        default=None,
+        help="exit 1 if a smaller share of the rows passed (0..1, default: 1); rows without a result count as not passed, "
+        "skipped rows are left out",
+    )
     p.add_argument("--no-wait", action="store_true", help="start evals without polling for completion")
     p.add_argument("--json", action="store_true", help="output JSON")
     p.set_defaults(handler=_cmd_run)

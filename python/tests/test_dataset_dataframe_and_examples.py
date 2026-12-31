@@ -210,6 +210,39 @@ def test_datasets_get_examples_selection_ordering_field_limits_and_isolation() -
 
 
 @pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("origin", ["evaluation", "experiment_evaluation", "optimisation_evaluation"])
+@pytest.mark.parametrize("data_type,value,status,expected", [
+    ("boolean", "Passed", "pass", "Passed"),
+    ("boolean", "Failed", None, "Failed"),
+    ("boolean", "Passed", "error", None),  # stopped: the value of an earlier run
+    ("boolean", "Passed", "running", None),
+    ("boolean", "Evaluation stopped by user", "error", None),
+    ("boolean", "N/A", "pass", None),
+    ("float", "0.9", "running", None),
+    ("float", "error", None, None),
+    ("text", "N/A", "pass", "N/A"),  # a choice
+    ("text", "good", "error", None),
+])
+def test_datasets_get_examples_gives_no_value_for_an_evaluation_without_a_result(
+    data_type, value, status, expected, origin, is_async
+) -> None:
+    columns = [("score", origin), ("score-reason", "evaluation_reason"), ("own", "OTHERS")]
+    cell = {"cell_value": value, "status": status}
+    answer = {"result": {
+        "column_config": [{"id": name, "name": name, "origin_type": source, "data_type": data_type} for name, source in columns],
+        "table": [{"row_id": "r-1", "order": 0, **{name: cell for name, _ in columns}}],
+        "metadata": {"has_more": False},
+    }}
+    transport = (_StubAsyncTransport if is_async else _StubSyncTransport)(lambda method, path, query: answer)
+    if is_async:
+        found = asyncio.run(AsyncDatasets(transport).get_examples("ds-1"))  # type: ignore[arg-type]
+    else:
+        found = Datasets(transport).get_examples("ds-1")  # type: ignore[arg-type]
+    # The reason says what happened, and a column of the user stays as it is.
+    assert found["examples"][0]["values"] == {"score": expected, "score-reason": value, "own": value}
+
+
+@pytest.mark.parametrize("is_async", [False, True])
 @pytest.mark.parametrize("order_by", ["order", "row_id"])
 def test_datasets_get_examples_orders_the_whole_dataset(order_by, is_async) -> None:
     rows = [{"row_id": f"r-{i:04d}", "order": i, "col-q": {"cell_value": str(i)}} for i in range(500)]
