@@ -1,7 +1,7 @@
 import uuid
 from typing import Any, Dict, List, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
 
 
 def _checked_content(content: Union[str, List[Dict[str, Any]]]) -> Union[str, List[Dict[str, Any]]]:
@@ -106,6 +106,8 @@ class PromptTemplate(BaseModel):
     # Arbitrary metadata such as deployment labels
     metadata: Optional[Any] = None
     placeholders: Optional[Union[Dict[str, List[Dict[str, Any]]], List[str]]] = {}
+    # Whether the server answered with an uncommitted version.
+    _is_draft: bool = PrivateAttr(default=False)
 
     @field_validator("name")
     def validate_name(cls, v: Optional[str]) -> Optional[str]:
