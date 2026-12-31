@@ -414,18 +414,18 @@ def _value_notes(
     return notes
 
 
-def _setting_notes(name, inputs: EvalInputs, mapping, params, asked, advice: Optional[str] = None, is_reused: bool = False) -> List[str]:
+def _setting_notes(name, inputs: EvalInputs, mapping, params, asked, advice: Optional[str] = None, every_value: bool = False) -> List[str]:
     """The settings of the code that run with another value than its default, although this call does not say so.
 
-    ``params`` has all values that the run gets. With ``is_reused`` they are those of a scoring config that the call only
-    finds by its name, so every other value is named.
+    ``params`` has all values that the run gets. ``every_value`` names also those that somebody chose: for code of this
+    call, or in a scoring config that the call only finds by its name.
     """
     notes: List[str] = []
     as_none = inputs.settings_without(mapping, params)
     if as_none:
         notes.append(f"The code of eval template {name!r} runs with None for {quoted(as_none)}, because the platform has no value "
                      f"for it. {advice or 'Make a new version of the evaluator with this code, or write the value into the code.'}")
-    kept = inputs.kept_settings(params, mapping, asked, every_value=is_reused)
+    kept = inputs.kept_settings(params, mapping, asked, every_value=every_value)
     if kept:
         notes.append(f"Eval template {name!r} runs with {_settings_text(kept)}, which does not come from this call. The default in "
                      f"the code is {_settings_text({key: inputs.settings[key] for key in kept})}. "
@@ -1590,6 +1590,11 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
             if columns is None:
                 columns = (yield datasets.get(dataset_id, column_config_only=True, options=options)).column_config or []
             used_mapping = _resolve_mapping_columns(columns, requested_mapping)
+            known_ids = {str(_column_value(column, "id")) for column in columns if column}
+            unknown = [key for key, column in used_mapping.items() if column not in known_ids]
+            if unknown:
+                warnings.warn(f"The dataset has no column with the ID that the mapping of {name!r} gives for {quoted(unknown)}. "
+                              "Check the ID, or give the name of the column.", UserWarning, stacklevel=4)
         needs_values = not gets_whole_row(details[name].config, settings)
         if new_code:
             if columns is None:
@@ -1651,7 +1656,8 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
                                  requested_mapping is not None, not needs_values, bool(new_code))
             # The server fills in the settings of the evaluator when an evaluation is attached or edited.
             sent = {**evaluator_settings, **params} if is_edited or not metric else params
-            notes += _setting_notes(name, inputs, used_mapping, sent, asked)
+            # With code of this call, a value of an earlier one may be meant for other code. Without, it was chosen for this.
+            notes += _setting_notes(name, inputs, used_mapping, sent, asked, every_value=bool(new_code))
             if new_code or declared_inputs(details[name]) is None:
                 named = [*(used_mapping if requested_mapping is not None else ()), *replaced]
                 notes += _unlisted_note(name, inputs, named, {*used_mapping, *given, *asked}, evaluator_settings)

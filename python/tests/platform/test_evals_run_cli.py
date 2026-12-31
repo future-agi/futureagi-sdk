@@ -604,8 +604,8 @@ def test_own_code_without_a_value_for_everything_it_takes_is_refused(columns, te
     ("output word", {"mapping": {"output": "output-id"}, "params": {"word": "a"}}, WORD,
      _own("def evaluate(output, word='c'):\n    return output\n"), {}, {"output": "output-id", "word": "word-id"}, {"word": "a"}),
     ("output", None, {}, _own("def evaluate(output, word='a'):\n    return output\n", {"word": ""}), {}, {"output": "output-id"}, {"word": ""}),
-    # What the evaluation has already counts, without a word: a value that is no default of the evaluator, and a column,
-    # also one of another name.
+    # What the evaluation has already counts: a value that is no default of the evaluator, which is named when this code has
+    # another default, and a column, also one of another name.
     ("output expected", {"mapping": IDS, "params": {"strict": False}}, {}, _own(STRICT), {}, IDS, {"strict": False}),
     ("output expected", {"mapping": IDS, "params": {"strict": False}}, {}, _own(JS_STRICT, language="javascript"), {}, IDS, {"strict": False}),
     ("output expected answer", {"mapping": {**IDS, "expected": "answer-id"}}, {}, _own(POSITIONAL), {}, {**IDS, "expected": "answer-id"}, None),
@@ -627,7 +627,13 @@ def test_own_code_runs_when_the_call_or_a_column_gives_everything(
     by_name = {key for key, column in mapping.items() if "mapping" not in call and known.get(key) != column}
     by_name |= {"strict"} & mapping.keys()  # a boolean that comes as text
     said = " ".join(str(w.message) for w in recwarn.list)
-    assert all(repr(key) in said for key in by_name) and bool(said) == bool(by_name)
+    code, language = config["config"]["code"], config["config"]["language"]
+    from_before = {f"runs with {key}={value!r}, which does not come from this call. The default in the code is {key}="
+                   for key, value in ((attached or {}).get("params") or {}).items()
+                   if value is not None and key not in {*mapping, *config.get("params", {})}
+                   and code_inputs(code, language).settings.get(key, value) != value}
+    assert all(repr(key) in said for key in by_name) and all(text in said for text in from_before)
+    assert bool(said) == bool(by_name or from_before)
 
 
 # The evaluator that the app writes for "check the JSON", shortened. It returns early when nothing is expected.
@@ -1143,6 +1149,40 @@ def test_what_nothing_reads_is_named_with_its_place(config, wrong, right) -> Non
     with pytest.warns(UserWarning) as caught:
         server.run(config=config)
     assert [str(w.message) for w in caught] == [f"Nothing reads {wrong}. The right place is config={right!r}."]
+
+
+def test_the_id_of_no_column_is_named(recwarn) -> None:
+    server = _CodeEvalServer(POSITIONAL)
+    server.columns.append({"id": DATASET_ID, "name": "gold"})
+    server.run(mapping={"output": "output", "expected": DATASET_ID})
+    assert not recwarn.list
+    with pytest.warns(UserWarning, match="no column with the ID that the mapping of 'quality' gives for 'expected'") as caught:
+        _CodeEvalServer(POSITIONAL).run(mapping={"output": "output", "expected": DATASET_ID})
+    assert len(caught) == 1
+
+
+def test_the_command_says_things_with_its_own_options(capsys) -> None:
+    def run(code, *more, **server):
+        with httpx.Client(transport=httpx.MockTransport(_CodeEvalServer(code, **server))) as http:
+            args = build_parser().parse_args(["evals", "run", "--dataset", DATASET_ID, "--eval", "quality", *more])
+            args._platform_client_factory = lambda: Client(api_key="k", secret_key="s", base_url="https://api.example.com", http_client=http)
+            return args.handler(args), capsys.readouterr().err
+
+    in_config = "In this command they stand in --config, as JSON: --config '{\"mapping\": {\"output\": \"<column>\"}, "
+    # The same warning comes in each call, without the path of this package.
+    for _ in range(2):
+        status, said = run(STARTER, "--no-wait")
+        assert status == 0 and said.count("\n") == 1
+        assert said.startswith("warning: Eval template 'quality' runs without a value for 'expected'.") and in_config in said
+    status, said = run(POSITIONAL, "--no-wait")
+    assert status == 1 and said.startswith("error: Eval template 'quality' needs a value for 'expected'") and in_config in said
+    handler, _ = _mock_dataset_eval_api(stats_sequence=[{"status": "Running"}])
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+        args = build_parser().parse_args(["evals", "run", "--dataset", DATASET_ID, "--eval", "is_json", "--timeout", "0.001"])
+        args._platform_client_factory = lambda: Client(api_key="k", secret_key="s", base_url="https://api.example.com", http_client=http)
+        assert args.handler(args) == 1
+    said = capsys.readouterr().err
+    assert "Pass a longer --timeout to wait" in said and "timeout_s" not in said
 
 
 def test_a_name_in_mapping_and_params_is_named() -> None:

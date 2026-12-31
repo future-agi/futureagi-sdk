@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import warnings
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
 if TYPE_CHECKING:
@@ -18,6 +19,15 @@ def _build_client(args: argparse.Namespace) -> Client:
     from fi.platform import Client
 
     return Client()
+
+
+def _say(kind: str, text: str) -> None:
+    """Write a message of the Python client to stderr, with the options of this command."""
+    text = text.replace("timeout_s", "--timeout")
+    if any(word in text for word in ("mapping", "params", "config=")):
+        text += (' In this command they stand in --config, as JSON: --config \'{"mapping": {"output": "<column>"}, '
+                 '"params": {"strict": false}}\'.')
+    sys.stderr.write(f"{kind}: {text}\n")
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
@@ -38,23 +48,35 @@ def _cmd_run(args: argparse.Namespace) -> int:
     from fi.platform import APIError, EvalRunError, ScoreTracesError
 
     client = _build_client(args)
+    failure = None
     try:
-        result = client.evals.run(
-            dataset=args.dataset,
-            eval_templates=args.eval,
-            config=config,
-            model=args.model,
-            wait=not args.no_wait,
-            timeout_s=args.timeout,
-            poll_interval_s=args.poll_interval,
-            pass_threshold=args.pass_threshold,
-        )
-    except (EvalRunError, ScoreTracesError, APIError, ValueError) as exc:
-        sys.stderr.write(f"error: {exc}\n")
-        return 1
+        # Without this they come with the path and the line of this file.
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", UserWarning)
+            try:
+                result = client.evals.run(
+                    dataset=args.dataset,
+                    eval_templates=args.eval,
+                    config=config,
+                    model=args.model,
+                    wait=not args.no_wait,
+                    timeout_s=args.timeout,
+                    poll_interval_s=args.poll_interval,
+                    pass_threshold=args.pass_threshold,
+                )
+            except (EvalRunError, ScoreTracesError, APIError, ValueError) as exc:
+                failure = exc
     finally:
         if not callable(getattr(args, "_platform_client_factory", None)):
             client.close()
+    for warning in caught:
+        if issubclass(warning.category, UserWarning):
+            _say("warning", str(warning.message))
+        else:
+            warnings.warn_explicit(warning.message, warning.category, warning.filename, warning.lineno)
+    if failure is not None:
+        _say("error", str(failure))
+        return 1
 
     if args.json:
         sys.stdout.write(json.dumps(result.to_dict(), indent=2, sort_keys=True) + "\n")
@@ -81,7 +103,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
             )
             sys.stdout.write(f"  row[{row.row_index}] ({row.row_id}): {cols}\n")
     if result.error:
-        sys.stderr.write(f"error: {result.error}\n")
+        _say("error", result.error)
 
     if args.no_wait:
         return 0
