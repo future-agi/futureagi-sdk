@@ -33,7 +33,7 @@ Changes from upstream:
     and dropped;
   - `FI_GATEWAY_API_KEY` / `FI_GATEWAY_URL` (and the `/v1` fix) apply to `AgentCC`, `Gateway` and
     `patch_openai`, through `_env.py` (`health_check` and the other helpers: see the header and
-    base-URL fix below; `validate_environment` still checks only the `AGENTCC_*` names).
+    base-URL fix below), and `validate_environment` accepts either name.
 - bugs found in the security / correctness review of futureagi-sdk#35 (regression tests in
   `tests/gateway/test_security_review_fixes.py`):
   - `redact_messages=True` was stored and never applied: callbacks (and so `RequestRecorder`)
@@ -67,20 +67,19 @@ Changes from upstream:
     counted in the session nor reported to the callbacks; `_open_stream` wraps it with the same
     `on_request_start` / `on_request_end` / `on_error` as a plain call plus the stream callbacks,
     and credits the session captured when the request started once the stream closes (tokens
-    from the last usage event, cost from the response headers; a failed stream, or one closed
-    before its end (closed early, a loop that stopped, cancellation), is an error, not a request;
-    a Responses stream is finished once its `response.completed` event has been handed out: the
-    stream counts as finished, and an error later in the body is still raised to the caller but
-    is not reported through `on_error`; a chat or legacy completions stream has no such event
-    and is finished only at `[DONE]` or the end of its body, so stopping after the chunk that
-    carries `finish_reason` is an early close, because a usage chunk may still follow);
+    from the last usage event, cost from the response headers; a failed stream is an error, not
+    a request; one that the program stops before its end (closed early, a loop that stopped,
+    cancellation) is a request, and `StreamInfo.stopped_early` says so in `on_stream_end`;
+    a Responses stream is finished once its `response.completed` event has been handed out: an
+    error later in the body is still raised to the caller but is not reported through
+    `on_error`; a chat or legacy completions stream has no such event and is finished only at
+    `[DONE]` or the end of its body, so stopping after the chunk that carries `finish_reason` is
+    stopping early, because a usage chunk may still follow);
   - async `responses.create(stream=True)` and `completions.create(stream=True)` built an
     `AsyncStream` directly, so they had no callbacks and no session accounting; they go through
     `_open_stream` now, like chat. A JSON stream body that cannot be read, decoded or validated is
-    reported through `on_error` (sync and async). A stream closed before its end is not counted in
-    the session and is reported through `on_error` with a `StreamError`; a `KeyboardInterrupt`
-    while the body is read takes the same path and still propagates (regression tests in
-    `tests/gateway/test_async_stream_lifecycle.py`);
+    reported through `on_error` (sync and async), also when a `KeyboardInterrupt` ends the read,
+    which still propagates (regression tests in `tests/gateway/test_async_stream_lifecycle.py`);
   - `strict_schema()` removed every dictionary key named `default`, so a user model with a field
     called `default` lost that property; it now walks schema nodes only and leaves the name maps
     (`properties`, `$defs`, ...) alone;
@@ -92,15 +91,19 @@ Changes from upstream:
   `tests/gateway/test_header_contract.py`; the rules are in `_header_contract.py`):
   - parameters whose header the gateway never reads are still accepted (no signature changes) but
     are not sent; the first use of each logs one warning on the `agentcc` logger. They are
-    `properties` (`x-agentcc-property-*`), `user_id` (`x-agentcc-user-id`), `request_id` (request
-    `x-agentcc-request-id`), a session's `name`, `path` and `metadata`
-    (`x-agentcc-session-name`, `x-agentcc-session-path`, `x-agentcc-metadata-{key}`; the session
-    id is still sent), and `create_headers(session_name=, session_path=)`. Headers the caller
-    writes (`default_headers`, `extra_headers`) are sent as given;
-  - `GatewayConfig.to_headers()` (dataclass and Pydantic) no longer sends `x-agentcc-config`,
-    which the gateway never read. Fallback, load balancing, routing, mirroring, gateway retries,
-    guardrails and the cache and timeout fields without a header are key or organisation
-    configuration; setting one logs a warning once per field. `cache.enabled=False` is sent as
+    `user_id` (`x-agentcc-user-id`) and a session's `metadata` (`x-agentcc-metadata-{key}`).
+    `properties`, `request_id` and a session's `name` and `path` are sent since gateway v1.68.0
+    reads them, as far as the 64 metadata names and 12 KB of one request leave room; one warning
+    names the rest. A name that the caller's metadata has itself keeps that value, and a number or a
+    boolean in `properties` is not sent, each with one warning. Headers the caller writes
+    (`default_headers`, `extra_headers`) are sent as given, except labels over the 64 names, which
+    the gateway would answer with a 400;
+  - `GatewayConfig.to_headers()` (dataclass and Pydantic) sends `x-agentcc-config` with the
+    sections gateway v1.68.0 reads (fallback, gateway retries, mirroring), in the gateway's
+    names and within its limits. A client sends them with chat completions only, the only
+    endpoint the gateway applies them to, and warns once on another one. Load balancing,
+    routing, guardrails and the cache and timeout fields without a header are key or
+    organisation configuration; setting one logs a warning once per field. `cache.enabled=False` is sent as
     `Cache-Control: no-store` instead of `x-agentcc-cache-enabled`;
   - `x-agentcc-guardrail-policy` (policy ids, from `GuardrailConfig` and `create_headers`) is no
     longer sent. `create_headers(guardrail_policy=)` and per-request `guardrail_policy=` send

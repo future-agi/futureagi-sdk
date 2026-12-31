@@ -27,21 +27,8 @@ SPANS = {T1: "span-root-1", T2: "span-root-2", T3: "span-root-3"}
 
 def _make_handler() -> tuple[Callable[[httpx.Request], httpx.Response], List[Dict[str, Any]]]:
     task_payloads: List[Dict[str, Any]] = []
-    read_counts: Dict[str, int] = {}
-    eval_seq: Dict[str, List[List[Dict[str, Any]]]] = {
-        T1: [
-            [],
-            [{"eval_config_id": CONFIG_ID, "eval_name": "is_json", "status": "completed", "result": "Passed", "score": 1.0}],
-        ],
-        T2: [
-            [],
-            [{"eval_config_id": CONFIG_ID, "eval_name": "is_json", "status": "completed", "result": "Failed", "score": 0.0}],
-        ],
-        T3: [
-            [],
-            [{"eval_config_id": CONFIG_ID, "eval_name": "is_json", "status": "skipped", "skipped": True, "skipped_reason": "missing required input"}],
-        ],
-    }
+    values = {SPANS[T1]: True, SPANS[T2]: False}
+    log = {"success_count": 2, "errors_count": 1, "skipped_count": 0, "error_groups": [{"sample": "missing required input"}]}
 
     def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -70,10 +57,6 @@ def _make_handler() -> tuple[Callable[[httpx.Request], httpx.Response], List[Dic
             return httpx.Response(200, json={"id": TASK_ID, "status": "completed"})
         if request.method == "GET" and path.startswith("/tracer/trace/"):
             tid = path.rstrip("/").split("/")[-1]
-            idx = read_counts.get(tid, 0)
-            read_counts[tid] = idx + 1
-            rows_seq = eval_seq[tid]
-            rows = rows_seq[min(idx, len(rows_seq) - 1)]
             return httpx.Response(
                 200,
                 json={
@@ -85,12 +68,17 @@ def _make_handler() -> tuple[Callable[[httpx.Request], httpx.Response], List[Dic
                                     "parent_span_id": None,
                                     "start_time": "2026-12-10T10:00:00Z",
                                 },
-                                "eval_scores": rows,
+                                "eval_scores": [],
                             }
                         ]
                     }
                 },
             )
+        if request.method == "GET" and path == "/tracer/eval-task/get_usage/":
+            by_span = {span: {"is_json": {"id": CONFIG_ID, "value": value}} for span, value in values.items()}
+            return httpx.Response(200, json={"result": {"span_aggregation": by_span}})
+        if request.method == "GET" and path == "/tracer/eval-task/get_eval_task_logs/":
+            return httpx.Response(200, json={"result": log})
         raise AssertionError(f"Unexpected request: {request.method} {path}")
 
     return handler, task_payloads
@@ -114,9 +102,9 @@ def test_traces_evaluate_sync_three_traces_with_failure_reason():
     assert len(scores) == 3
     assert all(isinstance(s, TraceScore) for s in scores)
     assert [s.trace_id for s in scores] == [T1, T2, T3]
-    assert scores[0].status == "completed" and scores[0].score == 1.0 and scores[0].passed is True
+    assert scores[0].status == "completed" and scores[0].score == 100.0 and scores[0].passed is True
     assert scores[1].status == "completed" and scores[1].score == 0.0 and scores[1].passed is False
-    assert scores[2].status == "failed" and scores[2].error == "skipped: missing required input"
+    assert scores[2].status == "failed" and scores[2].error == "missing required input"
     assert len(task_payloads) == 1
     assert task_payloads[0]["run_type"] == "historical"
     assert task_payloads[0]["filters"]["trace_id"] == [T1, T2, T3]
@@ -161,6 +149,6 @@ def test_traces_evaluate_async_three_traces():
         assert isinstance(task, AsyncScoreTracesTask)
         scores = await task.wait(poll_interval_s=0.01)
         assert [s.status for s in scores] == ["completed", "completed", "failed"]
-        assert scores[2].error == "skipped: missing required input"
+        assert scores[2].error == "missing required input"
 
     asyncio.run(_run())

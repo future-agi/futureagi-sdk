@@ -1,6 +1,6 @@
 """Type stubs for the agentcc package — enables IDE autocomplete for lazy imports."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 # -- Version & sentinel --
@@ -97,7 +97,7 @@ model_alias_map: dict[str, str]
 
 def get_model_info(model: str) -> ModelInfo | None: ...
 def get_valid_models() -> list[str]: ...
-def register_model(model_name: str, model_info: ModelInfo) -> None: ...
+def register_model(model_name: str, model_info: ModelInfo | Mapping[str, Any]) -> None: ...
 def validate_environment() -> dict[str, Any]: ...
 def supports_vision(model: str) -> bool: ...
 def supports_function_calling(model: str) -> bool: ...
@@ -246,6 +246,7 @@ async def abatch_completion_models_all(
 
 # -- Exceptions (from _exceptions) --
 
+from fi.gateway._transport_errors import ConnectionLostError as ConnectionLostError
 from fi.gateway._exceptions import APIConnectionError as APIConnectionError
 from fi.gateway._exceptions import APIStatusError as APIStatusError
 from fi.gateway._exceptions import APITimeoutError as APITimeoutError

@@ -171,6 +171,27 @@ describe('TypeScript prompt fallback selectors and chains', () => {
     );
   });
 
+  test('one selector on its own is a chain of one', async () => {
+    await withStubServer(
+      (_pathname, params) =>
+        params.label === 'staging'
+          ? { status: 200, body: templateEnvelope(params.name!, 'v3', 'staging') }
+          : { status: 404, body: { detail: 'missing' } },
+      async (baseUrl, calls) => {
+        const auth = { fiApiKey: 'k', fiSecretKey: 's', fiBaseUrl: baseUrl, allowInsecureHttp: true, retryAttempts: 1, retryDelay: 0 };
+        const fallbackChain = { label: 'staging' } as any;
+        expect((await Prompt.getTemplateByName('one-tpl', { fallbackChain, ...auth })).version).toBe('v3');
+        calls.length = 0;
+        const client = new Prompt({ name: 'one-tpl', messages: [{ role: 'user', content: 'hi' }] } as any, auth);
+        await expect(client.open({ label: 'canary', fallbackChain: { label: 'none' } as any })).rejects.toThrow(TemplateNotFound);
+        // Then the create call: the default version is not looked up after a custom chain.
+        expect(calls.map((c) => c.params.label)).toEqual(['canary', 'none', undefined]);
+        expect(calls[2].pathname).not.toContain('get-template-by-name');
+        await client.close();
+      },
+    );
+  });
+
   test('rejects empty fallback selector', async () => {
     await expect(
       Prompt.getTemplateByName('bad-sel', {

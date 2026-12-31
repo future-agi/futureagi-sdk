@@ -1,9 +1,9 @@
 """Contract tests verifying SDK batch routes match the gateway Go router table.
 
-The gateway exposes batch administration on ``/-/batches``:
-- ``POST /-/batches`` (create)
-- ``GET /-/batches/{batch_id}`` (retrieve)
-- ``POST /-/batches/{batch_id}/cancel`` (cancel)
+The gateway serves the batches of a gateway key on ``/v1/batches``:
+- ``POST /v1/batches`` (create)
+- ``GET /v1/batches/{batch_id}`` (retrieve)
+- ``POST /v1/batches/{batch_id}/cancel`` (cancel)
 """
 
 from __future__ import annotations
@@ -22,11 +22,11 @@ from fi.gateway import AgentCC, AsyncAgentCC
 BASE = "https://gateway.example.com"
 SAMPLE_BATCH_ID = "batch-0123456789ab"
 
-# Canonical gateway Go router batch route contract (mirrors agentcc-gateway/internal/auth/envelope.go).
+# Gateway route contract (mirrors agentcc-gateway/internal/server/routes_caller_batches.go).
 GATEWAY_BATCH_ROUTES: dict[str, tuple[str, re.Pattern[str]]] = {
-    "create": ("POST", re.compile(r"^/-/batches$")),
-    "retrieve": ("GET", re.compile(r"^/-/batches/batch-(?:[0-9a-f]{12}|[0-9a-f]{32})$")),
-    "cancel": ("POST", re.compile(r"^/-/batches/batch-(?:[0-9a-f]{12}|[0-9a-f]{32})/cancel$")),
+    "create": ("POST", re.compile(r"^/v1/batches$")),
+    "retrieve": ("GET", re.compile(r"^/v1/batches/batch-(?:[0-9a-f]{12}|[0-9a-f]{32})$")),
+    "cancel": ("POST", re.compile(r"^/v1/batches/batch-(?:[0-9a-f]{12}|[0-9a-f]{32})/cancel$")),
 }
 
 
@@ -58,14 +58,14 @@ def test_sdk_batch_routes_match_gateway_router_contract(is_async: bool) -> None:
 
     if not is_async:
         http = httpx.Client(transport=transport)
-        client = AgentCC(api_key="sk-admin-test", base_url=BASE, http_client=http)
+        client = AgentCC(api_key="sk-agentcc-test", base_url=BASE, http_client=http)
         client.batches.create(batch_req)
         client.batches.retrieve(SAMPLE_BATCH_ID)
         client.batches.cancel(SAMPLE_BATCH_ID)
     else:
         async def _run() -> None:
             http = httpx.AsyncClient(transport=transport)
-            client = AsyncAgentCC(api_key="sk-admin-test", base_url=BASE, http_client=http)
+            client = AsyncAgentCC(api_key="sk-agentcc-test", base_url=BASE, http_client=http)
             await client.batches.create(batch_req)
             await client.batches.retrieve(SAMPLE_BATCH_ID)
             await client.batches.cancel(SAMPLE_BATCH_ID)
@@ -82,16 +82,16 @@ def test_sdk_batch_routes_match_gateway_router_contract(is_async: bool) -> None:
 
 def test_gateway_batch_contract_matches_go_router_when_available() -> None:
     """When a sibling future-agi checkout is available via GATEWAY_REPO_PATH, cross-check
-    that the Go router's envelope route definitions still match GATEWAY_BATCH_ROUTES."""
+    that the Go router still registers GATEWAY_BATCH_ROUTES for gateway keys."""
     gateway_repo = os.environ.get("GATEWAY_REPO_PATH")
     if not gateway_repo:
         pytest.skip("GATEWAY_REPO_PATH not set (standalone SDK checkout)")
-    envelope_go = Path(gateway_repo) / "agentcc-gateway" / "internal" / "auth" / "envelope.go"
-    if not envelope_go.is_file():
-        pytest.skip(f"{envelope_go} not found")
-    source = envelope_go.read_text(encoding="utf-8")
-    assert '"/-/batches"' in source
-    assert r"^/-/batches/batch-(?:[0-9a-f]{12}|[0-9a-f]{32})$" in source
-    assert r"^/-/batches/batch-(?:[0-9a-f]{12}|[0-9a-f]{32})/cancel$" in source
+    routes_go = Path(gateway_repo) / "agentcc-gateway" / "internal" / "server" / "routes_caller_batches.go"
+    if not routes_go.is_file():
+        pytest.skip(f"{routes_go} not found")
+    source = routes_go.read_text(encoding="utf-8")
+    assert '"POST", "/v1/batches"' in source
+    assert '"GET", "/v1/batches/{batch_id}"' in source
+    assert '"POST", "/v1/batches/{batch_id}/cancel"' in source
     # Verify our sample payloads serialize cleanly as JSON.
     assert json.dumps({"batch_id": SAMPLE_BATCH_ID})

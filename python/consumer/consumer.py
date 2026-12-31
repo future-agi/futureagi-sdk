@@ -13,6 +13,7 @@ from typing import Any
 
 import fi
 import httpx
+from fi import gateway
 from fi.platform import (
     NOT_GIVEN,
     ApiKeyAuth,
@@ -120,4 +121,9 @@ assert context.request("GET", "/fixture/", decode="bytes", options=RequestOption
 explicit = Client(auth=ApiKeyAuth("x", "y"), base_url="http://backend.test", http_client=httpx.Client(transport=httpx.MockTransport(handler)))
 assert explicit.request("GET", "/x/") == {"value": 1}
 async_context = AsyncClient(auth=ContextAuth("synthetic-context"), base_url="https://backend.test")
+
+# The gateway's model table takes a model as a ModelInfo or as a dict of its fields.
+gateway.register_model("acme-7b", gateway.ModelInfo(max_tokens=32000))
+gateway.register_model("acme-8b", {"max_tokens": 64000, "supports_vision": True})
+assert (gateway.get_max_tokens("acme-7b"), gateway.get_max_tokens("acme-8b")) == (32000, 64000)
 print(f"consumer: ok ({len(SEEN)} requests, template {template_id})")

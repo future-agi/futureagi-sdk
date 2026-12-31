@@ -257,6 +257,43 @@ CURATED_EXAMPLES: dict[str, dict[str, str]] = {
             "});"
         ),
     },
+    "datasets.cells.update": {
+        "note": "`new_value` is required.",
+        "python": (
+            "result = client.datasets.cells.update(\n"
+            '    "your-dataset-id",\n'
+            '    row_id="your-row-id",\n'
+            '    column_id="your-column-id",\n'
+            '    new_value="Corrected answer",\n'
+            ")"
+        ),
+        "typescript": (
+            'const result = await client.datasets.cells.update("your-dataset-id", {\n'
+            '  row_id: "your-row-id",\n'
+            '  column_id: "your-column-id",\n'
+            '  new_value: "Corrected answer",\n'
+            "});"
+        ),
+    },
+    "prompts.run": {
+        "python": 'result = client.prompts.run("your-id", version="v1", is_run="prompt")',
+        "typescript": 'const result = await client.prompts.run("your-id", { version: "v1", is_run: "prompt" });',
+    },
+    "prompts.get_by_name": {
+        "note": "`name` is required.",
+        "python": 'result = client.prompts.get_by_name(name="your-prompt-name")',
+        "typescript": 'const result = await client.prompts.getByName({ name: "your-prompt-name" });',
+    },
+    "prompts.labels.get_template": {
+        "note": "`name` is required, with either `label` or `version`.",
+        "python": 'result = client.prompts.labels.get_template(name="your-prompt-name", label="Production")',
+        "typescript": 'const result = await client.prompts.labels.getTemplate({ name: "your-prompt-name", label: "Production" });',
+    },
+    "prompts.labels.for_template": {
+        "note": "Either `template_name` or `template_id` is required.",
+        "python": 'result = client.prompts.labels.for_template(template_name="your-prompt-name")',
+        "typescript": 'const result = await client.prompts.labels.forTemplate({ template_name: "your-prompt-name" });',
+    },
     "simulation.rl.runs.episodes": {
         "note": "The MCP tool (`list_rl_run_episodes`) caps `limit` at 100.",
         "python": 'result = client.simulation.rl.runs.episodes("your-run-id")',
@@ -730,13 +767,14 @@ def index_page(
         "Python also ships `AsyncClient` with the same methods, awaited (`await client.datasets.get(...)`, `async for` over pagers).\n\n"
         '<ParamField name="api_key / apiKey" type="string" optional>\n  Defaults to `FI_API_KEY`.\n</ParamField>\n'
         '<ParamField name="secret_key / secretKey" type="string" optional>\n  Defaults to `FI_SECRET_KEY`.\n</ParamField>\n'
-        '<ParamField name="base_url / baseUrl" type="string" optional>\n  Defaults to `FI_BASE_URL`, then `https://api.futureagi.com`.\n</ParamField>\n'
+        '<ParamField name="base_url / baseUrl" type="string" optional>\n  Defaults to `FI_BASE_URL`, then `https://api.futureagi.com`. With an empty `FI_BASE_URL`, TypeScript uses that default and prints a warning; in Python the first request raises an error.\n</ParamField>\n'
         '<ParamField name="workspace_id / workspaceId" type="string" optional>\n  Defaults to `FI_WORKSPACE_ID`. Sent as `X-Workspace-Id`.\n</ParamField>\n'
         '<ParamField name="timeout" type="number" optional>\n  Per-request timeout: seconds in Python (default 60), milliseconds in TypeScript (default 60000).\n</ParamField>\n'
-        '<ParamField name="max_retries / maxRetries" type="integer" optional>\n  Default 2. Retries 429, timeouts and 5xx on calls that are safe to repeat (GET, HEAD, OPTIONS, PUT, DELETE), honouring a `Retry-After` given in seconds, up to 30 (a date form is not read; the normal backoff applies). '
+        '<ParamField name="max_retries / maxRetries" type="integer" optional>\n  Default 2. Retries 429, timeouts and 5xx on calls that are safe to repeat (GET, HEAD, OPTIONS, PUT, DELETE), after the seconds that a `Retry-After` asks for, up to 60; if it asks for more, after 30. Python also reads a date up to 30 seconds ahead; for any other date, and in TypeScript, the normal backoff applies. '
         'A POST or PATCH answered 429 raises `RateLimitError` at once, even with your own `Idempotency-Key`; only methods that send an idempotency key the server deduplicates '
         '(`simulation.environments.run`, `simulation.jobs.create`, `context_credentials.issue`) retry it with the same key. '
-        'A POST or PATCH is not sent again on a redirect that would repeat its body (307 or 308, or 301 or 302 for a PATCH): the call raises `APIConnectionError` instead, even with an `Idempotency-Key`.\n</ParamField>\n'
+        'In Python, so do the POSTs that only read, such as `dashboards.query`, `evals.templates.list` and `sql.run`. '
+        'A redirect to the same scheme, host and port is followed and does not count as a retry: a POST is sent again with its body on 307 or 308, a PATCH also on 301 or 302. A redirect to another address raises `APIConnectionError`.\n</ParamField>\n'
         '<ParamField name="default_headers / defaultHeaders" type="object" optional>\n  Sent with every request.\n</ParamField>\n'
         '<ParamField name="strict_responses" type="boolean" optional>\n  Python `strict_responses` and TypeScript `strictResponses` reject malformed responses for generated operations marked strict-wire (see Strict mode).\n</ParamField>\n'
         '<ParamField name="http_client / fetch" type="object" optional>\n  Python: an `httpx.Client` (or `httpx.AsyncClient`) to use instead of the SDK\'s own. TypeScript: a replacement for the global `fetch`.\n</ParamField>\n\n'

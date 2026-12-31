@@ -209,6 +209,11 @@ def _ledger_usage_query(
     return query, "text" if fmt == "csv" else "json"
 
 
+def _is_missing_route(exc: NotFoundError) -> bool:
+    """Whether the server has no such route: it answers with a page or with nothing, or its JSON names no reason."""
+    return isinstance(exc.body, str) or str(exc).strip(" .").lower() in ("404", "404 http 404", "404 not found")
+
+
 def _unavailable(path: str, exc: NotFoundError) -> UsageEndpointUnavailableError:
     return UsageEndpointUnavailableError(
         f"This deployment does not provide the requested billing/usage endpoint (GET {path}).",
@@ -225,18 +230,24 @@ class Usage(UsageResource):
         *,
         period: str | None | NotGiven = NOT_GIVEN,
         period_end: str | None | NotGiven = NOT_GIVEN,
+        workspace_id: str | None | NotGiven = NOT_GIVEN,
         extra_query: dict[str, Any] | None = None,
         options: RequestOptions | None = None,
     ) -> models.UsageOverviewResult:
-        """Return usage, or identify a deployment without GET /usage/v2/usage-overview/."""
+        """Return usage, or identify a deployment without GET /usage/v2/usage-overview/.
+
+        ``workspace_id`` is only for servers before release 1.68.0. Newer ones answer it with a ``BadRequestError``,
+        because this report is for the whole organization: use ``workspace_breakdown`` there."""
         try:
             return super().overview(
                 period=period,
                 period_end=period_end,
-                extra_query=extra_query,
+                extra_query={"workspace_id": workspace_id, **(extra_query or {})},
                 options=options,
             )
         except NotFoundError as exc:
+            if not _is_missing_route(exc):
+                raise
             raise UsageOverviewUnavailableError(
                 _UNAVAILABLE_MESSAGE,
                 response=exc.response,
@@ -255,6 +266,8 @@ class Usage(UsageResource):
         try:
             return self._t.raw("GET", path, query=query, unwrap=unwrap, decode=decode, options=options)
         except NotFoundError as exc:
+            if not _is_missing_route(exc):
+                raise
             raise _unavailable(path, exc) from exc
 
     def time_series(
@@ -583,18 +596,24 @@ class AsyncUsage(AsyncUsageResource):
         *,
         period: str | None | NotGiven = NOT_GIVEN,
         period_end: str | None | NotGiven = NOT_GIVEN,
+        workspace_id: str | None | NotGiven = NOT_GIVEN,
         extra_query: dict[str, Any] | None = None,
         options: RequestOptions | None = None,
     ) -> models.UsageOverviewResult:
-        """Return usage, or identify a deployment without GET /usage/v2/usage-overview/."""
+        """Return usage, or identify a deployment without GET /usage/v2/usage-overview/.
+
+        ``workspace_id`` is only for servers before release 1.68.0. Newer ones answer it with a ``BadRequestError``,
+        because this report is for the whole organization: use ``workspace_breakdown`` there."""
         try:
             return await super().overview(
                 period=period,
                 period_end=period_end,
-                extra_query=extra_query,
+                extra_query={"workspace_id": workspace_id, **(extra_query or {})},
                 options=options,
             )
         except NotFoundError as exc:
+            if not _is_missing_route(exc):
+                raise
             raise UsageOverviewUnavailableError(
                 _UNAVAILABLE_MESSAGE,
                 response=exc.response,
@@ -613,6 +632,8 @@ class AsyncUsage(AsyncUsageResource):
         try:
             return await self._t.raw("GET", path, query=query, unwrap=unwrap, decode=decode, options=options)
         except NotFoundError as exc:
+            if not _is_missing_route(exc):
+                raise
             raise _unavailable(path, exc) from exc
 
     async def time_series(

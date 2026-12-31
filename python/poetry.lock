@@ -6586,11 +6586,11 @@ cffi = ["cffi (>=2.1.0) ; platform_python_implementation != \"PyPy\""]
 
 [extras]
 context-deepagents = ["deepagents"]
-gateway-otel = ["opentelemetry-api", "opentelemetry-api", "opentelemetry-sdk", "opentelemetry-sdk"]
+gateway-otel = ["opentelemetry-api", "opentelemetry-sdk"]
 gateway-tokens = ["tiktoken"]
-otel = ["opentelemetry-api", "opentelemetry-api", "opentelemetry-sdk", "opentelemetry-sdk"]
+otel = ["opentelemetry-api", "opentelemetry-sdk"]
 
 [metadata]
 lock-version = "2.1"
 python-versions = ">3.9"
-content-hash = "30da794cc8c34f7aaceab512afc093c7776439c2385119afb11ced520f584e57"
+content-hash = "d103677660146a54c4d92a234e67c6b44f6ea5e01d8c474f13b2aa434c297471"

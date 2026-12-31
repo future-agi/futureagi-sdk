@@ -12,7 +12,9 @@ Both Python (`fi.prompt`) and TypeScript (`@future-agi/sdk`) support caller-defi
 2. **Across the lookup chain**:
    - Primary selector first (`version` / `label` / `environment`, or `label="production"` if none is specified).
    - `fallbackSelector` / `fallback_selector`, followed by each entry of `fallbackChain` / `fallback_chain` in exact caller-defined order.
-   - Server default version (`{ default: true }`) only when `allowDefaultFallback` / `allow_default_fallback` is explicitly enabled.
+   - Server default version (`{ default: true }`) after a chain only when `allowDefaultFallback` / `allow_default_fallback` is explicitly enabled.
+   - Without a chain, and with no `version`, `label` or `environment`: when no version is labelled `production`, the server chooses the default version, else the newest committed one, else the newest draft. One warning per prompt name says which version is used, and whether it is an uncommitted draft. `allowDefaultFallback: false` / `allow_default_fallback=False` raises `TemplateNotFound` instead.
+   - A `version`, `label` or `environment` that you name and that does not exist is an error (`TemplateNotFound` in Python, `SDKException` in TypeScript).
 3. **Exhaustion behavior**:
    - Missing or unauthorized candidates advance to the next selector in a configured chain.
    - If the chain is exhausted and any candidate failed with an authorization error, `InvalidAuthError` is raised with the full list of attempted selectors (local static `fallback` templates never bypass auth denials).

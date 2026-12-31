@@ -1,21 +1,36 @@
 import json
 import logging
 import os
-from typing import Dict, List, Optional, Union
+from typing import Dict, List, Optional, Sequence, Union
 
 import requests
 
+from fi.api._server_errors import auth_error, without_keys
 from fi.api.auth import APIKeyAuth, ResponseHandler
 from fi.utils._user_agent import handwritten_user_agent, merge_headers
 from fi.api.types import HttpMethod, RequestConfig
 from fi.kb.types import KnowledgeBaseConfig, StatusType
-from fi.utils.errors import FileNotFoundException, InvalidAuthError, SDKException, UnsupportedFileType
+from fi.utils.errors import ChangedWriteError, FileNotFoundException, InvalidAuthError, SDKException, UnsupportedFileType
 from fi.utils.routes import Routes
+
+
+# A file, a directory, or several files.
+FilePaths = Union[str, "os.PathLike[str]", Sequence[Union[str, "os.PathLike[str]"]]]
 
 
 def _refused(error: BaseException) -> bool:
     """Whether ``error`` is the refusal of a keyed plain-http request, which is raised as it is."""
     return getattr(error, "code", None) == "insecure_http_origin"
+
+
+def _lookup_error(kb_name: str, error: Exception) -> Exception:
+    """The error to raise when looking up ``kb_name`` failed with ``error``. Only the server's answer says that a
+    Knowledge Base does not exist, so an error of the connection is raised as it is."""
+    if isinstance(error, SDKException) or _refused(error):
+        return error
+    if isinstance(error, requests.RequestException) and not isinstance(error, requests.exceptions.InvalidJSONError):
+        return error
+    return SDKException(f"Could not look up the Knowledge Base '{kb_name}': {error}", cause=error)
 
 
 def _error_message(value, fallback: str = "") -> str:
@@ -28,6 +43,10 @@ def _error_message(value, fallback: str = "") -> str:
         return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
     except (TypeError, ValueError):
         return str(value)
+
+
+class _KnowledgeBaseNotFound(SDKException):
+    """The server has no Knowledge Base with exactly this name."""
 
 
 class KBResponseHandler(ResponseHandler[Dict, KnowledgeBaseConfig]):
@@ -59,51 +78,22 @@ class KBResponseHandler(ResponseHandler[Dict, KnowledgeBaseConfig]):
     @classmethod
     def _handle_error(cls, response) -> None:
         if response.status_code in (401, 403):
-            raise InvalidAuthError()
-        elif response.status_code == 429:
-            # Too many requests / quota exceeded – backend typically returns JSON with the reason.
-            try:
-                data = response.json()
-                err_msg = _error_message(
-                    data.get("result")
-                    or data.get("detail")
-                    or data.get("message")
-                    or "Rate limit exceeded. Please try again later.",
-                    "Rate limit exceeded. Please try again later.",
-                )
-            except Exception:
-                err_msg = "Rate limit exceeded. Please try again later."
-            raise SDKException(err_msg)
-        elif 400 <= response.status_code < 500:
-            # Other client-side errors (validation, not found, etc.)
-            try:
-                data = response.json()
-                err_msg = _error_message(
-                    data.get("result")
-                    or data.get("detail")
-                    or data.get("message")
-                    or f"Client error {response.status_code}.",
-                    f"Client error {response.status_code}.",
-                )
-            except Exception:
-                err_msg = f"Client error {response.status_code}."
-            raise SDKException(err_msg)
-        elif response.status_code >= 500:
-            # Server-side error
-            try:
-                data = response.json()
-                err_msg = _error_message(
-                    data.get("result")
-                    or data.get("detail")
-                    or data.get("message")
-                    or "Server encountered an error. Please try again later.",
-                    "Server encountered an error. Please try again later.",
-                )
-            except Exception:
-                err_msg = "Server encountered an error. Please try again later."
-            raise SDKException(err_msg)
+            raise auth_error(response)
+        if response.status_code < 400:
+            return
+        if response.status_code == 429:
+            fallback = "Rate limit exceeded. Please try again later."
+        elif response.status_code < 500:
+            fallback = f"Client error {response.status_code}."
         else:
-            response.raise_for_status()
+            fallback = "Server encountered an error. Please try again later."
+        try:
+            data = response.json()
+            reason = data.get("result") or data.get("detail") or data.get("message")
+        except (ValueError, AttributeError):
+            reason = None
+        raise SDKException(without_keys(_error_message(reason, fallback), response))
+
 
 class KnowledgeBase(APIKeyAuth):
 
@@ -137,42 +127,35 @@ class KnowledgeBase(APIKeyAuth):
             try:
                 self.kb = self._get_kb_from_name(kb_name)
             except Exception as e:
-                if _refused(e) or isinstance(e, (InvalidAuthError, SDKException)):
-                    raise
-                raise SDKException(
-                    f"Knowledge Base with name '{kb_name}' not found. Please create it first or verify the name."
-                )
-        
+                raise _lookup_error(kb_name, e)
+
     def update_kb(
         self,
         kb_name: str,
         new_name: Optional[str] = None,
-        file_paths: Optional[Union[str, List[str]]] = None,
+        file_paths: Optional[FilePaths] = None,
     ):
         """
         Update name of Knowledge Base and/or add files to it.
         
         Args:
             name Optional[str]: Name of the Knowledge Base
-            file_paths Optional[Union[str, List[str]]]: A file path, a directory path
-                (its files, without hidden ones such as .DS_Store) or a list of file paths
+            file_paths Optional[FilePaths]: A file path, a directory path (its files, without
+                hidden ones such as .DS_Store) or a list or tuple of file paths. A path is
+                text or a path object such as pathlib.Path
         
         Returns:
             self for chaining
         """
         files = []
         valid_file_paths = []
+        # Resolve the explicit name again; a cached name may now target another KB.
         try:
-            # Resolve the explicit name again; a cached name may now target another KB.
-            try:
-                self.kb = self._find_kb(kb_name)
-            except Exception as e:
-                if _refused(e) or isinstance(e, (InvalidAuthError, SDKException)):
-                    raise
-                raise SDKException(
-                    f"Knowledge Base named '{kb_name}' not found when attempting to update."
-                )
+            self.kb = self._find_kb(kb_name)
+        except Exception as e:
+            raise _lookup_error(kb_name, e)
 
+        try:
             self._valid_file_paths = []
             if file_paths:
                 try:
@@ -313,9 +296,11 @@ class KnowledgeBase(APIKeyAuth):
         Delete a Knowledge Base and return the Knowledge Base client.
         
         Args:
-            name Optional[str]: Name of the Knowledge Base
             kb_ids Optional[Union[str, List[str]]]: List of kb_ids to delete
-        
+            kb_names Optional[Union[str, List[str]]]: Exact name or names of the Knowledge Bases to delete.
+                Of several names, one that does not exist is left out with a warning. Nothing is deleted when
+                none of them exists, or when a name cannot be looked up or belongs to more than one Knowledge Base.
+
         """
         try:
             # Resolve provided kb_names into ids (if any)
@@ -327,14 +312,21 @@ class KnowledgeBase(APIKeyAuth):
                     if isinstance(kb_names, str)
                     else kb_names  # assume list
                 )
+                missing: List[SDKException] = []
                 for name in names_list:
-                    kb_conf = self._find_kb(name)
-                    resolved_ids.append(str(kb_conf.id))
+                    try:
+                        resolved_ids.append(str(self._find_kb(name).id))
+                    except _KnowledgeBaseNotFound as error:
+                        missing.append(error)
 
                 if not resolved_ids:
+                    if len(missing) == 1:
+                        raise missing[0]
                     raise SDKException(
                         "None of the provided Knowledge Base names could be resolved to existing IDs."
                     )
+                for error in missing:
+                    logging.warning("%s It is left out of this delete.", error)
 
             # Handle legacy kb_ids arg
             if kb_ids is not None:
@@ -380,14 +372,15 @@ class KnowledgeBase(APIKeyAuth):
                 raise
             raise SDKException("Failed to delete Knowledge Base(s) due to an unexpected error.", cause=e)
 
-    def create_kb(self, name: Optional[str] = None, file_paths: Optional[Union[str, List[str]]] = None):
+    def create_kb(self, name: Optional[str] = None, file_paths: Optional[FilePaths] = None):
         """
         Create a Knowledge Base and return the Knowledge Base client.
         
         Args:
             name Optional[str]: Name of the Knowledge Base
-            file_paths Optional[Union[str, List[str]]]: A file path, a directory path
-                (its files, without hidden ones such as .DS_Store) or a list of file paths
+            file_paths Optional[FilePaths]: A file path, a directory path (its files, without
+                hidden ones such as .DS_Store) or a list or tuple of file paths. A path is
+                text or a path object such as pathlib.Path
         
         Returns:
             self for chaining
@@ -478,8 +471,13 @@ class KnowledgeBase(APIKeyAuth):
             prepared = _prepare(session, request, self._allow_insecure_http)
             return _send_prepared(session, prepared, 300, self._allow_insecure_http, url=url)
 
-    def _check_file_paths(self, file_paths: Union[str, List[str]]) -> List[str]:
+    def _check_file_paths(self, file_paths: FilePaths) -> List[str]:
         """Resolve the files for this upload from a file path, a directory or a list of file paths."""
+
+        if isinstance(file_paths, os.PathLike):
+            file_paths = os.fspath(file_paths)
+        elif isinstance(file_paths, (list, tuple)):
+            file_paths = [os.fspath(path) if isinstance(path, os.PathLike) else path for path in file_paths]
 
         if isinstance(file_paths, str):
             if os.path.isfile(file_paths):
@@ -561,7 +559,7 @@ class KnowledgeBase(APIKeyAuth):
             )
             status = response["result"].get("status")
         except Exception as e:
-            if _refused(e):
+            if _refused(e) and not isinstance(e, ChangedWriteError):
                 raise
             logging.warning("Could not read the status of Knowledge Base %s: %s", kb_id, e)
             status = None
@@ -593,7 +591,7 @@ class KnowledgeBase(APIKeyAuth):
             item for item in data if isinstance(item, dict) and item.get("name") == kb_name
         ]
         if not exact_matches:
-            raise SDKException(f"Knowledge Base with name '{kb_name}' not found.")
+            raise _KnowledgeBaseNotFound(f"Knowledge Base with name '{kb_name}' not found.")
         if len(exact_matches) > 1:
             raise SDKException(
                 f"Multiple Knowledge Bases found with name '{kb_name}' ({len(exact_matches)} matches). "

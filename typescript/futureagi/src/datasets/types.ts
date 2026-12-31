@@ -1,5 +1,5 @@
 import { v4 as uuidv4 } from 'uuid';
-import { ModelProvider } from '../api/types';
+import { DatasetValidationError } from '../utils/errors';
 
 // Data type choices for dataset columns
 export enum DataTypeChoices {
@@ -11,7 +11,11 @@ export enum DataTypeChoices {
     ARRAY = "array",
     IMAGE = "image",
     DATETIME = "datetime",
-    AUDIO = "audio"
+    AUDIO = "audio",
+    IMAGES = "images",
+    DOCUMENT = "document",
+    PERSONA = "persona",
+    OTHERS = "others"
 }
 
 // Source choices for dataset columns
@@ -34,6 +38,7 @@ export enum SourceChoices {
     PYTHON_CODE = "python_code",
     VECTOR_DB = "vector_db",
     CONDITIONAL = "conditional",
+    EVAL_PLAYGROUND = "eval_playground",
     OTHERS = "OTHERS"
 }
 
@@ -55,6 +60,10 @@ export const DataTypeUtils = {
             [DataTypeChoices.IMAGE]: 'string',
             [DataTypeChoices.AUDIO]: 'string',
             [DataTypeChoices.DATETIME]: 'string',
+            [DataTypeChoices.IMAGES]: 'object',
+            [DataTypeChoices.DOCUMENT]: 'string',
+            [DataTypeChoices.PERSONA]: 'object',
+            [DataTypeChoices.OTHERS]: 'string',
         };
         return typeMapping[data_type] || 'string';
     },
@@ -99,7 +108,14 @@ export interface Cell {
 
 // Row interface for dataset tables
 export interface Row {
+    /**
+     * Id a new row is sent with. The server stores a row with the same id once, so a repeated call adds nothing. A
+     * downloaded row has an id of its own here, and `addRows` adds it as another row each time. Set your own id to
+     * make a repeated call safe.
+     */
     id: string;
+    /** The server's id of a downloaded row. */
+    row_id?: string;
     order?: number;
     cells: Cell[];
 }
@@ -143,10 +159,10 @@ export function createColumn(options: {
     order_index?: number;
 }): Column {
     if (!options.name?.trim()) {
-        throw new Error("Column name cannot be empty");
+        throw new DatasetValidationError("Column name cannot be empty");
     }
     if (options.name.length > 255) {
-        throw new Error("Column name too long (max 255 characters)");
+        throw new DatasetValidationError("Column name too long (max 255 characters)");
     }
 
     return {
@@ -175,8 +191,9 @@ export function createCell(options: {
     status?: string;
     failure_reason?: string;
 }): Cell {
-    if (options.value != null && String(options.value).length > 65535) {
-        throw new Error("Cell value too long (max 65535 characters)");
+    // The server stores objects and arrays of any size.
+    if (options.value != null && typeof options.value !== 'object' && String(options.value).length > 65535) {
+        throw new DatasetValidationError("Cell value too long (max 65535 characters)");
     }
 
     return {
@@ -197,10 +214,10 @@ export function createRow(options: {
     order?: number;
 }): Row {
     if (!options.cells || options.cells.length === 0) {
-        throw new Error("Row must have at least one cell");
+        throw new DatasetValidationError("Row must have at least one cell");
     }
     if (options.order != null && options.order < 0) {
-        throw new Error("Row order must be non-negative");
+        throw new DatasetValidationError("Row order must be non-negative");
     }
 
     const rowId = uuidv4();
@@ -218,49 +235,96 @@ export function createRow(options: {
     };
 }
 
-function parseStructuredCellValue(value: any, dataType: DataTypeChoices | string | undefined): any {
-    if (value === null || value === undefined) return null;
-    const normalizedType = String(dataType ?? '').toLowerCase();
-    if (normalizedType === DataTypeChoices.JSON) {
-        if (typeof value === 'string') {
-            const trimmed = value.trim();
-            if (!trimmed) return value;
-            try {
-                return JSON.parse(trimmed);
-            } catch {
-                return value;
-            }
-        }
+const BOOLEAN_TEXT = new Map([
+    ['true', true], ['1', true], ['1.0', true], ['passed', true],
+    ['false', false], ['0', false], ['0.0', false], ['failed', false],
+]);
+
+/** The digits of a decimal number and its power of ten, without the zeros around them: '1.50' and '15e-1' are '15e-1'. */
+function decimalDigits(text: string): string {
+    const [, whole, fraction = '', exponent = '0'] = /^-?(\d*)\.?(\d*)(?:e([+-]?\d+))?$/i.exec(text) ?? [];
+    const digits = `${whole}${fraction}`.replace(/^0+/, '');
+    let end = digits.length;
+    while (digits[end - 1] === '0') end -= 1;
+    return end ? `${digits.slice(0, end)}e${Number(exponent) - fraction.length + digits.length - end}` : '0';
+}
+
+/** The number that a text stands for: '1.50' is 1.5, and '+0.05' and '0.33333333333333333333' are decimals like any
+ * other. Undefined for a text that is no plain number, and for one that is a code or an id rather than an amount or
+ * that has no number: '02134', '+1415', a whole part with more digits than a number holds, '1e400'. */
+function plainNumber(text: string): number | undefined {
+    const [, sign, whole, fraction, exponent] = /^([+-]?)(0|[1-9]\d*|)(\.\d*)?(e[+-]?\d+)?$/i.exec(text) ?? [];
+    const number = Number(text);
+    if (whole === undefined || !Number.isFinite(number)) return undefined;
+    if (sign === '+' && fraction === undefined && exponent === undefined) return undefined;
+    return decimalDigits(String(Number(whole))) === decimalDigits(whole) ? number : undefined;
+}
+
+/** Whether every number in a JSON text can be held: an id with more digits than a number has would become another. */
+function holdsNumbers(json: string): boolean {
+    const tokens = json.match(/"[^"\\]*(?:\\.[^"\\]*)*"|-?\d[\d.eE+-]*/g) ?? [];
+    return tokens.every(token => token.startsWith('"') || plainNumber(token) !== undefined);
+}
+
+/** The object or array in a cell, or the cell as it is when it holds none or would lose digits. */
+function parseJsonCell(value: string, type: string): any {
+    try {
+        const parsed = JSON.parse(value);
+        return (type === 'json' || type === 'persona' || Array.isArray(parsed)) && holdsNumbers(value) ? parsed : value;
+    } catch {
         return value;
     }
-    if (normalizedType === DataTypeChoices.ARRAY) {
-        if (Array.isArray(value)) return value;
-        if (typeof value === 'string') {
-            const trimmed = value.trim();
-            if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
-                try {
-                    const parsed = JSON.parse(trimmed);
-                    if (Array.isArray(parsed)) return parsed;
-                } catch {
-                    return value;
-                }
-            }
-        }
-        return value;
+}
+
+/** Reads the text of a cell in a column of this type: undefined when it is not a value of it. A text column has none. */
+function cellParser(type: string): ((value: string) => any) | undefined {
+    switch (type) {
+        case 'boolean':
+            return value => BOOLEAN_TEXT.get(value.trim().toLowerCase());
+        case 'integer':
+        case 'float':
+            return value => plainNumber(value.trim());
+        case 'datetime':
+            return value => value;
+        case 'json':
+        case 'persona':
+        case 'array':
+        case 'images':
+            return value => parseJsonCell(value, type);
+        default:
+            return undefined;
     }
-    return value;
+}
+
+/**
+ * The cells of a column in its type. The server sends every value as text. A column holds numbers or booleans only when
+ * each of its cells is one and keeps its value, else all of them stay text. An empty cell of a typed column is null and
+ * does not count for this.
+ */
+function parseColumn(cells: any[], dataType: DataTypeChoices | string | undefined): any[] {
+    const parse = cellParser(String(dataType ?? '').toLowerCase());
+    if (!parse) return cells.map(value => value ?? null);
+    const values = cells.map(value => (typeof value === 'string' && !value.trim() ? null : value ?? null));
+    const parsed = values.map(value => (typeof value === 'string' ? parse(value) : value));
+    return parsed.includes(undefined) ? values : parsed;
+}
+
+function csvField(value: any): string {
+    const text = value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value);
+    return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
 // Dataset table utilities
 export const DatasetTableUtils = {
     /** Convert rows to plain objects keyed by column name. */
     toRecords(table: DatasetTable): Array<Record<string, any>> {
-        return table.rows.map(row => {
+        const columns = table.columns.map(col => ({
+            name: col.name,
+            values: parseColumn(table.rows.map(row => row.cells.find(c => c.column_id === col.id)?.value), col.data_type),
+        }));
+        return table.rows.map((_row, index) => {
             const record: Record<string, any> = {};
-            for (const col of table.columns) {
-                const cell = row.cells.find(c => c.column_id === col.id);
-                record[col.name] = parseStructuredCellValue(cell?.value ?? null, col.data_type);
-            }
+            for (const { name, values } of columns) record[name] = values[index];
             return record;
         });
     },
@@ -282,27 +346,15 @@ export const DatasetTableUtils = {
      * Convert dataset table to CSV format
      */
     toCsv(table: DatasetTable): string {
-        if (!table.columns.length || !table.rows.length) {
+        if (!table.columns.length) {
             return '';
         }
 
-        // Create header
-        const headers = table.columns.map(col => col.name);
-        const csvLines = [headers.join(',')];
-
-        // Add data rows
+        const csvLines = [table.columns.map(col => csvField(col.name)).join(',')];
         for (const row of table.rows) {
-            const rowData = table.columns.map(col => {
-                const cell = row.cells.find(c => c.column_id === col.id);
-                const value = cell?.value ?? '';
-                // Escape CSV values
-                const stringValue = value !== null && typeof value === 'object'
-                    ? JSON.stringify(value)
-                    : String(value);
-                return stringValue.includes(',') || stringValue.includes('"') || stringValue.includes('\n')
-                    ? `"${stringValue.replace(/"/g, '""')}"`
-                    : stringValue;
-            });
+            const rowData = table.columns.map(col =>
+                csvField(row.cells.find(c => c.column_id === col.id)?.value ?? '')
+            );
             csvLines.push(rowData.join(','));
         }
 
@@ -321,9 +373,12 @@ export const DatasetTableUtils = {
                     if (typeof value === 'boolean') return value;
                     return String(value).toLowerCase() === 'true';
                 case DataTypeChoices.INTEGER:
-                    return parseInt(String(value), 10);
-                case DataTypeChoices.FLOAT:
-                    return parseFloat(String(value));
+                case DataTypeChoices.FLOAT: {
+                    const number = dataType === DataTypeChoices.INTEGER
+                        ? parseInt(String(value), 10)
+                        : parseFloat(String(value));
+                    return Number.isNaN(number) ? String(value) : number;
+                }
                 case DataTypeChoices.JSON:
                     return typeof value === 'string' ? JSON.parse(value) : value;
                 case DataTypeChoices.ARRAY:

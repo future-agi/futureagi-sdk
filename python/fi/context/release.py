@@ -11,7 +11,8 @@ CLI: python -m fi.context.release plan-publish CONTEXT_ID [CONTEXT_ID ...] --out
          and one plan digest.
      python -m fi.context.release publish-set --plan plan.json --reviewed-plan DIGEST
          --reviewed-changes [--acknowledge-warnings] [--note TEXT]
-         Records the reviewed head, then publishes, for each context separately.
+         Records the reviewed head, then publishes, for each context separately. When an error
+         stops it, the same command again finishes the set.
      python -m fi.context.release plan-release CONTEXT_ID [CONTEXT_ID ...] --version N
          [--label production] --out plan.json
          Previews each exact label move and prints its current -> proposed pointer.
@@ -29,11 +30,18 @@ import json
 import os
 import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from uuid import NAMESPACE_URL, UUID, uuid5
 
+from fi.context._output import print_json, write_private_json
 from fi.platform import Client, RequestOptions
-from fi.platform._errors import APIConnectionError, APIError
+from fi.platform._errors import (
+    APIConnectionError,
+    APIError,
+    ConflictError,
+    NotFoundError,
+)
 
 _LABEL = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 
@@ -107,8 +115,71 @@ def plan_publish(client: Client, context_ids: list[str]) -> dict:
     return {"schema": 1, "kind": "publish", "contexts": contexts, "plan_digest": _digest(contexts)}
 
 
+def _acknowledge_head(client: Client, row: dict) -> dict:
+    """Record the reviewed head and return the saved draft that may now be published."""
+    # Recheck the live review: a candidate or head that moved since review is never published.
+    live = read_comparison(client, row["context_id"], row["revision"])["snapshot"]["head_review"]
+    if (live["review_fingerprint"], live["candidate_digest"], live["expected_head_version"]) != (
+            row["review_fingerprint"], row["candidate_digest"], row["expected_head_version"]):
+        raise ValueError("The draft or publication head changed after review; plan again")
+    saved = client.request("POST", _base(row["context_id"]) + "draft/acknowledge-head/", body={
+        "revision": row["revision"], "expected_digest": row["candidate_digest"],
+        "expected_head_version": row["expected_head_version"], "review_fingerprint": row["review_fingerprint"]},
+        options=RequestOptions(max_retries=0))
+    if saved.get("digest") != row["candidate_digest"] or saved.get("expected_head_version") != row["expected_head_version"]:
+        raise ValueError("The acknowledged head differs from the reviewed one")
+    return saved
+
+
+def _acknowledged_before(client: Client, row: dict) -> dict | None:
+    """The draft when an earlier run already recorded this reviewed head and nothing changed since."""
+    try:
+        draft = client.request("GET", _base(row["context_id"]) + "draft/")
+    except NotFoundError:
+        return None
+    reviewed = ("candidate_digest", "expected_head_version", "base_version")
+    unchanged = (draft["digest"], draft["expected_head_version"], draft["base_version"]) == tuple(row[key] for key in reviewed)
+    return draft if draft["head_acknowledged"] and unchanged else None
+
+
+def _published_before(client: Client, row: dict) -> dict | None:
+    """The version that holds the reviewed content, when it was published on top of the reviewed head."""
+    newest = client.request("GET", _base(row["context_id"]) + "versions/", query={"page": 1, "page_size": 100})["results"]
+    return next((version for version in newest if version["digest"] == row["candidate_digest"]
+                 and version["number"] >= (row["expected_head_version"] or 1)), None)
+
+
+def _publish(client: Client, row: dict, *, plan_digest: str, note: str) -> dict:
+    """The version of one reviewed context. An earlier run of the same plan is continued, not repeated."""
+    try:
+        saved = _acknowledge_head(client, row)
+    except (ConflictError, NotFoundError):
+        # Recording the head moves the draft on and publishing removes it, so the planned revision is gone after either.
+        earlier = _acknowledged_before(client, row)
+        if earlier is None:
+            version = _published_before(client, row)
+            if version is None:
+                raise
+            return version
+        saved = earlier
+    result = client.request("POST", _base(row["context_id"]) + "draft/publish/", body={
+        "revision": saved["revision"], "expected_digest": row["candidate_digest"],
+        "expected_head_version": row["expected_head_version"], "review_fingerprint": saved["review_fingerprint"],
+        "base_version": saved["base_version"], "note": note, "acknowledge_warnings": bool(row["warnings"])},
+        options=RequestOptions(idempotency_key=str(uuid5(NAMESPACE_URL, f"{plan_digest}:{row['context_id']}")),
+                               max_retries=0))
+    return result["version"]
+
+
 def publish_set(client: Client, plan: dict, *, reviewed_plan: str, reviewed_changes: bool,
-                acknowledge_warnings: bool, note: str = "") -> dict:
+                acknowledge_warnings: bool, note: str = "",
+                on_published: Callable[[dict], object] | None = None) -> dict:
+    """Publish each reviewed context separately.
+
+    When an error stops the set, call this again with the same plan: contexts that were published
+    are reported and not published twice, and the rest follows. ``on_published`` receives the row of
+    each context as soon as it is published.
+    """
     _check_plan(plan, "publish", "contexts")
     if reviewed_plan != plan["plan_digest"]:
         raise ValueError("Review and name the exact plan digest")
@@ -121,26 +192,11 @@ def publish_set(client: Client, plan: dict, *, reviewed_plan: str, reviewed_chan
             raise ValueError("Acknowledge the static warnings for these exact candidates")
     published = []
     for row in plan["contexts"]:
-        base = _base(row["context_id"])
-        # Recheck the live review: a candidate or head that moved since review is never published.
-        live = read_comparison(client, row["context_id"], row["revision"])["snapshot"]["head_review"]
-        if (live["review_fingerprint"], live["candidate_digest"], live["expected_head_version"]) != (
-                row["review_fingerprint"], row["candidate_digest"], row["expected_head_version"]):
-            raise ValueError("The draft or publication head changed after review; plan again")
-        acknowledgment = {"revision": row["revision"], "expected_digest": row["candidate_digest"],
-                          "expected_head_version": row["expected_head_version"], "review_fingerprint": row["review_fingerprint"]}
-        saved = client.request("POST", base + "draft/acknowledge-head/", body=acknowledgment,
-                               options=RequestOptions(max_retries=0))
-        if saved.get("digest") != row["candidate_digest"] or saved.get("expected_head_version") != row["expected_head_version"]:
-            raise ValueError("The acknowledged head differs from the reviewed one")
-        result = client.request("POST", base + "draft/publish/", body={
-            **acknowledgment, "revision": saved["revision"], "review_fingerprint": saved["review_fingerprint"],
-            "base_version": saved["base_version"], "note": note, "acknowledge_warnings": bool(row["warnings"])},
-            options=RequestOptions(idempotency_key=str(uuid5(NAMESPACE_URL, f"{plan['plan_digest']}:{row['context_id']}")),
-                                   max_retries=0))
-        version = result["version"]
+        version = _publish(client, row, plan_digest=plan["plan_digest"], note=note)
         published.append({"context_id": row["context_id"], "version": version.get("version", version.get("number")),
                           "digest": version.get("digest")})
+        if on_published is not None:
+            on_published(published[-1])
     return {"plan_digest": plan["plan_digest"], "published": published}
 
 
@@ -196,6 +252,11 @@ def _summary(plan: dict) -> dict:
     return {"plan_digest": plan["plan_digest"], "contexts": rows}
 
 
+def _print_published(published: list[dict]) -> None:
+    for row in published:
+        print(f"Published before this error: context {row['context_id']}, version {row['version']}.", file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m fi.context.release")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -218,6 +279,7 @@ def main(argv: list[str] | None = None) -> int:
     request.add_argument("--reviewer", required=True)
     request.add_argument("--confirm-request-only", action="store_true")
     args = parser.parse_args(argv)
+    published: list[dict] = []
     try:
         organization = str(UUID(os.environ["FI_ORGANIZATION_ID"]))
         workspace = str(UUID(os.environ["FI_WORKSPACE_ID"]))
@@ -227,8 +289,7 @@ def main(argv: list[str] | None = None) -> int:
                     UUID(context_id)
                 plan = (plan_publish(client, args.context_ids) if args.command == "plan-publish"
                         else plan_release(client, args.context_ids, version=args.version, label=args.label))
-                args.out.write_text(json.dumps(plan))
-                args.out.chmod(0o600)
+                write_private_json(args.out, plan)
                 result = {**_summary(plan), "plan_file": str(args.out)}
             else:
                 raw = args.plan.read_bytes()[: 2 * 1024 * 1024 + 1]
@@ -237,22 +298,26 @@ def main(argv: list[str] | None = None) -> int:
                 document = json.loads(raw)
                 if args.command == "publish-set":
                     result = publish_set(client, document, reviewed_plan=args.reviewed_plan,
-                                         reviewed_changes=args.reviewed_changes,
+                                         reviewed_changes=args.reviewed_changes, on_published=published.append,
                                          acknowledge_warnings=args.acknowledge_warnings, note=args.note)
                 else:
                     result = request_set(client, document, reviewed_plan=args.reviewed_plan, reviewer=args.reviewer,
                                          confirm_request_only=args.confirm_request_only)
-        print(json.dumps(result, ensure_ascii=False))
+        print_json(result)
         return 0
     except (APIConnectionError, APIError) as error:
         code = getattr(error, "code", None)
         status = getattr(error, "status_code", None)
         suffix = f" (HTTP {status}" + (f", {code}" if isinstance(code, str) and re.fullmatch(r"[a-z0-9_]{1,64}", code) else "") + ")" if isinstance(status, int) else ""
         print(f"Context release request failed{suffix}; inspect the original operation before retrying.", file=sys.stderr)
+        _print_published(published)
+        if args.command == "publish-set" and not isinstance(error, ConflictError):
+            print("The same command again continues this set; nothing is published twice.", file=sys.stderr)
         return 1
     except (ValueError, KeyError, OSError) as error:
         print(f"Invalid context release input or scoped SDK configuration: {error}"
               if isinstance(error, ValueError) else "Invalid context release input or scoped SDK configuration.", file=sys.stderr)
+        _print_published(published)
         return 2
 
 

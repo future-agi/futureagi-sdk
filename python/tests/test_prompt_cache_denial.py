@@ -1,9 +1,12 @@
 """A cached prompt is never served after the server refuses it.
 
-``Prompt.get_template_by_name`` caches a template for its TTL. During one more TTL after that, a call answers with the
-cached copy at once and a cache worker fetches the template again. A 401/403 (access lost) or 404 (template deleted)
-is an answer: the worker removes the cached copy, and every later call fetches and raises the error. So does any
-other refusal, such as a bad request. Only a connection error, timeout, 429 or 5xx keeps the cached copy.
+``Prompt.get_template_by_name`` caches a template for its TTL, and the next call fetches it again. A 401/403 (access
+lost) or 404 (template deleted) is an answer: that call removes the cached copy and raises the error. Only a
+connection error, timeout, 429 or 5xx is answered with the cached copy.
+
+With ``refresh_in_background=True`` a call during one more TTL answers with the cached copy at once and a cache worker
+fetches the template again. After a refusal the worker removes the cached copy, and every later call fetches and raises
+the error.
 """
 
 import json
@@ -89,7 +92,7 @@ def server(monkeypatch):
 
 
 def expire_cache():
-    """Expire every cached template a second ago, well within the TTL in which it is still served."""
+    """Expire every cached template a second ago, well within the TTL in which a background refresh still serves it."""
     for item in prompt_cache._store.values():
         item.expiry = time.time() - 1
 
@@ -100,7 +103,37 @@ def fetch(lookup, **options):
 
 @pytest.mark.parametrize("lookup", LOOKUPS)
 @pytest.mark.parametrize("denial", DENIALS)
-def test_a_refusal_after_expiry_drops_the_cached_prompt_and_later_calls_raise(server, lookup, denial):
+def test_a_refusal_after_expiry_is_raised_at_once_and_drops_the_cached_prompt(server, lookup, denial):
+    fetch(lookup)
+    expire_cache()
+    server.failure = DENIALS[denial]
+
+    with pytest.raises(type(server.failure())):
+        fetch(lookup)
+    assert prompt_cache._store == {}
+
+
+@pytest.mark.parametrize("lookup", LOOKUPS)
+@pytest.mark.parametrize("failure", TRANSIENT)
+def test_a_fetch_after_expiry_with_no_answer_returns_the_cached_prompt_and_says_so(server, warnings, lookup, failure):
+    first = fetch(lookup).template
+    expire_cache()
+    server.failure = TRANSIENT[failure]
+
+    for asked in (1, 2):  # each call asks the server again
+        before = len(server.calls)
+        assert fetch(lookup).template == first
+        assert len(server.calls) == before + 1
+        assert len(warnings) == asked and "stale cached template 'support'" in warnings[-1]
+
+    server.failure = None
+    fetch(lookup)
+    assert len(warnings) == 2 and not next(iter(prompt_cache._store.values())).is_stale()
+
+
+@pytest.mark.parametrize("lookup", LOOKUPS)
+@pytest.mark.parametrize("denial", DENIALS)
+def test_a_refusal_of_a_background_refresh_drops_the_cached_prompt_and_later_calls_raise(server, lookup, denial):
     first = fetch(lookup).template
     assert first.name == "support"
     assert len(prompt_cache._store) == 1
@@ -109,7 +142,7 @@ def test_a_refusal_after_expiry_drops_the_cached_prompt_and_later_calls_raise(se
     expected = type(server.failure())
 
     # The call after expiry answers with the cached copy; the refresh it starts gets the refusal.
-    assert fetch(lookup).template == first
+    assert fetch(lookup, refresh_in_background=True).template == first
     wait_for_refreshes()
     assert prompt_cache._store == {}
 
@@ -121,23 +154,23 @@ def test_a_refusal_after_expiry_drops_the_cached_prompt_and_later_calls_raise(se
 
 @pytest.mark.parametrize("lookup", LOOKUPS)
 @pytest.mark.parametrize("failure", TRANSIENT)
-def test_a_fetch_with_no_answer_keeps_serving_the_stale_prompt(server, lookup, failure):
+def test_a_background_refresh_with_no_answer_keeps_serving_the_stale_prompt(server, lookup, failure):
     first = fetch(lookup).template
     expire_cache()
     server.failure = TRANSIENT[failure]
 
-    assert fetch(lookup).template == first
+    assert fetch(lookup, refresh_in_background=True).template == first
     wait_for_refreshes()
     assert len(prompt_cache._store) == 1
 
     before = len(server.calls)
-    served = fetch(lookup)
+    served = fetch(lookup, refresh_in_background=True)
     assert served.template == first
     wait_for_refreshes()
     assert len(server.calls) == before + 1  # each call after expiry asks the server again, on a worker
     assert len(prompt_cache._store) == 1
     served.template.messages.append({"role": "system", "content": "local edit"})
-    assert fetch(lookup).template.messages == []
+    assert fetch(lookup, refresh_in_background=True).template.messages == []
 
 
 @pytest.mark.parametrize(
@@ -145,12 +178,12 @@ def test_a_fetch_with_no_answer_keeps_serving_the_stale_prompt(server, lookup, f
     [lambda: http_error(400), lambda: SDKException("Bad request – please verify request body.")],
     ids=["http-400", "sdk-400"],
 )
-def test_other_refusals_drop_the_stale_prompt_and_reach_the_next_call(server, failure):
+def test_other_refusals_of_a_background_refresh_drop_the_stale_prompt_and_reach_the_next_call(server, failure):
     first = fetch("label").template
     expire_cache()
     server.failure = failure
 
-    assert fetch("label").template == first
+    assert fetch("label", refresh_in_background=True).template == first
     wait_for_refreshes()
     assert prompt_cache._store == {}
     with pytest.raises(type(failure())):
@@ -162,6 +195,7 @@ def warnings(monkeypatch):
     seen = []
     # The SDK logger does not propagate to the root logger, so caplog cannot see it.
     monkeypatch.setattr(prompt_client.logger, "warning", lambda message, *args: seen.append(message % args))
+    monkeypatch.setattr(prompt_client, "_default_version_warned", set())
     return seen
 
 
@@ -172,21 +206,22 @@ def test_a_denied_production_label_does_not_fall_back_to_the_default_version(ser
     assert [params.get("label") for _, params in server.calls] == ["production"]
 
 
-def test_allow_default_fallback_follows_a_missing_label_but_not_a_denial(server, warnings):
-    # A missing label: the default version is fetched, with a warning that names the flag.
+@pytest.mark.parametrize("options", [{}, {"allow_default_fallback": True}])
+def test_the_servers_choice_is_asked_for_after_a_missing_label_but_not_after_a_denial(server, warnings, options):
+    # A missing label: the server's choice is asked for. No version is used here, so nothing is logged.
     server.failure = lambda: TemplateNotFound("Label 'production'")
     with pytest.raises(TemplateNotFound):
-        fetch("default", allow_default_fallback=True)  # the fake server answers every route with the failure
+        fetch("default", **options)  # the fake server answers every route with the failure
     assert [params for _, params in server.calls] == [{"name": "support", "label": "production"}, {"name": "support"}]
-    assert len(warnings) == 1 and "allow_default_fallback" in warnings[0], warnings
+    assert warnings == []
 
     # A denial of the same lookup: raised as it is, the default version is not asked for, and nothing is logged.
     del server.calls[:]
     server.failure = InvalidAuthError
     with pytest.raises(InvalidAuthError):
-        fetch("default", allow_default_fallback=True)
+        fetch("default", **options)
     assert [params.get("label") for _, params in server.calls] == ["production"]
-    assert len(warnings) == 1, warnings
+    assert warnings == []
 
 
 # --------------------------------------------------- real responses through the transport
@@ -208,7 +243,7 @@ def _bad_request(text):
             "detail": text, "message": text, "error": text, "result": text}
 
 
-def _seed_expired(lookup, allow_default_fallback=False):
+def _seed_expired(lookup, allow_default_fallback=True):
     client = APIKeyAuth(fi_api_key=KEYS["fi_api_key"], fi_secret_key=KEYS["fi_secret_key"], fi_base_url=KEYS["fi_base_url"])
     try:
         selector = LOOKUPS[lookup]
@@ -228,15 +263,14 @@ _DELETED = (400, _bad_request("Failed to retrieve template: No PromptTemplate ma
 @pytest.mark.parametrize(
     "lookup, options, answers",
     [
-        # Default lookup of a deleted template that may use the default version: production is 404, the default
-        # version route answers 400.
-        ("default", {"allow_default_fallback": True}, [(404, {"detail": "Not found."}), _DELETED]),
-        # Default lookup of a deleted template: production is 404.
-        ("default", {}, [(404, {"detail": "Not found."})]),
+        # Default lookup of a deleted template: production is 404, the default version route answers 400.
+        ("default", {}, [(404, {"detail": "Not found."}), _DELETED]),
+        # The same for a caller who takes no other version: production is 404.
+        ("default", {"allow_default_fallback": False}, [(404, {"detail": "Not found."})]),
         # A deleted pinned version.
         ("version", {}, [(400, _bad_request("No version 'v2' found for this template"))]),
     ],
-    ids=["deleted-template-default-fallback", "deleted-template", "deleted-version"],
+    ids=["deleted-template", "deleted-template-no-default", "deleted-version"],
 )
 def test_a_deleted_template_or_version_from_the_server_drops_the_cached_copy(monkeypatch, lookup, options, answers):
     monkeypatch.setattr(prompt_cache, "_store", {})
@@ -254,7 +288,7 @@ def test_a_deleted_template_or_version_from_the_server_drops_the_cached_copy(mon
     monkeypatch.setattr(FuturesSession, "request", request)
 
     # The call after expiry answers with the cached copy; the refresh it starts learns the template is gone.
-    assert fetch(lookup, **options).template.version == "v2"
+    assert fetch(lookup, refresh_in_background=True, **options).template.version == "v2"
     wait_for_refreshes()
     assert key not in prompt_cache._store
     assert queue == [] and len(seen) == len(answers)
@@ -283,7 +317,7 @@ def test_the_generic_retrieve_failure_is_not_a_not_found(monkeypatch):
 
 # The server's answer when no version of the template has the 'production' label.
 _NO_PRODUCTION_LABEL = (400, _bad_request("No version found for label 'production'"))
-_DEFAULT_VERSION = (200, {"status": True, "result": {"id": str(TEMPLATE_ID), "name": "support", "version": "v1"}})
+_VERSION = {"id": str(TEMPLATE_ID), "name": "support", "version": "v1", "is_draft": False}
 _PRODUCTION_LOOKUP = ("get-by-name", {"name": "support", "label": "production"})
 
 
@@ -304,33 +338,39 @@ def _serve(monkeypatch, answers):
     return seen
 
 
-def test_the_servers_missing_label_answer_raises_template_not_found(monkeypatch):
+def test_the_servers_missing_label_answer_raises_for_a_caller_who_takes_no_other_version(monkeypatch):
     seen = _serve(monkeypatch, [_NO_PRODUCTION_LABEL])
 
     with pytest.raises(TemplateNotFound):
-        fetch("default")
+        fetch("default", allow_default_fallback=False)
     assert seen == [_PRODUCTION_LOOKUP]
     assert prompt_cache._store == {}
 
 
-def test_the_servers_missing_label_answer_returns_the_fallback(monkeypatch):
-    seen = _serve(monkeypatch, [_NO_PRODUCTION_LABEL])
+def test_the_servers_answer_that_the_template_is_gone_returns_the_fallback(monkeypatch):
+    seen = _serve(monkeypatch, [(404, {"detail": "Not found."}), _DELETED])
     given = PromptTemplate(name="support", messages=[{"role": "system", "content": "Fallback prompt."}])
 
     assert fetch("default", fallback=given).template == given
-    assert seen == [_PRODUCTION_LOOKUP]
+    assert seen == [_PRODUCTION_LOOKUP, ("get-template-by-name", {"name": "support"})]
     assert prompt_cache._store == {}
 
 
-def test_the_servers_missing_label_answer_fetches_the_default_version_when_allowed(monkeypatch, warnings):
-    seen = _serve(monkeypatch, [_NO_PRODUCTION_LABEL, _DEFAULT_VERSION])
+@pytest.mark.parametrize("wrapped", [True, False])
+@pytest.mark.parametrize("is_draft", [True, False])
+def test_the_servers_missing_label_answer_fetches_the_servers_choice(monkeypatch, warnings, is_draft, wrapped):
+    version = {**_VERSION, "is_draft": is_draft}
+    seen = _serve(monkeypatch, [_NO_PRODUCTION_LABEL, (200, {"status": True, "result": version} if wrapped else version)])
 
-    prompt = fetch("default", allow_default_fallback=True)
+    prompt = fetch("default")
 
     assert (prompt.template.id, prompt.template.version) == (TEMPLATE_ID, "v1")
     assert seen == [_PRODUCTION_LOOKUP, ("get-template-by-name", {"name": "support"})]
-    # The default version is used with a warning that names the flag.
-    assert len(warnings) == 1 and "allow_default_fallback" in warnings[0], warnings
+    # The version is used with a warning, which says so when it is an uncommitted draft.
+    assert len(warnings) == 1 and "version 'v1' is used" in warnings[0], warnings
+    assert ("uncommitted draft" in warnings[0]) is is_draft
+    # Only the warning tells: the template has the fields it had before.
+    assert "draft" not in " ".join(prompt.template.model_dump())
 
 
 def test_a_bad_request_for_the_production_label_does_not_fall_back_to_the_default_version(monkeypatch):

@@ -16,6 +16,9 @@ from __future__ import annotations
 from typing import Any, Dict, Mapping, Sequence
 from urllib.parse import quote
 
+from fi.utils._default_property import default_property
+
+from ...utils._lists import as_list
 from .._resource import Resource
 from .._transport import AsyncTransport, RequestOptions, SyncTransport
 from .base import AsyncGatewayResource, GatewayResource
@@ -71,7 +74,7 @@ def _provider_create_body(
             "display_name": display_name,
             "base_url": base_url,
             "api_format": api_format,
-            "models_list": list(models_list) if models_list is not None else None,
+            "models_list": as_list(models_list) if models_list is not None else None,
             "default_timeout_seconds": default_timeout_seconds,
             "max_concurrent": max_concurrent,
             "conn_pool_size": conn_pool_size,
@@ -101,7 +104,7 @@ def _provider_update_body(
             "credentials": dict(credentials) if credentials is not None else None,
             "base_url": base_url,
             "api_format": api_format,
-            "models_list": list(models_list) if models_list is not None else None,
+            "models_list": as_list(models_list) if models_list is not None else None,
             "default_timeout_seconds": default_timeout_seconds,
             "max_concurrent": max_concurrent,
             "conn_pool_size": conn_pool_size,
@@ -131,8 +134,8 @@ def _api_key_create_body(
             "name": name,
             "owner": owner,
             "project_id": project_id,
-            "allowed_models": list(allowed_models) if allowed_models is not None else None,
-            "allowed_providers": list(allowed_providers) if allowed_providers is not None else None,
+            "allowed_models": as_list(allowed_models) if allowed_models is not None else None,
+            "allowed_providers": as_list(allowed_providers) if allowed_providers is not None else None,
             "metadata": dict(metadata) if metadata is not None else None,
             "expires_at": expires_at,
             "log_content": log_content,
@@ -158,8 +161,8 @@ def _api_key_update_body(
         {
             "name": name,
             "owner": owner,
-            "allowed_models": list(allowed_models) if allowed_models is not None else None,
-            "allowed_providers": list(allowed_providers) if allowed_providers is not None else None,
+            "allowed_models": as_list(allowed_models) if allowed_models is not None else None,
+            "allowed_providers": as_list(allowed_providers) if allowed_providers is not None else None,
             "metadata": dict(metadata) if metadata is not None else None,
             "log_content": log_content,
         },
@@ -1528,12 +1531,12 @@ class Gateway(GatewayResource):
         "account_pools": GatewayAccountPools,
     }
 
-    @property
+    @default_property
     def keys(self) -> GatewayAPIKeys:
         """Alias for `client.gateway.api_keys`."""
         return self.api_keys
 
-    @property
+    @default_property
     def mcp_registry(self) -> GatewayMCP:
         """Alias for `client.gateway.mcp`."""
         return self.mcp
@@ -1557,12 +1560,12 @@ class AsyncGateway(AsyncGatewayResource):
         "account_pools": AsyncGatewayAccountPools,
     }
 
-    @property
+    @default_property
     def keys(self) -> AsyncGatewayAPIKeys:
         """Alias for `client.gateway.api_keys`."""
         return self.api_keys
 
-    @property
+    @default_property
     def mcp_registry(self) -> AsyncGatewayMCP:
         """Alias for `client.gateway.mcp`."""
         return self.mcp

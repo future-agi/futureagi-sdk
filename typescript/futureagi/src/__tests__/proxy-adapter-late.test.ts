@@ -2,11 +2,10 @@
 //
 // A caller may hand axios an adapter function (on the client's axios instance, or as the adapter of one request) that
 // receives the request config and sets `proxy` on it before passing it to axios's http adapter; it may add key headers
-// as well. The SDK judges the request before that function runs, so the request is read again when Node creates it. A
-// keyed https request (or an https hop of one) that would reach such a proxy in absolute form is refused with code
-// insecure_http_origin before any byte is written, also when the SDK had chosen a CONNECT tunnel for it. A request
-// without a key goes to that proxy as axios sends it, with the proxy's own Basic value, and succeeds, also when the
-// function hands axios a copy of the config.
+// as well. The SDK judges the request before that function runs, so the request is read again when Node creates it. An
+// https request (or an https hop of one) goes to that proxy as axios sends it: inside a CONNECT tunnel, with the proxy's
+// own Basic value on the CONNECT, so the proxy never sees a key. When the SDK had already chosen a proxy of the
+// environment, that one is used. It works the same when the function hands axios a copy of the config.
 //
 // The target is an https listener (scratch CA trusted by this process) on a host name that a lookup shim resolves to
 // the loopback address; the proxy is a loopback listener that records every request (CONNECT or absolute form, raw
@@ -227,7 +226,7 @@ function record(label: string, data: Record<string, unknown>): void {
 // --- keys added by the adapter function -----------------------------------------------------------------------
 
 describe.each(PLACEMENTS.map((placement) => [placement.name, placement] as const))("an adapter function set as %s", (_name, placement) => {
-  test("HttpClient: a function that sets an http proxy and adds X-Api-Key and X-Secret-Key to an https request gets insecure_http_origin, and the proxy receives no byte", async () => {
+  test("HttpClient: a function that sets an http proxy and adds X-Api-Key and X-Secret-Key to an https request gets 200, and the proxy sees only a CONNECT without the keys", async () => {
     const target = await tlsTarget();
     const proxy = await proxySink();
     const keys = { apiKey: marker("ak"), secretKey: marker("sk") };
@@ -243,13 +242,14 @@ describe.each(PLACEMENTS.map((placement) => [placement.name, placement] as const
     };
     record(`keys added late, ${placement.name}`, seen);
     expect(seen).toEqual({
-      result: "refused insecure_http_origin",
-      connects: 0,
+      result: "status 200",
+      connects: 1,
       absolute: 0,
-      proxyConnections: 0,
+      proxyConnections: 1,
       proxyKeyBytes: 0,
-      targetConnections: 0,
+      targetConnections: 1,
     });
+    expect(target.count([keys.apiKey, keys.secretKey])).toBeGreaterThan(0);
   });
 });
 
@@ -263,7 +263,7 @@ const KEYED_CASES = PLACEMENTS.flatMap((placement) =>
 
 describe("APIKeyAuth with its own keys and an adapter function that sets an http proxy", () => {
   test.each(KEYED_CASES)(
-    "adapter function on %s, %s, a proxy %s a user name and password of its own: the https request gets insecure_http_origin, and no key byte reaches either proxy",
+    "adapter function on %s, %s, a proxy %s a user name and password of its own: the https request gets 200 through a CONNECT tunnel, and no key byte reaches either proxy",
     async (_placementName, _envName, _auth, { placement, env, withAuth }) => {
       const target = await tlsTarget();
       const proxy = await proxySink();
@@ -283,14 +283,16 @@ describe("APIKeyAuth with its own keys and an adapter function that sets an http
       };
       record(`client keys, ${placement.name}, ${env.name}, own auth ${withAuth}`, seen);
       expect(seen).toEqual({
-        result: "refused insecure_http_origin",
-        connects: 0,
+        result: "status 200",
+        connects: 1,
         absolute: 0,
-        proxyConnections: 0,
+        proxyConnections: 1,
         proxyKeyBytes: 0,
         otherProxyConnections: 0,
-        targetConnections: 0,
+        targetConnections: 1,
       });
+      expect(proxy.connects.map((head) => headerValues(head, "proxy-authorization"))).toEqual([creds ? [creds.basic] : []]);
+      expect(target.count([apiKey, secretKey])).toBeGreaterThan(0);
     },
   );
 });
@@ -356,7 +358,7 @@ describe.each(PLACEMENTS.map((placement) => [placement.name, placement] as const
     ["an http proxy", { protocol: "http" }],
     ["a proxy given by host and port only", {}],
   ])(
-    "APIKeyAuth through a CONNECT tunnel to the proxy of HTTPS_PROXY: a function that sets %s gets insecure_http_origin, and neither proxy receives a byte",
+    "APIKeyAuth through a CONNECT tunnel to the proxy of HTTPS_PROXY: with a function that sets %s the request goes through the tunnel, and neither proxy receives a key",
     async (_kind, shape) => {
       const target = await tlsTarget();
       const chosen = await proxySink();
@@ -377,11 +379,11 @@ describe.each(PLACEMENTS.map((placement) => [placement.name, placement] as const
         targetConnections: target.connections,
       };
       record(`tunnel chosen, late ${_kind}, ${placement.name}`, seen);
-      expect(seen).toEqual({ result: "refused insecure_http_origin", chosenConnections: 0, lateConnections: 0, keyBytes: 0, targetConnections: 0 });
+      expect(seen).toEqual({ result: "status 200", chosenConnections: 1, lateConnections: 0, keyBytes: 0, targetConnections: 1 });
     },
   );
 
-  test("APIKeyAuth: a redirect to another origin whose hop a function sends to a proxy it sets gets insecure_http_origin, and the proxy receives no byte", async () => {
+  test("APIKeyAuth: a redirect to another origin whose hop a function sends to a proxy it sets goes through a CONNECT tunnel, and neither the proxy nor the other origin receives a key", async () => {
     const other = await tlsTarget();
     const first = await tlsTarget(() => `HTTP/1.1 302 Found\r\nLocation: https://localhost:${other.port}/v1/next\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
     const proxy = await proxySink();
@@ -401,8 +403,9 @@ describe.each(PLACEMENTS.map((placement) => [placement.name, placement] as const
       proxyConnections: proxy.connections,
       proxyKeyBytes: proxy.count([apiKey, secretKey]),
       otherConnections: other.connections,
+      otherKeyBytes: other.count([apiKey, secretKey]),
     };
     record(`hop to another origin, ${placement.name}`, seen);
-    expect(seen).toEqual({ result: "refused insecure_http_origin", firstRequests: 1, proxyConnections: 0, proxyKeyBytes: 0, otherConnections: 0 });
+    expect(seen).toEqual({ result: "status 200", firstRequests: 1, proxyConnections: 1, proxyKeyBytes: 0, otherConnections: 1, otherKeyBytes: 0 });
   });
 });

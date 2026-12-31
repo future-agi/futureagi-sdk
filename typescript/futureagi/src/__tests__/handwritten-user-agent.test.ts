@@ -19,7 +19,7 @@ import {
 import { AnnotationQueue } from '../queues/client';
 import { SDK_VERSION } from '../telemetry/version';
 
-const EXPECTED_HANDWRITTEN_UA = `futureagi-typescript-handwritten/${SDK_VERSION}`;
+const EXPECTED_HANDWRITTEN_UA = `futureagi-typescript-handwritten/${SDK_VERSION} @future-agi/sdk`;
 const EXPECTED_PLATFORM_UA = `futureagi-typescript/${SDK_VERSION}`;
 
 interface RecorderServer {
@@ -64,7 +64,7 @@ describe('hand-written TypeScript SDK User-Agent', () => {
         APIKeyManager.resetInstance();
     });
 
-    test('hand-written client classes send futureagi-typescript-handwritten/<version>', async () => {
+    test('hand-written client classes send futureagi-typescript-handwritten/<version> and the package name', async () => {
         const server = await startRecorder();
         const clients: HttpClient[] = [
             new Dataset({ fiApiKey: 'k', fiSecretKey: 's', fiBaseUrl: server.baseUrl }),
@@ -135,7 +135,7 @@ describe('hand-written TypeScript SDK User-Agent', () => {
         }
     });
 
-    test('bare HttpClient and APIKeyAuth never send the handwritten token', async () => {
+    test('bare HttpClient and APIKeyAuth send the package name and not the handwritten token', async () => {
         class CustomSubclass extends APIKeyAuth {}
 
         const server = await startRecorder();
@@ -146,11 +146,7 @@ describe('hand-written TypeScript SDK User-Agent', () => {
             await ping(bareHttp, server.baseUrl);
             await ping(bareAuth, server.baseUrl);
             await ping(custom, server.baseUrl);
-            expect(server.userAgents).toHaveLength(3);
-            for (const ua of server.userAgents) {
-                expect(ua ?? '').not.toContain('futureagi-typescript-handwritten');
-                expect(ua ?? '').not.toBe('@future-agi/sdk');
-            }
+            expect(server.userAgents).toEqual(['@future-agi/sdk', '@future-agi/sdk', '@future-agi/sdk']);
         } finally {
             await Promise.all([bareHttp.close(), bareAuth.close(), custom.close()]);
             await server.close();

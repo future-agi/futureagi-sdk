@@ -1,11 +1,12 @@
 """``Prompt.get_template_by_name`` without a version or label, and its cache refresh.
 
 Without a version or label the version labelled 'production' is fetched. When no version has that label,
-``TemplateNotFound`` is raised; the server's default version is used only with ``allow_default_fallback=True``, and
-a ``fallback`` template given by the caller is returned only when the server answers that the template does not
-exist. Both log a warning. During one more TTL after the cache TTL a call answers with the cached copy at once, and
-a cache worker fetches the template again with the caller's keys, through a client of its own that it closes; a
-call made later than that fetches in the foreground. Each call returns a deep copy of a cached template, and a
+the server chooses one, unless ``allow_default_fallback=False`` is passed, and one warning per prompt name says which.
+A ``fallback`` template given by the caller is returned, with a warning, only when the server answers that the
+template does not exist. The first call after the cache TTL fetches the template again. With
+``refresh_in_background=True`` a call during one more TTL answers with the cached copy at once, and a cache worker
+fetches the template again with the caller's keys, through a client of its own that it closes; a call made later
+than that fetches in the foreground. Each call returns a deep copy of a cached template, and a
 template a call fetches is cached as a deep copy, so changing a returned template changes nothing another call gets.
 """
 
@@ -45,6 +46,7 @@ class Server:
     def __init__(self):
         self.production = "v2"
         self.default = "v1"
+        self.default_is_draft = False
         self.gate = None
         self.calls = []  # (route, params, client)
 
@@ -58,13 +60,15 @@ class Server:
             raise answer()
         # With an id, Prompt(template=...) uses the template as given and fetches nothing more. Each answer is
         # built with lists and dicts of its own.
-        return PromptTemplate(
+        template = PromptTemplate(
             id=TEMPLATE_ID,
             name="support",
             version=answer,
             messages=[{"role": "system", "content": "Served prompt."}],
             metadata={"labels": ["production"]},
         )
+        template._is_draft = route == "default" and self.default_is_draft
+        return template
 
     def routes(self):
         return [(route, params.get("label")) for route, params, _ in self.calls]
@@ -88,6 +92,7 @@ def server(monkeypatch):
     fake = Server()
     monkeypatch.setattr(APIKeyAuth, "request", lambda self, config, response_handler=None: fake.request(self, config, response_handler))
     monkeypatch.setattr(prompt_cache, "_store", {})
+    monkeypatch.setattr(prompt_client, "_default_version_warned", set())
     yield fake
     if fake.gate is not None:
         fake.gate.set()
@@ -106,6 +111,10 @@ def fetch(**options):
     return Prompt.get_template_by_name("support", **options, **KEYS)
 
 
+def fetch_with_refresh(**options):
+    return fetch(refresh_in_background=True, **options)
+
+
 def expire_cache(cache=prompt_cache, past_window=False):
     """Expire every cached template a second ago, or, with ``past_window``, more than its TTL ago."""
     for item in cache._store.values():
@@ -115,35 +124,90 @@ def expire_cache(cache=prompt_cache, past_window=False):
 # --------------------------------------------------- missing production label
 
 
-def test_a_missing_production_label_raises_without_a_fallback(server):
+@pytest.mark.parametrize("options", [{}, {"allow_default_fallback": True}, {"fallback": PromptTemplate(name="support")}])
+def test_without_the_production_label_the_server_chooses_and_one_warning_says_so(server, warnings, options):
     server.production = missing_label
 
-    with pytest.raises(TemplateNotFound):
-        fetch()
-
-    assert server.routes() == [("label", "production")]  # the default version is never asked for
-    assert prompt_cache._store == {}
-
-
-def test_allow_default_fallback_uses_the_default_version_and_logs_a_warning(server, warnings):
-    server.production = missing_label
-
-    prompt = fetch(allow_default_fallback=True)
+    prompt = fetch(ttl_sec=0, **options)
 
     assert prompt.template.version == "v1"
     assert server.routes() == [("label", "production"), ("default", None)]
     assert server.calls[1][1] == {"name": "support"}
-    assert len(warnings) == 1 and "allow_default_fallback" in warnings[0], warnings
+    assert len(warnings) == 1, warnings
+    for text in ("'support'", "version 'v1' is used", "assign_label_to_template_version", "version=", "label="):
+        assert text in warnings[0]
+    assert "draft" not in warnings[0]
+
+    # Once per prompt name, however often it is fetched.
+    fetch(ttl_sec=0, **options)
+    Prompt.get_template_by_name("billing", **options, **KEYS)
+    assert len(warnings) == 2 and "'billing'" in warnings[1], warnings
+
+
+def test_the_warning_names_an_uncommitted_draft(server, warnings):
+    server.production = missing_label
+    server.default_is_draft = True
+
+    assert fetch().template.version == "v1"
+    assert len(warnings) == 1 and "This is an uncommitted draft and can change at any time; commit it" in warnings[0], warnings
+
+
+def test_the_servers_choice_is_cached_and_a_later_label_wins(server, warnings):
+    server.production = missing_label
+    fetch()
+    assert fetch().template.version == "v1" and len(server.calls) == 2
+
+    server.production = "v2"
+    expire_cache(past_window=True)
+    assert fetch().template.version == "v2"
+    assert len(warnings) == 1, warnings
+
+
+@pytest.mark.parametrize("options", [{"allow_default_fallback": False}, {"fallback_chain": [{"label": "staging"}]}])
+def test_a_caller_who_says_what_to_try_gets_no_other_version(server, warnings, options):
+    server.production = missing_label
+
+    with pytest.raises(TemplateNotFound):
+        fetch(**options)
+
+    assert "default" not in [route for route, _ in server.routes()]
+    assert prompt_cache._store == {} and warnings == []
+
+
+@pytest.mark.parametrize("named", [{"label": "staging"}, {"version": "v9"}, {"environment": "staging"}])
+def test_a_named_version_or_label_that_does_not_exist_raises(server, warnings, named):
+    server.production = missing_label  # the answer of the label route for every version and label
+
+    with pytest.raises(TemplateNotFound):
+        fetch(**named)
+
+    assert len(server.calls) == 1 and server.calls[0][0] == "label"
+    assert warnings == []
+
+
+def test_open_adopts_the_servers_choice_with_the_same_warning(server, warnings):
+    server.default = missing_label
+    prompt = Prompt(PromptTemplate(name="support"), **KEYS)
+    server.default = "v1"
+    server.production = missing_label
+    del warnings[:]
+
+    try:
+        assert prompt.open().template.version == "v1"
+    finally:
+        prompt.close()
+    fetch()
+    assert len(warnings) == 1 and "version 'v1' is used" in warnings[0], warnings
 
 
 def test_a_fallback_template_is_returned_with_a_warning_and_not_cached(server, warnings):
-    server.production = missing_label
+    server.production = server.default = missing_label
     given = PromptTemplate(name="support", messages=[{"role": "system", "content": "Fallback prompt."}])
 
     prompt = fetch(fallback=given)
 
     assert prompt.template == given and prompt.template is not given
-    assert server.routes() == [("label", "production")]  # nothing is fetched for the fallback, nor the default
+    assert server.routes() == [("label", "production"), ("default", None)]  # nothing is fetched for the fallback
     assert len(warnings) == 1 and "fallback" in warnings[0], warnings
     assert prompt_cache._store == {}
 
@@ -153,7 +217,7 @@ def test_a_fallback_template_is_returned_with_a_warning_and_not_cached(server, w
 
 
 def test_the_returned_fallback_is_a_deep_copy_of_the_one_given(server):
-    server.production = missing_label
+    server.production = server.default = missing_label
     given = PromptTemplate(
         name="support",
         messages=[{"role": "system", "content": "Fallback prompt."}],
@@ -225,18 +289,34 @@ def test_only_a_missing_template_falls_back(server, warnings, failure, options):
     assert len(warnings) == 1, warnings
 
 
-def test_a_call_without_the_flag_is_not_served_the_default_version_another_call_cached(server):
+def test_a_call_that_refuses_the_servers_choice_is_not_served_one_that_another_call_cached(server):
     server.production = missing_label
-    assert fetch(allow_default_fallback=True).template.version == "v1"
+    assert fetch().template.version == "v1"
 
     with pytest.raises(TemplateNotFound):
-        fetch()
+        fetch(allow_default_fallback=False)
 
 
 # --------------------------------------------------- TTL and background refresh
 
 
-def test_after_the_ttl_a_call_returns_the_cached_copy_and_refreshes_in_the_background(server, monkeypatch):
+def test_the_first_call_after_the_ttl_returns_the_version_the_server_has_now(server, warnings):
+    assert fetch().template.version == "v2"
+    server.production = "v3"  # the label moves to another version
+    assert fetch().template.version == "v2"  # within the TTL
+    expire_cache()
+    before = len(server.calls)
+
+    assert fetch().template.version == "v3"
+
+    assert server.routes()[before:] == [("label", "production")]
+    assert prompt_cache._refreshing_keys == set()
+    assert warnings == []
+    assert fetch().template.version == "v3"
+    assert len(server.calls) == before + 1  # answered from the cache again
+
+
+def test_after_the_ttl_a_call_may_return_the_cached_copy_and_refresh_in_the_background(server, monkeypatch):
     assert fetch().template.version == "v2"
     expire_cache()
     server.production = "v3"
@@ -247,7 +327,7 @@ def test_after_the_ttl_a_call_returns_the_cached_copy_and_refreshes_in_the_backg
     before = len(server.calls)
 
     # The refresh waits on the gate, so a call that fetched in the foreground would answer v3, after the wait.
-    assert fetch().template.version == "v2"
+    assert fetch_with_refresh().template.version == "v2"
 
     server.gate.set()
     wait_for_refreshes()
@@ -271,7 +351,7 @@ def test_the_ttl_argument_applies_to_the_fetch_and_to_the_refresh(server):
 
     expire_cache()
     server.production = "v3"
-    assert fetch(ttl_sec=3600).template.version == "v2"
+    assert fetch_with_refresh(ttl_sec=3600).template.version == "v2"
     wait_for_refreshes()
 
     (item,) = prompt_cache._store.values()
@@ -294,7 +374,8 @@ def test_the_refresh_sends_the_keys_the_caller_used(server, monkeypatch):
 
     Prompt.get_template_by_name("support", fi_base_url=KEYS["fi_base_url"])
     expire_cache()
-    assert Prompt.get_template_by_name("support", fi_base_url=KEYS["fi_base_url"]).template.version == "v2"
+    served = Prompt.get_template_by_name("support", fi_base_url=KEYS["fi_base_url"], refresh_in_background=True)
+    assert served.template.version == "v2"
 
     # Other keys in the environment by the time the refresh runs.
     monkeypatch.setenv("FI_API_KEY", "key-b")
@@ -317,7 +398,7 @@ def test_a_refresh_whose_plain_http_opt_in_changed_sends_nothing(server, monkeyp
 
     fetch()
     expire_cache()
-    assert fetch().template.version == "v2"
+    assert fetch_with_refresh().template.version == "v2"
 
     # The opt-in is part of the cache key; a refresh sent without it would store under a key it does not match.
     monkeypatch.delenv("FI_ALLOW_INSECURE_HTTP")
@@ -338,13 +419,13 @@ def test_without_a_cache_worker_a_call_after_the_ttl_fetches_itself(server, monk
 
     expire_cache(cache)
     server.production = "v3"
-    assert fetch().template.version == "v3"
+    assert fetch_with_refresh().template.version == "v3"
 
     # A fetch that gets no answer still returns the cached copy, with a warning.
     expire_cache(cache)
     server.production = lambda: requests.ConnectionError("connection reset")
     before = len(warnings)
-    assert fetch().template.version == "v3"
+    assert fetch_with_refresh().template.version == "v3"
     assert cache._refreshing_keys == set()
     stale_warnings = [message for message in warnings[before:] if "stale cached template" in message]
     assert len(stale_warnings) == 1, warnings
@@ -357,7 +438,7 @@ def test_a_copy_expired_for_longer_than_its_ttl_is_fetched_in_the_foreground(ser
     before = len(server.calls)
 
     # Within one TTL past expiry the cached v2 would be returned; past it, the call fetches v3 itself.
-    assert fetch().template.version == "v3"
+    assert fetch_with_refresh().template.version == "v3"
     assert len(server.calls) == before + 1
     assert prompt_cache._refreshing_keys == set()
     (item,) = prompt_cache._store.values()
@@ -367,7 +448,7 @@ def test_a_copy_expired_for_longer_than_its_ttl_is_fetched_in_the_foreground(ser
     expire_cache(past_window=True)
     server.production = lambda: requests.ConnectionError("connection reset")
     before = len(warnings)
-    assert fetch().template.version == "v3"
+    assert fetch_with_refresh().template.version == "v3"
     stale_warnings = [message for message in warnings[before:] if "stale cached template" in message]
     assert len(stale_warnings) == 1, warnings
 
@@ -432,7 +513,7 @@ def test_calls_during_a_refresh_in_flight_start_no_other_refresh(server, monkeyp
 
     # Each call after expiry answers with the cached copy; only the first one schedules a refresh.
     for _ in range(3):
-        assert fetch().template.version == "v2"
+        assert fetch_with_refresh().template.version == "v2"
     assert len(tasks) == 1
 
     server.production = "v3"
@@ -446,12 +527,12 @@ def test_a_refresh_does_not_restore_a_template_a_later_call_found_gone(server, m
     assert fetch().template.version == "v2"
     expire_cache()
     tasks = capture_refreshes(monkeypatch)
-    assert fetch().template.version == "v2"  # schedules a refresh, held until the test runs it
+    assert fetch_with_refresh().template.version == "v2"  # schedules a refresh, held until the test runs it
     (task,) = tasks
 
     # Past the stale window, the next call fetches in the foreground and learns that the template is gone.
     expire_cache(past_window=True)
-    server.production = missing_label
+    server.production = server.default = missing_label
     with pytest.raises(TemplateNotFound):
         fetch()
     assert prompt_cache._store == {}
@@ -471,7 +552,7 @@ def test_a_refresh_does_not_replace_a_template_a_later_call_fetched_and_stored(s
     assert fetch().template.version == "v2"
     expire_cache()
     tasks = capture_refreshes(monkeypatch)
-    assert fetch().template.version == "v2"  # schedules a refresh, held until the test runs it
+    assert fetch_with_refresh().template.version == "v2"  # schedules a refresh, held until the test runs it
     (task,) = tasks
 
     # Past the stale window, the next call fetches v3 in the foreground and stores it.
@@ -492,7 +573,7 @@ def test_a_refresh_does_not_replace_a_template_a_later_call_fetched_and_stored(s
     # A refresh started after that store still stores what it fetches.
     expire_cache()
     server.production = "v4"
-    assert fetch().template.version == "v3"
+    assert fetch_with_refresh().template.version == "v3"
     assert len(tasks) == 2
     tasks[1]()
     (item,) = prompt_cache._store.values()
@@ -581,12 +662,12 @@ def test_the_cached_copy_served_while_it_is_fetched_again_is_a_copy_of_its_own(s
     expire_cache()
     tasks = capture_refreshes(monkeypatch)
 
-    served = fetch().template
+    served = fetch_with_refresh().template
     assert len(tasks) == 1
     change(served)
 
     # A call while that fetch is still running is served the cached template again, as it was stored.
-    again = fetch().template
+    again = fetch_with_refresh().template
     assert len(tasks) == 1
     assert again is not served
     assert_as_served(again)

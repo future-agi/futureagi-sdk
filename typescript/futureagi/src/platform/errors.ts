@@ -12,8 +12,25 @@ export class FutureAGIError extends Error {
  * The request never got a response (DNS, TLS, timeout, connection reset). It is also the base for refused redirects
  * (RedirectNotFollowedError, and the refusal of a redirect to another origin), where an answer arrived but was not
  * used.
+ *
+ * When the request failed below HTTP, `cause` holds the name, message and code of what the runtime (or the caller's
+ * `fetch`) reported, and the same of its own `cause`.
  */
-export class APIConnectionError extends FutureAGIError {}
+export class APIConnectionError extends FutureAGIError {
+  constructor(message: string, cause?: unknown) {
+    super(message);
+    // Not enumerable, as the `cause` of any error: JSON and copies leave it out. Not declared as a field, so that its
+    // type stays that of `Error`.
+    if (cause !== undefined) Object.defineProperty(this, "cause", { value: cause, configurable: true, writable: true });
+  }
+}
+
+interface ConnectionErrorCause {
+  readonly name: string;
+  readonly message: string;
+  readonly code?: string;
+  readonly cause?: ConnectionErrorCause;
+}
 
 /**
  * The server answered with a redirect that the runtime does not expose: a browser fetch made with redirect "manual"
@@ -77,6 +94,27 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** Only these fields of an error and its causes: the whole object can hold the request with its keys (an axios error) or
+ * a certificate that refers to itself (a TLS error). */
+function describeCause(error: unknown, depth = 3): ConnectionErrorCause {
+  if (!isRecord(error)) return { name: "Error", message: String(error) };
+  return {
+    name: String(error.name ?? "Error"),
+    message: String(error.message ?? ""),
+    ...(typeof error.code === "string" ? { code: error.code } : {}),
+    ...(isRecord(error.cause) && depth > 1 ? { cause: describeCause(error.cause, depth - 1) } : {}),
+  };
+}
+
+/** The error for a request that got no response. fetch itself says only "fetch failed"; the reason (DNS, TLS, refused
+ * connection) is in the `cause` it sets, whose message can be empty while its code is not. */
+export function connectionError(error: unknown): APIConnectionError {
+  const message = error instanceof Error ? error.message : String(error);
+  const cause = describeCause(error);
+  const reason = cause.cause?.code === undefined ? "" : (cause.cause.message || cause.cause.code).trim();
+  return new APIConnectionError(message.includes(reason) ? message : `${message}: ${reason}`, cause);
+}
+
 /** Build the typed error for a non-2xx response whose body has already been read. */
 export function errorFromResponse(status: number, text: string, requestId: string | null): APIError {
   let body: unknown = text;
@@ -87,8 +125,8 @@ export function errorFromResponse(status: number, text: string, requestId: strin
   }
   let message: string | null = null;
   if (isRecord(body)) {
-    const candidate = body.message ?? body.error ?? body.detail;
-    if (candidate !== undefined && candidate !== null) {
+    const candidate = body.message || body.error || body.detail;
+    if (candidate) {
       message = typeof candidate === "string" ? candidate : JSON.stringify(candidate); // DRF field errors: {"field": ["..."]}
     }
   }

@@ -93,7 +93,6 @@ def test_concurrent_async_sessions_do_not_leak_into_each_other():
         sessions = {}
 
         async def worker(name: str, first: bool):
-            # the session id is the session header the gateway reads (a session name is not sent)
             async with gw.session(session_id=f"sess-{name}") as sess:
                 sessions[name] = sess
                 if first:
@@ -372,7 +371,7 @@ def _assert_batch_redacted(route, seen, recorder, requests, rec_path) -> None:
 
 @respx.mock
 def test_redact_messages_covers_batch_requests(tmp_path):
-    route = respx.post(f"{BASE}/-/batches").mock(
+    route = respx.post(f"{BASE}/v1/batches").mock(
         return_value=httpx.Response(202, json=BATCH)
     )
     rec_path = tmp_path / "rec.json"
@@ -387,7 +386,7 @@ def test_redact_messages_covers_batch_requests(tmp_path):
 
 @respx.mock
 def test_redact_messages_covers_async_batch_requests(tmp_path):
-    route = respx.post(f"{BASE}/-/batches").mock(
+    route = respx.post(f"{BASE}/v1/batches").mock(
         return_value=httpx.Response(202, json=BATCH)
     )
     rec_path = tmp_path / "rec.json"
@@ -472,9 +471,9 @@ def test_a_stream_closed_early_or_failing_is_still_reported_once():
         next(iter(stream))
         stream.close()
         stream.close()  # idempotent
-    # Closed before its end: an error, not a finished request, and nothing added to the session.
-    assert (sess.request_count, sess.total_tokens, sess.total_cost) == (0, 0, 0)
-    assert seen.events == ["request_start", "stream_start", "chunk", "error:StreamError"]
+    # Stopped by the program: a request, with the cost that the gateway named.
+    assert (sess.request_count, sess.total_tokens, sess.total_cost) == (1, 0, 0.5)
+    assert seen.events == ["request_start", "stream_start", "chunk", "stream_end:1", "request_end:200:0.5"]
 
     respx.post(f"{BASE}/v1/chat/completions").mock(return_value=httpx.Response(200, content=b"data: not json\n\n", headers=headers))
     seen.events.clear()

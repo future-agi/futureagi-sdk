@@ -498,14 +498,14 @@ class TestModifyParamsActive:
         assert "logit_bias" not in body
         assert "n" not in body
 
-    def test_modify_params_converts_max_tokens_for_gemini(self) -> None:
-        """Gemini uses max_output_tokens instead of max_tokens."""
+    @pytest.mark.parametrize("limit", ["max_tokens", "max_completion_tokens"])
+    def test_modify_params_keeps_the_token_limit_for_gemini(self, limit: str) -> None:
+        """The gateway reads these two names in a chat request and translates them for Gemini."""
         from fi.gateway._param_modifier import modify_params_for_provider
 
-        body = {"model": "gemini-1.5-pro", "messages": [], "max_tokens": 2048}
+        body = {"model": "gemini-1.5-pro", "messages": [], limit: 2048}
         modify_params_for_provider("gemini-1.5-pro", body)
-        assert body.get("max_output_tokens") == 2048
-        assert "max_tokens" not in body
+        assert body == {"model": "gemini-1.5-pro", "messages": [], limit: 2048}
 
     def test_modify_params_removes_unsupported_for_cohere(self) -> None:
         """modify_params removes unsupported params for Cohere models."""

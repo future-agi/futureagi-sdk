@@ -20,7 +20,7 @@ def _make_response(status: int, headers: dict | None = None) -> Response:
     return resp
 
 
-def test_http_client_honors_numeric_retry_after_on_429_and_retries_post():
+def test_http_client_honors_numeric_retry_after_on_429_and_retries_get():
     client = HttpClient(base_url="https://api.example.com")
     responses = [
         _make_response(429, {"Retry-After": "2"}),
@@ -32,9 +32,8 @@ def test_http_client_honors_numeric_retry_after_on_429_and_retries_post():
         patch("fi.api.auth.time.sleep", side_effect=sleeps.append):
         resp = client.request(
             RequestConfig(
-                method=HttpMethod.POST,
+                method=HttpMethod.GET,
                 url="https://api.example.com/sdk/api/v1/new-eval/",
-                json={"eval": "test"},
                 retry_attempts=3,
                 retry_delay=0.5,
             )
@@ -79,7 +78,7 @@ def test_http_client_uses_exponential_backoff_without_retry_after_and_stops_at_c
         patch("fi.api.auth.random.uniform", return_value=0.05):
         resp = client.request(
             RequestConfig(
-                method=HttpMethod.POST,
+                method=HttpMethod.GET,
                 url="https://api.example.com/sdk/api/v1/new-eval/",
                 retry_attempts=3,
                 retry_delay=1.0,

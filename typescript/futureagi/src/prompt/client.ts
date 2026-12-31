@@ -3,6 +3,8 @@ import {
   APIKeyAuth,
   APIKeyAuthConfig,
   ResponseHandler,
+  authError,
+  responseReason,
 } from '../api/auth';
 import { handwrittenUserAgent } from '../api/user-agent';
 import { HttpMethod, RequestConfig } from '../api/types';
@@ -17,6 +19,7 @@ import {
   TemplateNotFound,
 } from '../utils/errors';
 import { insecureHttpCause } from '../utils/plain-http';
+import { asList } from '../utils/lists';
 
 /** The error code of the server's refusal to create a template under a name it already has. */
 const TEMPLATE_EXISTS_CODE = 'TEMPLATE_ALREADY_EXIST';
@@ -66,7 +69,7 @@ class SimpleJsonResponseHandler extends ResponseHandler<Record<string, any>, Rec
 
   public static _handleError(response: AxiosResponse): never {
     if (response.status === 401 || response.status === 403) {
-      throw new InvalidAuthError();
+      throw authError(response);
     }
     if (response.status === 404) {
       throw new TemplateNotFound('unknown');
@@ -111,7 +114,7 @@ class PromptResponseHandler extends ResponseHandler<
       messages = pc.messages || [];
     }
 
-    return new PromptTemplate({
+    const template = new PromptTemplate({
       id: data.id,
       name: data.name,
       description: data.description ?? '',
@@ -127,6 +130,8 @@ class PromptResponseHandler extends ResponseHandler<
       ...(Array.isArray(data.labels) ? { labels: data.labels } : {}),
       placeholders: data.placeholders ?? {},
     });
+    if (data.is_draft === true) draftTemplates.add(template);
+    return template;
   }
 
   public static _parseSuccess(response: AxiosResponse): any {
@@ -159,7 +164,13 @@ class PromptResponseHandler extends ResponseHandler<
       method === HttpMethod.GET &&
       (url.includes(Routes.get_template_by_name) || url.includes(Routes.prompt_label_get_by_name))
     ) {
-      return this._toPromptTemplate(body);
+      const template = this._toPromptTemplate(body);
+      // 0.4.0 gave the whole answer: its fields can still be read, and are not listed.
+      const answer: Record<string, any> = !wrapped ? {} : template.status ? { result: body } : { result: body, status: data.status };
+      for (const [name, value] of Object.entries(answer)) {
+        Object.defineProperty(template, name, { value, enumerable: false, configurable: true, writable: true });
+      }
+      return template;
     }
 
     // POST create template endpoint returns { result: {...} }
@@ -180,7 +191,7 @@ class PromptResponseHandler extends ResponseHandler<
     }
 
     if (response.status === 401 || response.status === 403) {
-      throw new InvalidAuthError();
+      throw authError(response);
     }
     if (response.status === 404) {
       // Attempt to parse the template name from query string if present
@@ -210,19 +221,9 @@ class PromptResponseHandler extends ResponseHandler<
         }
       }
 
-      const msg =
-        detail.result ||
-        detail.message ||
-        detail.error ||
-        (() => {
-          try {
-            return JSON.stringify(detail);
-          } catch {
-            return undefined;
-          }
-        })() ||
-        'Bad request – please verify request body.';
-      throw new SDKException(msg);
+      throw new SDKException(
+        responseReason(response, ['result', 'message', 'error']) || 'Bad request – please verify request body.',
+      );
     }
 
     return super._handleError(response);
@@ -274,9 +275,39 @@ export interface PromptOpenOptions {
   fallbackSelector?: PromptFallbackSelector;
   /** Ordered fallback chain evaluated strictly in order after the primary selector fails. */
   fallbackChain?: ReadonlyArray<PromptFallbackSelector>;
-  /** With neither a version nor a label (or at the end of a chain): fetch the server's default version when prior
-   * candidates are missing, with a warning, instead of raising `TemplateNotFound`. */
+  /** With neither a version nor a label (or at the end of a chain): let the server choose a version when prior
+   * candidates are missing, with a warning, instead of raising `TemplateNotFound`. Default: true, but false with a
+   * `fallbackSelector` or a `fallbackChain`. */
   allowDefaultFallback?: boolean;
+}
+
+/** Templates that the server answered with from an uncommitted version. */
+const draftTemplates = new WeakSet<PromptTemplate>();
+const defaultVersionWarned = new Set<string>();
+
+/**
+ * Whether a lookup that names no version or label may use the server's choice when none is labelled 'production'. The
+ * caller's own word counts. Without one it may, unless the caller gave a chain, which says what to try.
+ */
+function mayUseDefaultVersion(allowDefaultFallback: boolean | undefined, hasChain: boolean): boolean {
+  return allowDefaultFallback ?? !hasChain;
+}
+
+/** Takes the version the server chose for a caller who named none, with one warning per prompt name. */
+function acceptDefaultVersion(name: string, template: PromptTemplate): PromptTemplate {
+  if (!defaultVersionWarned.has(name)) {
+    defaultVersionWarned.add(name);
+    // eslint-disable-next-line no-console
+    console.warn(
+      `[futureagi] No version of prompt '${name}' is labelled '${PRODUCTION_LABEL}', so version '${template.version}' is used.` +
+        (draftTemplates.has(template)
+          ? ' This is an uncommitted draft and can change at any time; commit it before you label it.'
+          : '') +
+        ` To choose one, label it with Prompt.assignLabelToTemplateVersion(name, version, '${PRODUCTION_LABEL}'), or ask for one ` +
+        'with the version or label option.',
+    );
+  }
+  return template;
 }
 
 /** The options of a lookup by name. */
@@ -318,9 +349,8 @@ function buildSelectorChain(options: TemplateLookupOptions): {
   selectors: NormalizedSelector[];
   hasCustomChain: boolean;
 } {
-  const hasExplicitChain =
-    Boolean(options.fallbackSelector) ||
-    Boolean(options.fallbackChain && options.fallbackChain.length > 0);
+  const fallbackChain = asList(options.fallbackChain || []);
+  const hasExplicitChain = Boolean(options.fallbackSelector) || fallbackChain.length > 0;
   const primaryLabel = options.label?.trim() || options.environment?.trim() || undefined;
   const primaryVersion = options.version?.trim() || undefined;
 
@@ -333,9 +363,7 @@ function buildSelectorChain(options: TemplateLookupOptions): {
   if (options.fallbackSelector) {
     rawList.push(options.fallbackSelector);
   }
-  if (options.fallbackChain) {
-    rawList.push(...options.fallbackChain);
-  }
+  rawList.push(...fallbackChain);
   if (options.allowDefaultFallback) {
     rawList.push({ default: true });
   }
@@ -358,10 +386,10 @@ function buildSelectorChain(options: TemplateLookupOptions): {
  * Precedence:
  * 1. Explicit primary selector (`version` > `label` > `environment`), or `label: 'production'` when none is set.
  * 2. Caller-provided `fallbackSelector` and ordered `fallbackChain` candidates.
- * 3. Server default endpoint (`get_template_by_name`) when `allowDefaultFallback` is true.
+ * 3. Server default endpoint (`get_template_by_name`) when `mayUseDefaultVersion` says so.
  *
- * Without a custom chain, missing labels raise `TemplateNotFound` (unless `allowDefaultFallback` is set) and any
- * auth denial or server error is raised immediately. With a custom chain, missing or unauthorized candidates advance
+ * Without a custom chain, the server's error for a version or label that the caller named and that is missing, and any
+ * auth denial or server error, is raised immediately. With a custom chain, missing or unauthorized candidates advance
  * to the next selector and fail with an actionable error summarizing the exhausted chain if none succeed.
  */
 async function lookupTemplateByName(
@@ -369,7 +397,7 @@ async function lookupTemplateByName(
   name: string,
   options: TemplateLookupOptions = {},
 ): Promise<PromptTemplate> {
-  const { label, version, environment, allowDefaultFallback = false } = options;
+  const { label, version, environment } = options;
   const get = async (route: string, params: Record<string, any>): Promise<PromptTemplate> =>
     (await client.request(
       {
@@ -399,7 +427,7 @@ async function lookupTemplateByName(
       if (!templateMissing(err)) {
         throw err;
       }
-      if (!allowDefaultFallback) {
+      if (!mayUseDefaultVersion(options.allowDefaultFallback, hasCustomChain)) {
         throw new TemplateNotFound(
           name,
           `Prompt template '${name}' has no version with the '${PRODUCTION_LABEL}' label, or does not exist. Pass a ` +
@@ -409,12 +437,12 @@ async function lookupTemplateByName(
       }
     }
 
-    const template = await get(Routes.get_template_by_name, { name });
-    // eslint-disable-next-line no-console
-    console.warn(
-      `[futureagi] No version of prompt template '${name}' has the '${PRODUCTION_LABEL}' label; using its default version.`,
-    );
-    return template;
+    try {
+      return acceptDefaultVersion(name, await get(Routes.get_template_by_name, { name }));
+    } catch (err) {
+      // The server's answer does not name the template.
+      throw err instanceof TemplateNotFound ? new TemplateNotFound(name, undefined, err) : err;
+    }
   }
 
   const attempts: string[] = [];
@@ -459,7 +487,9 @@ async function lookupTemplateByName(
   if (sawAuthError) {
     throw new InvalidAuthError(
       `Unauthorized while resolving prompt template '${name}' across configured fallback chain. ${summary} ` +
+        `The last refusal was: ${sawAuthError.message.replace(/[.\s]+$/, '')}. ` +
         'Verify API credentials/permissions or adjust fallbackChain selectors.',
+      sawAuthError,
     );
   }
   throw new TemplateNotFound(
@@ -475,7 +505,7 @@ async function lookupTemplateByName(
  */
 export class Prompt extends APIKeyAuth {
   public template?: PromptTemplate;
-  private _pendingLabel?: string;
+  private _pendingLabels = new Set<string>();
 
   // ---------- Static helpers ----------
 
@@ -498,12 +528,14 @@ export class Prompt extends APIKeyAuth {
   /**
    * Fetch a template by its exact name.
    *
-   * With a version or a label, that version is fetched. With neither, the version with the 'production' label is
-   * fetched. When no version has that label, `TemplateNotFound` is raised, unless `allowDefaultFallback: true` is
-   * passed: then the server's default version is fetched instead and a warning is written.
+   * With a version or a label, that version is fetched, and an `SDKException` is raised when it does not exist. With
+   * neither, the version with the 'production' label is fetched. When no version has that label, the server chooses: the
+   * default version, else the newest committed one, else the newest draft. One warning per prompt name then says which
+   * version is used, and whether it is an uncommitted draft. `allowDefaultFallback: false` raises `TemplateNotFound`
+   * instead. With `fallbackSelector` or `fallbackChain` the server chooses only with `allowDefaultFallback: true`.
    *
    * `fallback` is a template to use when the server answers that the template, or the version or label asked for, does
-   * not exist (with `allowDefaultFallback`, when the default version is not found either). It is then returned as given,
+   * not exist, and has no version to choose either. It is then returned as given,
    * with a warning, and nothing is fetched for it. Any other failure (a denial, another bad request, a server error, no
    * answer) is raised as it is, with or without these options.
    */
@@ -641,6 +673,9 @@ export class Prompt extends APIKeyAuth {
     if (this.template.id) {
       return this;
     }
+    if (options.fallbackChain) {
+      options = { ...options, fallbackChain: asList(options.fallbackChain) };
+    }
 
     // Look the name up first. Only a definite "not found" lets the create go ahead. A name the server holds more than
     // once is reported as already existing. Any other answer to the lookup (a denial, a refused plain-http request, a
@@ -648,17 +683,9 @@ export class Prompt extends APIKeyAuth {
     const name = this.template.name;
     if (name) {
       try {
-        const hasCustomChain =
-          Boolean(options.fallbackSelector) ||
-          Boolean(options.fallbackChain && options.fallbackChain.length > 0);
-        // Sent with this instance, so its options (allowInsecureHttp, timeout, ...) apply to the lookup. Without a
-        // custom chain, default to `allowDefaultFallback: true` so existing templates without a 'production' label
-        // are adopted instead of failing as a duplicate name.
-        const remote = await lookupTemplateByName(this, name, {
-          ...options,
-          allowDefaultFallback:
-            options.allowDefaultFallback !== undefined ? options.allowDefaultFallback : !hasCustomChain,
-        });
+        // Sent with this instance, so its options (allowInsecureHttp, timeout, ...) apply to the lookup. A template
+        // without a 'production' label is adopted at the version the server chooses.
+        const remote = await lookupTemplateByName(this, name, options);
 
         // Found existing template – adopt it and return immediately
         this.template = remote;
@@ -910,23 +937,33 @@ export class Prompt extends APIKeyAuth {
       SimpleJsonResponseHandler,
     );
 
-    // If a label was queued during draft, assign it now post-commit
-    const labelToAssign = label || this._pendingLabel;
-    let labelFailure: PromptLabelAssignmentFailed | undefined;
-    if (labelToAssign && this.template?.id && this.template.version) {
+    // Assign the labels queued during the draft, and the one given here, now that there is a committed version
+    const labelsToAssign = new Set(this._pendingLabels);
+    if (label) labelsToAssign.add(label);
+    this._pendingLabels.clear();
+    const failures: Array<{ label: string; cause: Error }> = [];
+    for (const labelToAssign of labelsToAssign) {
       try {
         await this.labels().assign(labelToAssign);
       } catch (err: any) {
         // eslint-disable-next-line no-console
         console.error(`Failed to assign label '${labelToAssign}' after commit: ${err.message}`);
-        labelFailure = new PromptLabelAssignmentFailed(labelToAssign, this.template.version, err);
-      } finally {
-        this._pendingLabel = undefined;
+        failures.push({ label: labelToAssign, cause: err });
       }
     }
 
-    // The commit went through; do not report plain success while the label is missing.
-    if (labelFailure) throw labelFailure;
+    // The commit went through; do not report plain success while a label is missing.
+    if (failures.length > 0) {
+      const [first, ...others] = failures;
+      throw new PromptLabelAssignmentFailed(
+        first.label,
+        this.template.version,
+        first.cause,
+        false,
+        undefined,
+        others.map((failure) => failure.label),
+      );
+    }
     return true;
   }
 
@@ -966,10 +1003,18 @@ export class Prompt extends APIKeyAuth {
         labelFailure.cause,
         false,
         draftError as Error,
+        labelFailure.labels.slice(1),
       );
     }
     if (labelFailure) {
-      throw new PromptLabelAssignmentFailed(labelFailure.label, labelFailure.version, labelFailure.cause, true);
+      throw new PromptLabelAssignmentFailed(
+        labelFailure.label,
+        labelFailure.version,
+        labelFailure.cause,
+        true,
+        undefined,
+        labelFailure.labels.slice(1),
+      );
     }
     return this;
   }
@@ -1085,17 +1130,25 @@ export class Prompt extends APIKeyAuth {
   }
 
   /** Compile the template messages with provided variables.
-   * Replaces {{var}} occurrences in string contents; preserves structured contents.
+   * Replaces {{var}} occurrences in string contents; preserves structured contents. A prompt read from the platform has
+   * a system message, which can be empty, and holds text as `[{ type: 'text', text }]`. With `plainText: true` an empty
+   * system message is left out, and a message of text parts only has one string as its content.
    */
-  public compile(variables: Variables = {}): Array<{ role: string; content: string | any[] }> {
+  public compile(
+    variables: Variables = {},
+    { plainText = false }: { plainText?: boolean } = {},
+  ): Array<{ role: string; content: string | any[] }> {
     if (!this.template || !this.template.messages) {
       throw new SDKException('Template must be loaded before compilation.');
     }
 
     const substitute = (text: string): string =>
-      text.replace(/\{\{\s*(\w+)\s*\}\}/g, (_m, name: string) =>
-        Object.prototype.hasOwnProperty.call(variables, name) ? String((variables as any)[name]) : `{{${name}}}`,
-      );
+      text.replace(/\{\{([^{}]+)\}\}/g, (written, inner: string) => {
+        const name = inner.trim();
+        if (Object.prototype.hasOwnProperty.call(variables, name)) return String((variables as any)[name]);
+        // The name of a variable without a value has no blanks around it, so that a later step finds `{{name}}`.
+        return /^\w+$/.test(name) ? `{{${name}}}` : written;
+      });
 
     const isPlainTextBlock = (part: any): boolean => {
       if (!part || typeof part !== 'object' || Array.isArray(part)) return false;
@@ -1111,10 +1164,7 @@ export class Prompt extends APIKeyAuth {
         return substitute(content);
       }
       if (Array.isArray(content)) {
-        if (content.length === 0) {
-          return '';
-        }
-        if (content.every(isPlainTextBlock)) {
+        if (plainText && content.every(isPlainTextBlock)) {
           return content.map((part: any) => substitute(part.text)).join('');
         }
         return content.map((part: any) => {
@@ -1130,14 +1180,8 @@ export class Prompt extends APIKeyAuth {
       return substitute(String(content));
     };
 
-    const isEmptySystemMessage = (role: string, content: string | any[]): boolean => {
-      if (role !== 'system') return false;
-      if (typeof content === 'string') return content.trim() === '';
-      if (Array.isArray(content)) {
-        return content.length === 0 || (content.every(isPlainTextBlock) && content.every((part: any) => part.text.trim() === ''));
-      }
-      return false;
-    };
+    const isLeftOut = (role: string, content: string | any[]): boolean =>
+      plainText && role === 'system' && typeof content === 'string' && content.trim() === '';
 
     const compiled: Array<{ role: string; content: string | any[] }> = [];
     for (const msg of this.template.messages) {
@@ -1149,7 +1193,7 @@ export class Prompt extends APIKeyAuth {
           for (const it of arr) {
             const r = it.role;
             const normalized = normalizeContent(it.content);
-            if (isEmptySystemMessage(r, normalized)) continue;
+            if (isLeftOut(r, normalized)) continue;
             compiled.push({ role: r, content: normalized });
           }
           continue;
@@ -1161,7 +1205,7 @@ export class Prompt extends APIKeyAuth {
 
       const role: string = (msg as any).role;
       const normalized = normalizeContent((msg as any).content);
-      if (isEmptySystemMessage(role, normalized)) {
+      if (isLeftOut(role, normalized)) {
         continue;
       }
       compiled.push({ role, content: normalized });

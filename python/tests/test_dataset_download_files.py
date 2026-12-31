@@ -152,6 +152,21 @@ def test_later_pages_add_rows_without_a_second_header(monkeypatch, workdir):
     assert frame["marker"].tolist() == ["row-1", "row-2", "row-3"]
 
 
+def test_download_reads_every_page_of_a_dataset_with_more_than_ten_thousand_pages(
+    monkeypatch, workdir
+):
+    work, _ = workdir
+    total_pages = 10_002
+    dataset = _dataset(ID_A, "a")
+    page = _page(ID_A, ["row"], total_pages=total_pages)
+    remaining = _serve(monkeypatch, dataset, [page] * total_pages)
+
+    dataset.download(file_path=str(work / "out.jsonl"))
+
+    assert remaining == []
+    assert len((work / "out.jsonl").read_text().splitlines()) == total_pages
+
+
 def _two_pages(dataset_id):
     return [
         _page(dataset_id, ["row-1", "row-2"], total_pages=2),
@@ -345,12 +360,30 @@ def _structured_pages():
     ]
 
 
-def test_default_pandas_download_returns_json_and_array_cells_as_objects(monkeypatch, workdir):
+@pytest.mark.parametrize("kwargs", [{}, {"file_path": "out.csv"}], ids=["frame", "path"])
+def test_default_pandas_download_returns_json_and_array_cells_as_text(monkeypatch, workdir, kwargs):
+    """The text of 0.9.0, which code reads with ast.literal_eval. A cell with an apostrophe is the stored text."""
+    dataset = _dataset(ID_A, "a")
+    columns = [Column(name="meta", data_type=DataTypeChoices.JSON), Column(name="tags", data_type=DataTypeChoices.ARRAY)]
+    rows = [('{"a": [1], "b": null}', '["x", "y"]'), (None, None), ('{"note": "it\'s ok"}', "[]")]
+    _serve(monkeypatch, dataset, [DatasetTable(
+        id=ID_A, columns=columns, metadata={"total_pages": 1},
+        rows=[Row(cells=[Cell(column_id=c.id, value=v) for c, v in zip(columns, row)]) for row in rows],
+    )])
+
+    frame = dataset.download(load_to_pandas=True, **kwargs)
+
+    assert frame["meta"].tolist()[::2] == ["{'a': [1], 'b': None}", '{"note": "it\'s ok"}']
+    assert frame["tags"].tolist()[::2] == ["['x', 'y']", "[]"]
+    assert frame.isna().sum().tolist() == [1, 1] and isinstance(frame["meta"][1], float)
+
+
+def test_pandas_download_with_parse_json_returns_objects(monkeypatch, workdir):
     work, scratch = workdir
     dataset = _dataset(ID_A, "a")
     _serve(monkeypatch, dataset, _structured_pages())
 
-    frame = dataset.download(load_to_pandas=True)
+    frame = dataset.download(load_to_pandas=True, parse_json=True)
 
     assert list(frame.columns) == ["meta", "tags", "text", "created_at"]
     assert frame["meta"].tolist() == [{"note": "it's ok", "nested": {"n": [1]}}, None, "5"]
@@ -363,14 +396,14 @@ def test_default_pandas_download_returns_json_and_array_cells_as_objects(monkeyp
 
 
 @pytest.mark.parametrize("kwargs", [{"format": "csv"}, {"file_path": "out.csv"}], ids=["format", "path"])
-def test_explicit_csv_pandas_download_keeps_json_text(monkeypatch, workdir, kwargs):
+def test_a_csv_file_holds_json_text(monkeypatch, workdir, kwargs):
     work, _ = workdir
     dataset = _dataset(ID_A, "a")
     _serve(monkeypatch, dataset, _structured_pages())
 
     frames = [dataset.download(load_to_pandas=True, **kwargs)]
     if "file_path" in kwargs:
-        frames.append(pd.read_csv(work / "out.csv"))
+        frames = [pd.read_csv(work / "out.csv")]
 
     for frame in frames:
         assert isinstance(frame["meta"][0], str) and isinstance(frame["tags"][0], str)
@@ -524,7 +557,7 @@ def test_to_df_reads_empty_cells_as_missing():
     assert frame["ok"].dtype == "boolean"
     assert frame["ok"][0] == True  # noqa: E712
     assert frame["ok"][1] is pd.NA
-    assert frame["count"].tolist() == ["42", None]
+    assert frame["count"].tolist() == [42, None]
     assert frame["score"][0] == 0.5 and pd.isna(frame["score"][1])
     assert frame["at"][0] == pd.Timestamp("2026-01-02T03:04:05") and frame["at"][1] is pd.NaT
     assert frame["meta"].tolist() == [{"note": "it's ok"}, None]
@@ -548,7 +581,7 @@ def test_default_pandas_download_keeps_missing_cells_missing(monkeypatch, workdi
     dataset = _dataset(ID_A, "a")
     _serve(monkeypatch, dataset, _missing_pages())
 
-    frame = dataset.download(load_to_pandas=True)
+    frame = dataset.download(load_to_pandas=True, parse_json=True)
 
     assert frame["text"].tolist() == ["it's", "empty", "it's", "unset"]
     _assert_missing_booleans(frame["ok"])
@@ -602,7 +635,7 @@ def test_table_json_files_write_missing_cells_as_null(tmp_path, extension):
     ]
 
 
-@pytest.mark.parametrize("kwargs", [{}, {"format": "csv"}, {"format": "json"}, {"format": "jsonl"}])
+@pytest.mark.parametrize("kwargs", [{"parse_json": True}, {"format": "csv"}, {"format": "json"}, {"format": "jsonl"}])
 def test_pandas_download_of_columns_with_no_value_at_all(monkeypatch, workdir, kwargs):
     columns = [Column(name=n, data_type=_MISSING_TYPES[n]) for n in ("text", "ok", "meta", "tags")]
     page = DatasetTable(

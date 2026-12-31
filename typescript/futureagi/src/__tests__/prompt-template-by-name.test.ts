@@ -240,6 +240,20 @@ describe("Prompt.getTemplateByName() reads the template out of the label lookup'
     expect(listener.requests).toEqual([`GET ${LABEL_ROUTE}?name=${NAME}&label=production`]);
   });
 
+  test.each([{ version: "v2" }, { label: "staging" }, {}])("%j: the status and the result of the answer can be read, and are not listed", async (selector) => {
+    const { options } = await setUp(labelLookup);
+    const template: any = await Prompt.getTemplateByName(NAME, { ...options, ...selector } as any);
+    expect([template.status, template.result.name, template.result.prompt_config[0].configuration.model]).toEqual([true, NAME, "gpt-4.1"]);
+    expect(JSON.parse(JSON.stringify(template))).not.toHaveProperty("result");
+    expect(Object.keys(template)).not.toContain("result");
+  });
+
+  test("a status of the template itself stays", async () => {
+    const { options } = await setUp(() => json(200, { status: true, result: { ...savedTemplate("tpl", "v1"), status: "completed" } }));
+    const template: any = await Prompt.getTemplateByName(NAME, { ...options, version: "v1" } as any);
+    expect([template.status, template.result.status]).toEqual(["completed", "completed"]);
+  });
+
   test("control: when the production label has no version and allowDefaultFallback is set, the flat template of the lookup by name is returned", async () => {
     const { listener, options } = await setUp(fallbackLookup);
     const template = await Prompt.getTemplateByName(NAME, { ...options, allowDefaultFallback: true } as any);

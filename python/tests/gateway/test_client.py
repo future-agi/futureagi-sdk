@@ -40,12 +40,9 @@ class TestClientConstruction:
         client = AgentCC(api_key="sk-test-key", base_url="http://localhost:8080")
         assert repr(client) == "AgentCC(base_url='http://localhost:8080', api_key='***')"
 
-    def test_long_api_key_redacted(self) -> None:
+    def test_long_api_key_shows_only_its_end(self) -> None:
         client = AgentCC(api_key="sk-agentcc-1234567890abcdef", base_url="http://localhost:8080")
-        r = repr(client)
-        assert r == "AgentCC(base_url='http://localhost:8080', api_key='***')"
-        assert "sk-agentcc" not in r
-        assert "cdef" not in r
+        assert repr(client) == "AgentCC(base_url='http://localhost:8080', api_key='...cdef')"
 
     def test_no_api_key_raises(self) -> None:
         from fi.gateway._exceptions import AgentCCError

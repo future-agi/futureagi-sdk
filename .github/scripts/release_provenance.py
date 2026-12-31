@@ -432,8 +432,8 @@ def package_cli_archive(
         "version": version,
         "tag": tag,
         "commit": commit,
-        "binaries": ["futureagi"],
-        "entrypoint": "bin/futureagi",
+        "binaries": ["futureagi-py"],
+        "entrypoint": "bin/futureagi-py",
         "module": "fi._cli",
         "license": "Apache-2.0",
         "requires_python": requires_python,
@@ -453,7 +453,7 @@ def package_cli_archive(
         f"Future AGI CLI Archive (futureagi-cli {version})\n"
         "================================================\n\n"
         "Contents:\n"
-        "  bin/futureagi      Executable CLI launcher\n"
+        "  bin/futureagi-py   Executable CLI launcher\n"
         "  python/fi/         Complete bundled Future AGI Python SDK & CLI package\n"
         "  requirements.txt   Third-party Python runtime dependencies (from python/pyproject.toml)\n"
         "  cli-manifest.json  Release metadata and runtime dependency list\n"
@@ -469,9 +469,9 @@ def package_cli_archive(
         "       .venv/bin/pip install -r ./futureagi-cli/requirements.txt\n"
         f"     (Alternatively, install the published wheel directly: pip install futureagi=={version})\n\n"
         "  2. Run the CLI using that Python environment:\n"
-        "       .venv/bin/python ./futureagi-cli/bin/futureagi --help\n"
-        "       .venv/bin/python ./futureagi-cli/bin/futureagi sandbox list\n"
-        "       .venv/bin/python ./futureagi-cli/bin/futureagi evals run --help\n"
+        "       .venv/bin/python ./futureagi-cli/bin/futureagi-py --help\n"
+        "       .venv/bin/python ./futureagi-cli/bin/futureagi-py sandbox list\n"
+        "       .venv/bin/python ./futureagi-cli/bin/futureagi-py evals run --help\n"
         "     Or invoke as a module:\n"
         "       PYTHONPATH=./futureagi-cli/python .venv/bin/python -m fi._cli --help\n"
     ).encode()
@@ -512,7 +512,7 @@ def package_cli_archive(
         _add_tar_bytes(
             tar, "futureagi-cli/requirements.txt", requirements_txt, mode=0o644
         )
-        _add_tar_bytes(tar, "futureagi-cli/bin/futureagi", launcher_script, mode=0o755)
+        _add_tar_bytes(tar, "futureagi-cli/bin/futureagi-py", launcher_script, mode=0o755)
         for src, arcname in cli_files:
             if src.is_file():
                 _add_tar_bytes(tar, arcname, src.read_bytes(), mode=0o644)
@@ -790,7 +790,7 @@ def main(argv: list[str] | None = None) -> int:
         default=os.environ.get("GITHUB_REPOSITORY", "future-agi/futureagi-sdk"),
     )
     gen_p.add_argument(
-        "--binaries", nargs="*", default=["futureagi", "futureagi-telemetry"]
+        "--binaries", nargs="*", default=["futureagi-py", "futureagi-telemetry"]
     )
     gen_p.add_argument("--signing-key", type=Path, default=None)
     gen_p.add_argument("--allow-ephemeral-key", action="store_true")

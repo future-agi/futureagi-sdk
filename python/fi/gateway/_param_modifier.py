@@ -103,13 +103,10 @@ def _adapt_for_anthropic(model: str, body: dict[str, Any]) -> None:
 
 
 def _adapt_for_google(model: str, body: dict[str, Any]) -> None:
-    """Remove unsupported params for Gemini models."""
+    """Remove unsupported params for Gemini models. ``max_tokens`` stays: the gateway gives it to
+    Gemini as ``maxOutputTokens``, and reads no ``max_output_tokens`` in a chat request."""
     for key in _GOOGLE_UNSUPPORTED:
         body.pop(key, None)
-
-    # Gemini uses max_output_tokens instead of max_tokens
-    if "max_tokens" in body and "max_output_tokens" not in body:
-        body["max_output_tokens"] = body.pop("max_tokens")
 
 
 def _adapt_for_cohere(model: str, body: dict[str, Any]) -> None:

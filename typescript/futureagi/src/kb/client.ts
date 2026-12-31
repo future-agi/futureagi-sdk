@@ -1,4 +1,4 @@
-import { APIKeyAuth, ResponseHandler } from '../api/auth';
+import { APIKeyAuth, ResponseHandler, authError, responseReason } from '../api/auth';
 import { handwrittenUserAgent } from '../api/user-agent';
 import { RequestConfig, HttpMethod } from '../api/types';
 import { Routes } from '../utils/routes';
@@ -10,6 +10,7 @@ import {
     KnowledgeBaseOptions,
     CONTENT_TYPE_MAP,
     SUPPORTED_FILE_TYPES,
+    StatusType,
     SupportedFileType
 } from './types';
 import {
@@ -21,6 +22,7 @@ import {
 import { AxiosResponse } from 'axios';
 import * as fs from 'fs';
 import * as path from 'path';
+import { isBlankBaseUrlError } from '../utils/blank-base-url';
 import { insecureHttpCause } from '../utils/plain-http';
 
 class KnowledgeBaseNotFoundError extends SDKException {}
@@ -58,12 +60,16 @@ function checkUploadCount(ids: string[] | undefined, expected: number): void {
 
 /**
  * Throws the refused keyed plain-http request (code insecure_http_origin) found in `error` or its chain of causes, so
- * the caller receives that refusal itself rather than an error that wraps it.
+ * the caller receives that refusal itself rather than an error that wraps it. A blank FI_BASE_URL is an SDKException
+ * like the other errors of a request, and keeps the text that names the variable.
  */
 function rethrowRefusal(error: unknown): void {
     const refusal = insecureHttpCause(error);
     if (refusal) {
         throw refusal;
+    }
+    if (isBlankBaseUrlError(error)) {
+        throw new SDKException(error.message, error);
     }
 }
 
@@ -108,18 +114,10 @@ class KBResponseHandler extends ResponseHandler<
      */
     public static _handleError(response: AxiosResponse): never {
         if (response.status === 401 || response.status === 403) {
-            throw new InvalidAuthError();
+            throw authError(response);
         }
 
-        const extractMsg = () => {
-            return formatKnowledgeBaseError(
-                response.data?.result ||
-                response.data?.detail ||
-                response.data?.message ||
-                response.statusText,
-                response.statusText
-            );
-        };
+        const extractMsg = () => responseReason(response, ['result', 'detail', 'message']) || response.statusText;
 
         if (response.status === 429) {
             throw new SDKException(extractMsg() || 'Rate limit exceeded.');
@@ -146,6 +144,8 @@ export class KnowledgeBase extends APIKeyAuth {
     /** Await named construction, or use KnowledgeBase.open() for a ready instance. */
     public readonly ready: Promise<void>;
     private _initError?: SDKException;
+    /** Ids of deleted files: the answers to an update hold them until the server has removed the files. */
+    private _deletedFiles = new Set<string>();
 
     constructor(kbName?: string, options: KnowledgeBaseOptions = {}) {
         super({
@@ -193,6 +193,25 @@ export class KnowledgeBase extends APIKeyAuth {
             await instance.close();
             throw error;
         }
+    }
+
+    /**
+     * How far indexing of the current Knowledge Base has come, as the server reports it now (see `StatusType`); also
+     * kept in `kb.status`. Files are searchable once it is `Completed`.
+     */
+    async getStatus(): Promise<string> {
+        // After createKb the Knowledge Base is there although the constructor did not find its name.
+        if (!this.kb?.id) await this.ready;
+        if (!this.kb?.id) {
+            throw new SDKException('No Knowledge Base is open; use KnowledgeBase.open(name) or createKb first.');
+        }
+        const { status } = await this.request({
+            method: HttpMethod.POST,
+            url: `${this.baseUrl}/${Routes.knowledge_base_files}`,
+            json: { kb_id: this.kb.id, page_number: 0, page_size: 1 }
+        }, KBResponseHandler) as { status?: string };
+        this.kb.status = status || StatusType.UNKNOWN;
+        return this.kb.status;
     }
 
     /**
@@ -260,24 +279,35 @@ export class KnowledgeBase extends APIKeyAuth {
                 );
             }
 
+            let files = Array.isArray(response.files) ? response.files.filter(id => !this._deletedFiles.has(id)) : response.files;
             if (paths.length) {
                 // file_ids acknowledges this upload; files is the complete updated collection.
-                if (response.files !== undefined) {
+                if (files !== undefined) {
                     const previous = new Set(existingFiles);
-                    const added = Array.isArray(response.files)
-                        ? [...new Set(response.files)].filter(id => !previous.has(id))
+                    const newIds = (ids: unknown) => Array.isArray(ids)
+                        ? [...new Set<string>(ids)].filter(id => !previous.has(id))
                         : undefined;
-                    checkUploadCount(added, paths.length);
+                    if ((newIds(files)?.length ?? 0) > paths.length) {
+                        // Another program added files, or deleted some that the answer still holds. The listing leaves those out.
+                        try {
+                            const current = new Set(await this._getFileIds(kb.id));
+                            files = files.filter(id => current.has(id));
+                        } catch (error) {
+                            console.warn(`[futureagi] The files were added, but kb.files may still have deleted files: ${error instanceof Error ? error.message : String(error)}`);
+                        }
+                    }
+                    const added = newIds(files);
+                    if (!added || added.length < paths.length) checkUploadCount(added, paths.length);
                 }
-                if (response.file_ids !== undefined || response.files === undefined) {
+                if (response.file_ids !== undefined || files === undefined) {
                     checkUploadCount(response.file_ids, paths.length);
                 }
             }
             if (response.id) kb.id = response.id;
             if (response.name) kb.name = response.name;
-            if (response.files) {
-                kb.files = response.files;
-                kb.files_uploaded = response.files.length;
+            if (files) {
+                kb.files = files;
+                kb.files_uploaded = files.length;
             } else if (response.file_ids && existingFiles) {
                 kb.files = [...existingFiles, ...response.file_ids];
                 kb.files_uploaded = kb.files.length;
@@ -333,8 +363,19 @@ export class KnowledgeBase extends APIKeyAuth {
                 headers: { 'Content-Type': 'application/json' }
             } as RequestConfig, KBResponseHandler);
 
-            delete kb.files;
-            delete kb.files_uploaded;
+            if (kb.id && kb.files) {
+                // The files are deleted at this point, so a list that cannot be read is no failure of this call.
+                try {
+                    const current = await this._getFileIds(kb.id);
+                    for (const id of kb.files) if (!current.includes(id)) this._deletedFiles.add(id);
+                    kb.files = current;
+                } catch (error) {
+                    console.warn(`[futureagi] The files were deleted, but kb.files still has them: ${error instanceof Error ? error.message : String(error)}`);
+                }
+                kb.files_uploaded = kb.files.length;
+            } else {
+                delete kb.files_uploaded;
+            }
             return this;
 
         } catch (error) {
@@ -361,7 +402,7 @@ export class KnowledgeBase extends APIKeyAuth {
     } = {}): Promise<KnowledgeBase> {
         if (kbNames || kbIds) {
             await this.ready.catch(() => {});
-        } else {
+        } else if (!this.kb?.id) {
             await this.ready;
         }
         try {

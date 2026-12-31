@@ -442,9 +442,108 @@ def test_whitespace_only_authorization_does_not_carry_a_key():
 
     assert not carries_key({"Authorization": ""})
     assert not carries_key({"Authorization": "   "})
-    assert carries_key({"Authorization": "Token abc"})
-    assert carries_key({"Authorization": "Context abc"})
-    assert carries_key({"Authorization": 'Digest username="u"'})
+
+
+@pytest.mark.parametrize(
+    "value, keyed",
+    [
+        ("Bearer abc", True), ("bearer\tabc", True), ("BASIC YTpi", True), ("Context id.secret", True), (b"Bearer abc", True),
+        ("Token abc", False), ("ApiKey abc", False), ("abc", False), ('Digest username="u", response="r"', False), ("BearerX abc", False),
+        ("Token own-fi-key", True), ("own-fi-key", True), ('Digest response="own-fi-secret"', True), ("ApiKey sk-agentcc-1", True),
+        ("Token own-fi-key-of-another", False),
+    ],
+)
+def test_which_authorization_values_are_keys(monkeypatch, value, keyed):
+    from fi.utils._http_guard import carries_key
+
+    monkeypatch.setenv("FI_API_KEY", "own-fi-key")
+    monkeypatch.setenv("FI_SECRET_KEY", "own-fi-secret")
+    monkeypatch.setenv("AGENTCC_API_KEY", "")
+    assert carries_key({"Authorization": value}) is keyed
+    assert carries_key({"Authorization": value, "X-Api-Key": "k"})
+
+
+KEY_VARIABLES = ["FI_API_KEY", "FI_SECRET_KEY", "FI_GATEWAY_API_KEY", "AGENTCC_API_KEY", "OMEGA_API_KEY", "FUTUREAGI_OMEGA_API_KEY"]
+
+
+@pytest.mark.parametrize("name", KEY_VARIABLES)
+@pytest.mark.parametrize("own", ["0123456789abcdef0123456789abcdef", "own-key"], ids=["long", "short"])
+@pytest.mark.parametrize("value", ["{}", "Token {}", "ApiKey {}:x", "ApiKey x:{}", "Token x|{}", "Token x/{}", "Token x.{}", "Token k={}&s=x"])
+def test_a_key_of_ours_is_recognised_wherever_it_stands(monkeypatch, name, own, value):
+    from fi.utils._http_guard import carries_key
+
+    for variable in KEY_VARIABLES:
+        monkeypatch.delenv(variable, raising=False)
+    assert not carries_key({"Authorization": value.format(own)})
+    monkeypatch.setenv(name, f" {own}\n")
+    assert carries_key({"Authorization": value.format(own)})
+    assert not carries_key({"Authorization": value.format("another-token")})
+
+
+def test_a_long_key_of_ours_is_recognised_without_separators(monkeypatch):
+    from fi.utils._http_guard import carries_key
+
+    monkeypatch.setenv("FI_SECRET_KEY", "0123456789abcdef")
+    assert carries_key({"Authorization": "Token v1-0123456789abcdef-x"})
+
+
+@pytest.mark.parametrize("token", ["ApiKey {key}:{secret}", "Token {key}|{secret}"])
+def test_a_pair_of_our_keys_is_refused(monkeypatch, net, token):
+    key, secret = "0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210"
+    monkeypatch.setenv("FI_API_KEY", key)
+    monkeypatch.setenv("FI_SECRET_KEY", secret)
+    headers = {"Authorization": token.format(key=key, secret=secret)}
+    refused(legacy(f"http://plain.example.test:{net.target.port}", default_headers={}, headers=headers), ValueError)
+    net.nothing_sent()
+
+
+OTHER_TOKENS = {"token": f"Token {KEY}", "api-key": f"ApiKey {KEY}", "bare": KEY, "digest": f'Digest username="u", response="{KEY}"'}
+
+
+def _warnings(caplog) -> list[str]:
+    return [record.getMessage() for record in caplog.records if "Authorization header is sent" in record.getMessage()]
+
+
+@pytest.fixture
+def no_warned_hosts(monkeypatch):
+    monkeypatch.setattr("fi.utils._http_guard._other_token_hosts", set(), raising=False)
+
+
+@pytest.mark.parametrize("token", OTHER_TOKENS.values(), ids=OTHER_TOKENS)
+def test_another_kind_of_token_is_sent_with_one_warning_for_each_host(net, caplog, no_warned_hosts, token):
+    for host in ("plain.example.test", "plain.example.test", "api.futureagi.com"):
+        assert legacy(f"http://{host}:{net.target.port}", default_headers={}, headers={"Authorization": token}) is None
+    assert net.target.connections == 3 and net.target.raw.count(f"Authorization: {token}\r\n".encode()) == 3
+    first, second = _warnings(caplog)
+    assert "plain.example.test" in first and "api.futureagi.com" in second and KEY not in first + second
+    assert "FI_ALLOW_INSECURE_HTTP" not in first  # it would also let our own keys go to every host
+
+
+@pytest.mark.parametrize("allowed", ["loopback", "opted in", "no token"])
+def test_no_warning_where_there_is_nothing_to_say(monkeypatch, net, caplog, no_warned_hosts, allowed):
+    host = "127.0.0.1" if allowed == "loopback" else "plain.example.test"
+    if allowed == "opted in":
+        monkeypatch.setenv("FI_ALLOW_INSECURE_HTTP", "1")
+    headers = {} if allowed == "no token" else {"Authorization": "Token abc"}
+    assert legacy(f"http://{host}:{net.target.port}", default_headers={}, headers=headers) is None
+    assert net.target.connections == 1 and not _warnings(caplog)
+
+
+@pytest.mark.parametrize("mode", ["sync", "async"])
+def test_the_gateway_client_sends_another_kind_of_token(net, caplog, no_warned_hosts, mode):
+    base = f"http://plain.example.test:{net.target.port}"
+    settings = dict(api_key="gateway-key", base_url=base, max_retries=0, default_headers={"Authorization": "Token abc"})
+    if mode == "sync":
+        _attempt(lambda: Gateway(**settings).models.list())
+    else:
+        _attempt(lambda: asyncio.run(AsyncGateway(**settings).models.list()))
+    assert b"Token abc" in net.target.raw and b"gateway-key" not in net.target.raw
+    assert len(_warnings(caplog)) == 1
+
+
+def test_a_token_next_to_a_key_of_ours_is_refused(net):
+    refused(legacy(f"http://plain.example.test:{net.target.port}", headers={"Authorization": "Token abc"}), ValueError)
+    net.nothing_sent()
 
 
 # ---------------------------------------------------------------------------------------------
@@ -471,11 +570,7 @@ HEADER_FORMS = {
     "dict-default-bearer-lower-case": dict(default_headers={"authorization": f"bearer {KEY}"}),
     "dict-default-basic": dict(default_headers={"Authorization": basic(KEY)}),
     "dict-default-basic-pair": dict(default_headers={"Authorization": basic(f"{KEY}:{SECRET}")}),
-    "dict-default-token": dict(default_headers={"Authorization": f"Token {KEY}"}),
     "dict-default-context": dict(default_headers={"Authorization": f"Context {KEY}"}),
-    "dict-default-digest": dict(
-        default_headers={"Authorization": f'Digest username="u", realm="r", nonce="n1", uri="/", response="{KEY}"'}
-    ),
     "dict-per-call-api-key": dict(default_headers={}, headers={"X-Api-Key": KEY}),
     "dict-per-call-padded-name": dict(default_headers={}, headers={"X-Api-Key ": KEY}),
     "dict-per-call-bearer": dict(default_headers={}, headers={"Authorization": f"Bearer {KEY}"}),

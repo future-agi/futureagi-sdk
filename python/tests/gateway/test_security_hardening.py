@@ -19,19 +19,12 @@ class _DummyBaseClient(BaseClient):
         self._retry_config = retry_config
 
 
-def test_agentcc_and_async_agentcc_repr_never_leak_api_key_substrings() -> None:
-    secret = "sk-agentcc-prefix1234567890-suffix9876"
-    sync_client = AgentCC(api_key=secret, base_url="http://localhost:8080")
-    async_client = AsyncAgentCC(api_key=secret, base_url="http://localhost:8080")
-
-    sync_repr = repr(sync_client)
-    async_repr = repr(async_client)
-
-    assert sync_repr == "AgentCC(base_url='http://localhost:8080', api_key='***')"
-    assert async_repr == "AsyncAgentCC(base_url='http://localhost:8080', api_key='***')"
-    for snippet in ("sk-agentcc", "prefix1234", "suffix9876", "9876"):
-        assert snippet not in sync_repr
-        assert snippet not in async_repr
+@pytest.mark.parametrize(
+    "key, shown", [("sk-agentcc-prefix1234567890-suffix9876", "...9876"), ("a-15-signs-long", "...long"), ("a-14-sign-long", "***"), ("k", "***")]
+)
+def test_a_printed_client_shows_the_last_four_characters_of_its_key_at_most(key: str, shown: str) -> None:
+    for name, cls in (("AgentCC", AgentCC), ("AsyncAgentCC", AsyncAgentCC)):
+        assert repr(cls(api_key=key, base_url="http://localhost:8080")) == f"{name}(base_url='http://localhost:8080', api_key='{shown}')"
 
 
 def test_logging_callback_escapes_control_chars_to_prevent_log_injection(

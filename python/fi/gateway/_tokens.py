@@ -34,7 +34,8 @@ def encode(model: str, text: str) -> list[int]:
     except KeyError:
         enc = tiktoken.get_encoding("cl100k_base")
 
-    return enc.encode(text)
+    # A special token such as <|endoftext|> in a text is counted as the characters it is written with.
+    return enc.encode(text, disallowed_special=())
 
 
 def decode(model: str, tokens: list[int]) -> str:
@@ -74,8 +75,9 @@ def trim_messages(
 ) -> list[dict[str, Any]]:
     """Trim messages to fit within the model's context window.
 
-    Keeps system messages and removes oldest user/assistant messages first
-    until the total token count is within ``trim_ratio * max_tokens``.
+    Keeps system and developer messages and removes oldest user/assistant messages
+    first until the total token count is within ``trim_ratio * max_tokens``. When
+    even the newest message does not fit, only the kept ones are returned.
     If *max_tokens* is provided, use that instead of model lookup.
 
     Args:
@@ -111,7 +113,7 @@ def trim_messages(
     system_msgs: list[dict[str, Any]] = []
     non_system_msgs: list[dict[str, Any]] = []
     for msg in messages:
-        if msg.get("role") == "system":
+        if msg.get("role") in ("system", "developer"):
             system_msgs.append(msg)
         else:
             non_system_msgs.append(msg)
@@ -202,7 +204,7 @@ def token_counter(
         except KeyError:
             enc = tiktoken.get_encoding("cl100k_base")
 
-        count = len(enc.encode(content))
+        count = len(enc.encode(content, disallowed_special=()))
         if messages is not None:
             count += overhead
         return count

@@ -3,16 +3,18 @@ import json
 import os
 import re
 import shutil
-from typing import Any, Dict, List, Optional, Union
+from dataclasses import replace as _replace
+from typing import Any, Collection, Dict, List, Optional, Tuple, Union
 import time
 import logging
 from urllib.parse import parse_qs, urlparse
 
 import pandas as pd
 from requests import Response
-from requests.exceptions import ConnectionError, Timeout
+from requests.exceptions import ConnectionError, RequestException, Timeout
 from tqdm import tqdm
 
+from fi.api._server_errors import auth_error, server_reason
 from fi.api.auth import APIKeyAuth, ResponseHandler, _may_resend
 from fi.utils._user_agent import handwritten_user_agent
 from fi.api.types import HttpMethod, RequestConfig
@@ -22,9 +24,21 @@ from fi.datasets.types import (
     DataTypeChoices,
     DatasetConfig,
     DatasetTable,
+    _FROM_SERVER,
     HuggingfaceDatasetConfig,
     Row,
+    SourceChoices,
+    _EMPTY_IS_MISSING,
+    _INT64,
+    _date_note,
+    _exact_integers,
+    _has_several_zones,
+    _in_utc,
+    _is_number,
+    _released_text,
+    _json_line,
     _json_records,
+    _request_value,
     _serialize_structured_columns,
     _write_excel,
 )
@@ -34,7 +48,8 @@ from fi.utils.constants import (
     PAGE_SIZE,
 )
 from fi.utils.errors import (
-    InvalidAuthError, 
+    ChangedWriteError,
+    InvalidAuthError,
     DatasetNotFoundError, 
     DatasetError, 
     DatasetAuthError, 
@@ -42,13 +57,49 @@ from fi.utils.errors import (
     RateLimitError, 
     ServerError, 
     ServiceUnavailableError,
+    SDKException,
     UnexpectedDataFormatError
 )
 from fi.utils import _http_guard as _guard
+from fi.utils._eval_inputs import (
+    NO_INPUTS,
+    PROMPT_EVALUATORS,
+    EvalInputs,
+    code_inputs,
+    gets_whole_row,
+    quoted,
+    running_version,
+    version_inputs,
+)
 from fi.utils.routes import Routes
 from fi.utils.utils import get_tempfile_path, get_keys_from_env, get_base_url_from_env  # noqa: F401 (names importable from this module since 0.8.0)
 
 DEFAULT_API_TIMEOUT = 30  # seconds
+IMPORT_TIMEOUT = 120  # seconds to wait for the server to import an uploaded file
+IMPORT_POLL_INTERVAL = 1  # seconds
+
+# From 3.1 on, pandas reads every digit of a CSV file by itself, and warns about float_precision and convert_dates.
+_PANDAS_3_1 = tuple(int(part) for part in re.findall(r"\d+", pd.__version__)[:2]) >= (3, 1)
+_CSV_EXACT: Dict[str, Any] = {} if _PANDAS_3_1 else {"float_precision": "round_trip"}
+
+
+def _numbers_as_read_json(cells: pd.Series) -> pd.Series:
+    """The dtype ``read_json`` gives a column by default: numbers for text that is a number in every cell, and
+    integers for numbers that are all whole."""
+    numbers = cells
+    if pd.api.types.is_string_dtype(cells.dtype):
+        try:
+            numbers = cells.astype("float64")
+        except (TypeError, ValueError):
+            pass
+    if len(cells) and numbers.dtype in ("float64", "object"):
+        try:
+            integers = cells.astype("int64")
+            if (integers == numbers).all():
+                return integers
+        except (TypeError, ValueError, OverflowError):
+            pass
+    return numbers
 
 
 def _wrapped_error(message: str, cause: BaseException) -> DatasetError:
@@ -96,6 +147,16 @@ class DatasetResponseHandler(ResponseHandler[DatasetConfig, DatasetTable]):
             if key in data:
                 return data[key]
         return None
+
+    @staticmethod
+    def _known(choices: type, value: Any, other: Any) -> Any:
+        """``value``, or ``other`` when a newer server sends a choice this version does not have."""
+        if value is None:
+            return None
+        try:
+            return choices(value)
+        except ValueError:
+            return other
 
     @classmethod
     def _parse_dataset_creation(cls, data: Dict[str, Any]) -> DatasetConfig:
@@ -150,21 +211,28 @@ class DatasetResponseHandler(ResponseHandler[DatasetConfig, DatasetTable]):
         for column in cls._get(result, "column_config", "columnConfig") or []:
             is_frozen = cls._get(column, "is_frozen", "isFrozen")
             columns.append(
-                Column(
-                    id=column["id"],
-                    name=column["name"],
-                    data_type=cls._get(column, "data_type", "dataType"),
-                    source=cls._get(column, "origin_type", "originType"),
-                    source_id=cls._get(column, "source_id", "sourceId"),
-                    is_frozen=(
-                        cls._get(is_frozen, "is_frozen", "isFrozen")
-                        if isinstance(is_frozen, dict)
-                        else bool(is_frozen)
+                Column.model_validate(
+                    dict(
+                        id=column["id"],
+                        name=column["name"],
+                        data_type=cls._known(
+                            DataTypeChoices, cls._get(column, "data_type", "dataType"), DataTypeChoices.OTHERS
+                        ),
+                        source=cls._known(
+                            SourceChoices, cls._get(column, "origin_type", "originType"), SourceChoices.OTHERS
+                        ),
+                        source_id=cls._get(column, "source_id", "sourceId"),
+                        is_frozen=(
+                            cls._get(is_frozen, "is_frozen", "isFrozen")
+                            if isinstance(is_frozen, dict)
+                            else bool(is_frozen)
+                        ),
+                        is_visible=cls._get(column, "is_visible", "isVisible"),
+                        eval_tags=cls._get(column, "eval_tag", "evalTag") or [],
+                        average_score=cls._get(column, "average_score", "averageScore"),
+                        order_index=cls._get(column, "order_index", "orderIndex") or 0,
                     ),
-                    is_visible=cls._get(column, "is_visible", "isVisible"),
-                    eval_tags=cls._get(column, "eval_tag", "evalTag") or [],
-                    average_score=cls._get(column, "average_score", "averageScore"),
-                    order_index=cls._get(column, "order_index", "orderIndex") or 0,
+                    context=_FROM_SERVER,
                 )
             )
         rows = []
@@ -176,22 +244,27 @@ class DatasetResponseHandler(ResponseHandler[DatasetConfig, DatasetTable]):
                 if column_id in {"row_id", "rowId", "row_meta", "rowMeta"}:
                     continue
                 cells.append(
-                    Cell(
-                        column_id=column_id,
-                        row_id=row_id,
-                        value=cls._get(value, "cell_value", "cellValue"),
-                        value_infos=(
-                            [cls._get(value, "value_infos", "valueInfos")]
-                            if cls._get(value, "value_infos", "valueInfos")
-                            else None
+                    Cell.model_validate(
+                        dict(
+                            column_id=column_id,
+                            row_id=row_id,
+                            value=cls._get(value, "cell_value", "cellValue"),
+                            value_infos=(
+                                [cls._get(value, "value_infos", "valueInfos")]
+                                if cls._get(value, "value_infos", "valueInfos")
+                                else None
+                            ),
+                            metadata=value.get("metadata"),
+                            status=value.get("status"),
+                            failure_reason=cls._get(value, "failure_reason", "failureReason"),
                         ),
-                        metadata=value.get("metadata"),
-                        status=value.get("status"),
-                        failure_reason=cls._get(value, "failure_reason", "failureReason"),
+                        context=_FROM_SERVER,
                     )
                 )
-            rows.append(Row(id=row_id, order=order, cells=cells))
-        metadata = result.get("metadata", {})
+            rows.append(Row.model_validate(dict(id=row_id, order=order, cells=cells), context=_FROM_SERVER))
+        metadata = dict(result.get("metadata") or {})
+        if cls._get(result, "is_processing_data", "isProcessingData"):
+            metadata["is_processing_data"] = True
         return DatasetTable(id=dataset_id, columns=columns, rows=rows, metadata=metadata)
 
     @classmethod
@@ -234,18 +307,8 @@ class DatasetResponseHandler(ResponseHandler[DatasetConfig, DatasetTable]):
         if 500 < response.status_code < 600 and error_cls == DatasetError:
             error_cls = ServerError
 
-        try:
-            error_data = response.json()
-            message = (
-                error_data.get("detail")
-                or error_data.get("message")
-                or error_data.get("error")
-                or str(error_data)
-            )
-        except ValueError:
-            message = response.text or f"HTTP error {response.status_code} with no descriptive message."
-
-        raise error_cls(message)
+        reason = server_reason(response) or f"HTTP {response.status_code}: the server gave no reason."
+        raise error_cls(reason)
 
 
 class EvalInfoResponseHandler(ResponseHandler[dict, None]):
@@ -265,11 +328,15 @@ class EvalInfoResponseHandler(ResponseHandler[dict, None]):
     @classmethod
     def _handle_error(cls, response: Response) -> None:
         if response.status_code in (401, 403):
-            raise InvalidAuthError()
-        raise DatasetError(f"Failed to get evaluation info: {response.status_code}")
+            raise auth_error(response)
+        reason = server_reason(response) or "the server gave no reason"
+        raise DatasetError(f"Failed to get evaluation info: {response.status_code}: {reason}")
 
 
 class Dataset(APIKeyAuth):
+    # The id of the dataset whose import did not finish while this client waited for it.
+    _unfinished_import: Optional[str] = None
+
     """Manager class for handling datasets
 
     This client can be used in two ways:
@@ -339,18 +406,25 @@ class Dataset(APIKeyAuth):
 
     def download(
         self,
-        file_path: Optional[str] = None,
+        file_path: Optional[Union[str, os.PathLike]] = None,
         load_to_pandas: bool = False,
         format: Optional[str] = None,
+        parse_json: bool = False,
     ) -> Union[str, pd.DataFrame, "Dataset"]:
-        
+        """Download the dataset to a file, or with ``load_to_pandas`` into a DataFrame.
+
+        In a DataFrame the cells of JSON and array columns are text, such as ``"{'a': [1]}"``.
+        ``parse_json=True`` gives dicts and lists, with ``None`` for a missing cell.
+        """
+        if file_path is not None:
+            file_path = os.fspath(file_path)
         if not self.dataset_config or not self.dataset_config.name:
             raise DatasetError("Dataset name must be configured to download.")
         if not self.dataset_config.id:
             raise DatasetError(f"Dataset '{self.dataset_config.name}' must have an ID to be downloaded. Fetch config first if ID is missing.")
 
         download_result = self._download_dataset(
-            self.dataset_config.name, file_path, load_to_pandas, format=format
+            self.dataset_config.name, file_path, load_to_pandas, format=format, parse_json=parse_json
         )
         if load_to_pandas:
             return download_result  
@@ -369,19 +443,19 @@ class Dataset(APIKeyAuth):
         self.dataset_config = None
 
     def _drop_served_config(self) -> None:
-        """Remove the ``get_dataset_config`` cache entry this client's config was served from or stored under,
-        while that entry holds the config of the dataset this client deleted, so a later call looks it up again."""
-        key = getattr(self, "_served_config_key", None)
-        if key is None or not self.dataset_config:
+        """Remove the ``get_dataset_config`` cache entries that hold this client's dataset, whichever client
+        stored them, so a later call by name looks the dataset up again."""
+        config = getattr(self, "dataset_config", None)
+        if config is None or config.id is None:
             return
         cache = type(self)._dataset_instance_cache
-        cached = cache.cache.get(key)
-        if isinstance(cached, DatasetConfig) and cached.id == self.dataset_config.id:
-            cache.cache.pop(key, None)
-            try:
-                cache.access_order.remove(key)
-            except ValueError:
-                pass
+        for key, cached in list(cache.cache.items()):
+            if isinstance(cached, DatasetConfig) and cached.id == config.id:
+                cache.cache.pop(key, None)
+                try:
+                    cache.access_order.remove(key)
+                except ValueError:
+                    pass
 
     def get_config(self) -> DatasetConfig:
         """Get the current dataset configuration"""
@@ -459,21 +533,61 @@ class Dataset(APIKeyAuth):
         if not column_name:
             raise DatasetValidationError("Column name cannot be empty.")
 
+        dataset_table = self._get_imported_page({"page_size": 1, "current_page_index": 0})
+        for name in (str, str.strip):
+            for column in dataset_table.columns:
+                if name(column.name) == column_name:
+                    return str(column.id)
+        return None
+
+    def _get_page(self, params: Dict[str, Any]) -> DatasetTable:
         url = f"{self._base_url}/{Routes.dataset_table.value.format(dataset_id=str(self.dataset_config.id))}"
-        dataset_table = self.request_with_retry(
-            config=RequestConfig(
-                method=HttpMethod.GET,
-                url=url,
-                params={"page_size": 1, "current_page_index": 0},
-                timeout=DEFAULT_API_TIMEOUT,
-            ),
+        return self.request_with_retry(
+            config=RequestConfig(method=HttpMethod.GET, url=url, params=params, timeout=DEFAULT_API_TIMEOUT),
             response_handler=DatasetResponseHandler,
         )
 
-        for column in dataset_table.columns:
-            if column.name == column_name:
-                return str(column.id)
-        return None
+    def _get_imported_page(self, params: Dict[str, Any]) -> DatasetTable:
+        """A page of the dataset, once the server has finished importing the file it was created from.
+
+        The server answers ``create`` before it has written the columns and cells of a file. After
+        ``IMPORT_TIMEOUT`` seconds the page is returned as it is, with a warning. A later call for
+        the same dataset does not wait again: an import that failed may stay unfinished for ever.
+        """
+        dataset_id = str(self.dataset_config.id)
+        started = time.monotonic()
+        timeout = 0 if dataset_id == self._unfinished_import else IMPORT_TIMEOUT
+        waiting = False
+        while True:
+            page = self._get_page(params)
+            if not (isinstance(page.metadata, dict) and page.metadata.get("is_processing_data")):
+                self._unfinished_import = None
+                return page
+            if not waiting and timeout:
+                waiting = True
+                logging.info("Waiting for the server to import dataset '%s'.", self.dataset_config.name)
+            if time.monotonic() >= started + timeout:
+                self._unfinished_import = dataset_id
+                logging.warning(
+                    "The server is still importing dataset '%s'. Some cells may be missing.",
+                    self.dataset_config.name,
+                )
+                return page
+            time.sleep(IMPORT_POLL_INTERVAL)
+
+    def _with_column_ids(self, text: str) -> str:
+        """``text`` with the column name in each ``{{name}}`` replaced by the id of the column."""
+
+        def column_reference(match: "re.Match[str]") -> str:
+            column_name = match.group(1).strip()
+            column_id = self.get_column_id(column_name) if column_name else None
+            if not column_id:
+                raise DatasetError(
+                    f"Referenced column '{{{{{column_name}}}}}' not found in dataset '{self.dataset_config.name}'"
+                )
+            return f"{{{{{column_id}}}}}"
+
+        return re.sub(r"\{\{(.*?)\}\}", column_reference, text)
 
     def add_run_prompt(
         self,
@@ -506,61 +620,22 @@ class Dataset(APIKeyAuth):
             if "role" not in msg or "content" not in msg:
                 raise UnexpectedDataFormatError("Each message must have 'role' and 'content' fields.")
 
+        # The caller's messages stay as they are, so the same list can go to several models.
         processed_messages = []
-        referenced_columns = set()
-
         for msg in messages:
-            if "role" not in msg:
-                msg["role"] = "user"
-
-            if "content" in msg:
-                content = msg["content"]
-                
-                # Convert string content to the expected list format
-                if isinstance(content, str):
-                    # Handle column references in string content
-                    column_refs = re.findall(r"\{\{(.*?)\}\}", content)
-                    for col_name in column_refs:
-                        col_id = self.get_column_id(col_name)
-                        if not col_id:
-                            raise DatasetError(
-                                f"Referenced column '{{{{{col_name}}}}}' not found in dataset '{self.dataset_config.name}'"
-                            )
-                        referenced_columns.add(col_name)
-                        content = content.replace(
-                            f"{{{{{col_name}}}}}", f"{{{{{col_id}}}}}"
-                        )
-                    
-                    # Convert to expected format: list of dictionaries
-                    msg["content"] = [{"type": "text", "text": content}]
-                    
-                elif isinstance(content, list):
-                    # Handle list content (already in expected format)
-                    processed_content = []
-                    for content_item in content:
-                        if isinstance(content_item, dict):
-                            # Handle column references in dict content
-                            if "text" in content_item:
-                                text_content = content_item["text"]
-                                column_refs = re.findall(r"\{\{(.*?)\}\}", text_content)
-                                for col_name in column_refs:
-                                    col_id = self.get_column_id(col_name)
-                                    if not col_id:
-                                        raise DatasetError(
-                                            f"Referenced column '{{{{{col_name}}}}}' not found in dataset '{self.dataset_config.name}'"
-                                        )
-                                    referenced_columns.add(col_name)
-                                    text_content = text_content.replace(
-                                        f"{{{{{col_name}}}}}", f"{{{{{col_id}}}}}"
-                                    )
-                                content_item["text"] = text_content
-                            processed_content.append(content_item)
-                        else:
-                            # If list item is not a dict, treat as text
-                            processed_content.append({"type": "text", "text": str(content_item)})
-                    msg["content"] = processed_content
-
-            processed_messages.append(msg)
+            content = msg["content"]
+            if isinstance(content, str):
+                content = [{"type": "text", "text": self._with_column_ids(content)}]
+            elif isinstance(content, list):
+                parts = []
+                for part in content:
+                    if not isinstance(part, dict):
+                        part = {"type": "text", "text": str(part)}
+                    elif "text" in part:
+                        part = {**part, "text": self._with_column_ids(part["text"])}
+                    parts.append(part)
+                content = parts
+            processed_messages.append({**msg, "content": content})
 
         config = {
             "dataset_id": str(self.dataset_config.id),
@@ -648,6 +723,7 @@ class Dataset(APIKeyAuth):
             template_id = matched_eval.get("id", None)
             cfg = matched_eval.get("config") or {}
             required_keys = cfg.get("required_keys") or []
+            optional_keys = cfg.get("optional_keys")
             if not template_id:
                 raise DatasetValidationError(
                     f"Custom eval '{eval_template}' has no template UUID. Please check the eval configuration."
@@ -659,23 +735,74 @@ class Dataset(APIKeyAuth):
                 response_handler=EvalInfoResponseHandler,
             )
             template_id = template_details["id"]
-            required_keys = template_details["config"]["required_keys"]
-
-        mapping = {}
+            required_keys = template_details["config"]["required_keys"] or []
+            optional_keys = template_details["config"].get("optional_keys")
 
         for key in required_keys:
             if key not in required_keys_to_column_names:
                 raise DatasetValidationError(
                     f"Required key '{key}' not found in required_keys_to_column_names for template '{eval_template}'"
                 )
-            column_name = required_keys_to_column_names[key]
-            if not column_name:
-                raise DatasetValidationError(f"Column name mapping for key '{key}' cannot be empty.")
-            column_id = self.get_column_id(column_name)
-            if not column_id:
-                raise DatasetError(f"Column '{column_name}' (mapped from key '{key}') not found in dataset '{self.dataset_config.name}'.")
-            mapping[key] = column_id
 
+        # A code evaluator does not declare its inputs as required keys, and it scores a row without them
+        # instead of failing. Its function says which keys it takes; any other key makes the run fail.
+        needed, whole_row, filled = set(required_keys), False, ()
+        inputs = EvalInputs(accepted=frozenset(required_keys) | frozenset(optional_keys or ()))
+        if not required_keys:
+            inputs, whole_row, filled = self._code_evaluator(eval_template, template_id, matched_eval.get("config"), config)
+            needed = set() if whole_row else set(inputs.required)
+        mapping = {}
+        for key, column_name in required_keys_to_column_names.items():
+            if not inputs.takes(key, whole_row):
+                logging.warning("Evaluation '%s': template '%s' has no input '%s'; it is not sent.", name, eval_template, key)
+                continue
+            if column_name is None and key not in required_keys:
+                continue  # an input that is left out
+            if not column_name and key in needed:
+                raise DatasetValidationError(f"Column name mapping for key '{key}' cannot be empty.")
+            column_id = self.get_column_id(column_name) if column_name else None
+            if column_id:
+                mapping[key] = column_id
+            elif key in needed or (column_name and key in inputs.may_be_none and not whole_row):
+                raise DatasetError(f"Column '{column_name}' (mapped from key '{key}') not found in dataset '{self.dataset_config.name}'.")
+            else:
+                logging.warning(
+                    "Evaluation '%s': the dataset has no column '%s' for the input '%s'; it is not sent.", name, column_name, key
+                )
+
+        left_out = [key for key in inputs.names if key in needed and key not in mapping]
+        if left_out:
+            # The server would score each of them as empty.
+            raise DatasetValidationError(
+                f"Evaluation template '{eval_template}' needs a value for {quoted(left_out)}. "
+                "Add it to required_keys_to_column_names."
+            )
+        # The platform gives Python code None for all that has no value, also where the code has a default.
+        read = [key for key, has_default in (inputs.others or {}).items() if not has_default]
+        without = inputs.without_value(mapping)
+        # A cell is a text, so a column is no way to give a list.
+        as_none = [key for key in without if key in inputs.lost_defaults and not isinstance(inputs.with_default[key], str)]
+        empty = [key for key in without if key in inputs.unsure or (key in inputs.lost_defaults and key not in as_none)]
+        empty += [key for key in read if key not in mapping]
+        if empty and not whole_row:
+            logging.warning(
+                "Evaluation '%s': template '%s' runs without a value for %s. Add it to required_keys_to_column_names if "
+                "the score needs it.", name, eval_template, quoted(empty)
+            )
+        as_none += inputs.settings_without(mapping, filled)
+        as_text = inputs.as_text_note(eval_template, mapping)
+        if as_text:
+            logging.warning("Evaluation '%s': %s Use client.evals.run of fi.platform to give one value for all rows.", name, as_text)
+        if as_none:
+            logging.warning(
+                "Evaluation '%s': the code of template '%s' runs with None for %s, and not with the default in its function. "
+                "Write the value into the code if the score needs it.", name, eval_template, quoted(as_none)
+            )
+        if inputs.reads_row and not whole_row and mapping.keys().isdisjoint(("context", "row_context")):
+            logging.warning(
+                "Evaluation '%s': the code of template '%s' reads %s, but the template does not ask for the row. It gets only "
+                "the keys in required_keys_to_column_names.", name, eval_template, quoted(sorted(inputs.contexts))
+            )
         eval_config = {
             "template_id": template_id,
             "run": run,
@@ -704,9 +831,47 @@ class Dataset(APIKeyAuth):
 
         return self
 
+    def _code_evaluator(
+        self, eval_template: str, template_id: Any, template_config: Optional[Dict[str, Any]], config: Optional[Dict[str, Any]]
+    ) -> Tuple[EvalInputs, bool, Collection[str]]:
+        """The inputs of an evaluator that declares none, whether the runner gives it the whole row, and the settings
+        whose defaults the platform fills in."""
+        template_config = template_config or {}
+        if template_config.get("eval_type_id") in PROMPT_EVALUATORS:
+            return NO_INPUTS, False, ()
+        whole_row = gets_whole_row(template_config, None)
+        code = template_config.get("code")
+        if not code:
+            own_code = (config or {}).get("code")  # custom_code_evaluation takes the code from the call
+            return code_inputs(own_code if isinstance(own_code, str) else "", None), whole_row, ()
+
+        # This may be the code of a draft. The version that runs decides.
+        url = f"{self._base_url}/model-hub/eval-templates/{template_id}"
+        try:
+            detail = self._get_eval_info(f"{url}/detail/")
+            version = None
+            if detail.get("has_unsaved_changes") or (detail.get("version_count") or 0) > 1:
+                version = running_version(self._get_eval_info(f"{url}/versions/")["versions"])
+            snapshot = (version or {}).get("config_snapshot")
+            whole_row = whole_row or gets_whole_row(detail.get("config"), None) or gets_whole_row(snapshot, None)
+            inputs = version_inputs(version, detail.get("code") or code, detail.get("code_language"))
+            return inputs, whole_row, (detail.get("config") or {}).get("function_params_schema") or ()
+        except (SDKException, RequestException, AttributeError, KeyError, TypeError) as error:
+            logging.warning("The inputs of evaluation template '%s' could not be checked: %s", eval_template, error)
+            return _replace(code_inputs(code, template_config.get("language")), required=frozenset(), settings={}), whole_row, ()
+
+    def _get_eval_info(self, url: str) -> Dict[str, Any]:
+        return self.request_with_retry(
+            config=RequestConfig(method=HttpMethod.GET, url=url, timeout=DEFAULT_API_TIMEOUT),
+            response_handler=EvalInfoResponseHandler,
+        )
+
     def get_eval_stats(self) -> Dict[str, Any]:
         if not self.dataset_config or not self.dataset_config.id:
             raise DatasetError("Dataset must be configured with an ID to get evaluation stats.")
+        return self._get_eval_stats()
+
+    def _get_eval_stats(self, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         url = (
             self._base_url
             + "/"
@@ -715,7 +880,7 @@ class Dataset(APIKeyAuth):
             )
         )
         return self.request_with_retry(
-            config=RequestConfig(method=HttpMethod.GET, url=url, timeout=DEFAULT_API_TIMEOUT),
+            config=RequestConfig(method=HttpMethod.GET, url=url, params=params or {}, timeout=DEFAULT_API_TIMEOUT),
             response_handler=DatasetResponseHandler,
         )
 
@@ -761,29 +926,34 @@ class Dataset(APIKeyAuth):
             eval_template_ids = [metric["id"] for metric in metrics_response["result"]]
 
         except Exception as e:
-            # If we can't get metrics by column, try to get all evaluations for this dataset
             print(f"Warning: Could not get metrics by column ({e}). Trying alternative approach...")
             eval_template_ids = []
 
-        # If no metrics found by column, try to get all evaluations for this dataset
+        # That list leaves out some built-in evaluators. The statistics of the column have all that use it.
         if not eval_template_ids:
             try:
-                # Get all evaluations for this dataset
-                eval_stats = self.get_eval_stats()
-                if isinstance(eval_stats, dict) and "result" in eval_stats:
-                    eval_template_ids = [metric["id"] for metric in eval_stats["result"] if isinstance(metric, dict) and metric.get("id")]
-                elif isinstance(eval_stats, list):
-                    eval_template_ids = [metric["id"] for metric in eval_stats if isinstance(metric, dict) and metric.get("id")]
-                
-                print(f"Found {len(eval_template_ids)} evaluation templates in dataset")
-                
+                eval_stats = self._get_eval_stats({"column_ids": column_id})
+                templates = eval_stats.get("result") if isinstance(eval_stats, dict) else eval_stats
+                # Each entry is an eval template, or None for one without statistics. The evaluations of
+                # the dataset are in its "result".
+                eval_template_ids = [
+                    evaluation["id"]
+                    for template in templates or []
+                    if isinstance(template, dict)
+                    for evaluation in template.get("result") or []
+                    if isinstance(evaluation, dict) and evaluation.get("id")
+                ]
+                print(f"Found {len(eval_template_ids)} evaluations that use column '{prompt_column_name}'")
+
             except Exception as e:
+                if isinstance(e, (ConnectionError, Timeout)):  # no answer does not mean that there are no evaluations
+                    raise
                 print(f"Warning: Could not get evaluation stats ({e})")
 
         if not eval_template_ids:
             raise DatasetError(
-                f"No evaluation templates found for optimization in dataset '{self.dataset_config.name}'. "
-                f"Please ensure you have added evaluations to the dataset before setting up optimization. "
+                f"No finished evaluations found for optimization in dataset '{self.dataset_config.name}'. "
+                f"Add an evaluation to the dataset, or wait for it to finish, before setting up optimization. "
                 f"The column '{prompt_column_name}' needs to be referenced by at least one evaluation."
             )
 
@@ -898,8 +1068,8 @@ class Dataset(APIKeyAuth):
             normalized_cols.append(col_name)
         df.columns = normalized_cols
 
-        jsonl_text = df.to_json(orient="records", lines=True, date_format="iso", force_ascii=False)
-        file_bytes = jsonl_text.encode("utf-8")
+        # DataFrame.to_json rounds floats to at most 15 decimals.
+        file_bytes = "".join(_json_line(record) for record in df.to_dict(orient="records")).encode("utf-8")
         safe_base = "".join(ch if (ch.isalnum() or ch in ("-", "_")) else "_" for ch in config.name).strip("_") or "dataset"
         files = {"file": (f"{safe_base}.jsonl", file_bytes, "application/x-ndjson")}
         data = {"model_type": config.model_type.value, "new_dataset_name": config.name}
@@ -983,6 +1153,7 @@ class Dataset(APIKeyAuth):
         file_path: Optional[str] = None,
         load_to_pandas: bool = False,
         format: Optional[str] = None,
+        parse_json: bool = False,
     ) -> Union[str, pd.DataFrame]:
         """Internal method for dataset download"""
         if not self.dataset_config or not self.dataset_config.id:
@@ -1001,11 +1172,9 @@ class Dataset(APIKeyAuth):
         structured_cells: Optional[Dict[str, List[Any]]] = None
         text_cells: Optional[Dict[str, List[Any]]] = {} if load_to_pandas else None
         column_types: Dict[str, DataTypeChoices] = {}
+        if parse_json and load_to_pandas:
+            structured_cells = {}
         if not file_path and load_to_pandas:
-            if format is None:
-                # The caller asked for a DataFrame, not for CSV: keep JSON and
-                # array cells as objects instead of the text CSV holds.
-                structured_cells = {}
             # A private file for this call only, removed once it has been read.
             temp_path = get_tempfile_path(
                 DATASET_TEMP_FILE_PREFIX, DATASET_TEMP_FILE_SUFFIX
@@ -1014,12 +1183,14 @@ class Dataset(APIKeyAuth):
         elif not file_path:
             safe_name = os.path.basename(str(name or "").strip())
             if not safe_name or safe_name in (".", "..") or safe_name != str(name or "").strip():
-                raise DatasetError(f"Unsafe dataset name for default output filename: {name!r}")
+                raise DatasetError(
+                    f"Unsafe dataset name for default output filename: {name!r}. Pass file_path to name the file yourself."
+                )
             file_path = f"{safe_name}{extension or '.csv'}"
             logging.info(f"No file path specified. Defaulting to '{file_path}'.")
 
         try:
-            self._write_dataset_pages(
+            row_count = self._write_dataset_pages(
                 file_path,
                 format=format,
                 structured_cells=structured_cells,
@@ -1028,14 +1199,26 @@ class Dataset(APIKeyAuth):
             )
             if load_to_pandas:
                 frame = self._read_downloaded_file(file_path, format=format)
+                suffix = extension or os.path.splitext(file_path)[1].lower()
+                if suffix == ".xlsx" and len(frame) < row_count:
+                    frame = frame.reindex(range(row_count))  # read_excel leaves out empty rows at the end
+                labels = frame.columns
+                # read_json reads names that are all numbers or all dates as such. Then "1" is not found, "2024-01" stands
+                # for each day of the month, and two names can be one, so the cells are put back under the dataset's names.
+                renamed = len(labels) == len(column_types) and not all(isinstance(label, str) for label in labels)
+                if renamed:
+                    frame.columns = list(column_types)
                 for column_name, values in (structured_cells or {}).items():
                     frame[column_name] = pd.Series(
                         values, index=frame.index, dtype=object
                     )
                 frame = self._restore_text_cells(frame, text_cells or {})
-                if (extension or os.path.splitext(file_path)[1].lower()) != ".csv":
+                if suffix != ".csv":
                     frame = self._parse_datetime_cells(frame, column_types)
-                return self._restore_missing_cells(frame, column_types)
+                frame = self._restore_missing_cells(frame, column_types)
+                if renamed:
+                    frame.columns = labels
+                return frame
         finally:
             if temp_path and os.path.exists(temp_path):
                 os.remove(temp_path)
@@ -1048,8 +1231,8 @@ class Dataset(APIKeyAuth):
         structured_cells: Optional[Dict[str, List[Any]]] = None,
         text_cells: Optional[Dict[str, List[Any]]] = None,
         column_types: Optional[Dict[str, DataTypeChoices]] = None,
-    ) -> None:
-        """Write every page of the dataset to ``file_path``.
+    ) -> int:
+        """Write every page of the dataset to ``file_path`` and return the number of rows.
 
         The pages are staged in a private temporary file (mode 0600, removed on
         every path), and ``file_path`` is opened only after the last page has
@@ -1064,11 +1247,12 @@ class Dataset(APIKeyAuth):
         different set of columns raises ``DatasetError``. JSON and Excel pages
         are collected and written once.
 
-        For CSV pages, a ``structured_cells`` dict is filled with the parsed
-        values of every JSON and array column, in row order, by column name.
-        For every file type, a ``text_cells`` dict is filled the same way with the
-        values of every text column, and a ``column_types`` dict with the type of
-        every column by name.
+        A ``structured_cells`` dict is filled with the parsed values of every JSON
+        and array column, in row order, by column name, a ``text_cells`` dict the same
+        way with the values of every text column, and a ``column_types`` dict with the
+        type of every column by name. A column that stays text because a cell would lose
+        something in its type counts as a text column in all three. Without
+        ``structured_cells`` so do the JSON and array columns of a CSV file.
         """
         # The same dispatch as DatasetTable.to_file: by the end of the path.
         extension = None
@@ -1090,23 +1274,40 @@ class Dataset(APIKeyAuth):
             )
         if extension is None:
             raise ValueError(f"Unsupported file format: {file_path}")
-        url = f"{self._base_url}/{Routes.dataset_table.value.format(dataset_id=str(self.dataset_config.id))}"
+        if extension == ".xls":
+            raise ValueError("Unsupported dataset download format: .xls. Use .xlsx instead.")
         params = {"page_size": PAGE_SIZE, "current_page_index": 0}
-        max_pages = 10_000
         # Only the extension of the caller's path is used, never its directory.
         staged = get_tempfile_path(DATASET_TEMP_FILE_PREFIX, extension)
         columns: Optional[List[str]] = None
         records: List[Dict[str, Any]] = []
         frames: List[pd.DataFrame] = []
+        # A column gets its type only when every cell of the dataset keeps its exact value.
+        stored_texts: Dict[str, List[Optional[str]]] = {}
+        as_text = set()
+        typed_pages = set()
+        dates = set()
+        row_count = 0
         try:
             with tqdm(desc="Downloading dataset") as pbar:
-                while params["current_page_index"] < max_pages:
+                while True:
                     pbar.set_postfix({"page": params["current_page_index"] + 1})
-                    dataset_table = self.request_with_retry(
-                        config=RequestConfig(method=HttpMethod.GET, url=url, params=params, timeout=DEFAULT_API_TIMEOUT),
-                        response_handler=DatasetResponseHandler,
-                    )
-                    page = dataset_table.to_df()
+                    first_page = params["current_page_index"] == 0
+                    dataset_table = self._get_imported_page(params) if first_page else self._get_page(params)
+                    page, page_texts, page_as_text = dataset_table._to_typed_df()
+                    for column_name, values in page_texts.items():
+                        # A column that a page does not have is missing in its rows.
+                        texts = stored_texts.setdefault(column_name, [])
+                        texts.extend([None] * (row_count - len(texts)) + values)
+                        if column_name in page_as_text:
+                            as_text.add(column_name)
+                        elif pd.api.types.is_datetime64_any_dtype(page[column_name]):
+                            dates.add(column_name)
+                        if column_name in as_text:
+                            page[column_name] = pd.Series(values, index=page.index, dtype=object)
+                        elif any(values):
+                            typed_pages.add(column_name)
+                    row_count += len(page)
                     if column_types is not None:
                         column_types.update(
                             (column.name, column.data_type)
@@ -1114,8 +1315,15 @@ class Dataset(APIKeyAuth):
                         )
                     if text_cells is not None:
                         for column in dataset_table.columns:
-                            if column.data_type == DataTypeChoices.TEXT:
+                            # Integers too: the server keeps text such as 007 in an integer column.
+                            if column.data_type == DataTypeChoices.INTEGER or column.data_type not in _EMPTY_IS_MISSING:
                                 text_cells.setdefault(column.name, []).extend(page[column.name])
+                    if structured_cells is not None:
+                        for column in dataset_table.columns:
+                            if column.data_type in (DataTypeChoices.JSON, DataTypeChoices.ARRAY):
+                                cells = page[column.name].astype(object)
+                                # pandas may hold a missing cell as NaN.
+                                structured_cells.setdefault(column.name, []).extend(cells.where(cells.notna(), None))
                     if extension == ".csv":
                         # CSV rows are matched to the header by position, so
                         # later pages take page 1's column order.
@@ -1129,18 +1337,6 @@ class Dataset(APIKeyAuth):
                             )
                         else:
                             page = page[columns]
-                        if structured_cells is not None:
-                            if params["current_page_index"] == 0:
-                                structured_cells.update(
-                                    (column.name, [])
-                                    for column in dataset_table.columns
-                                    if column.data_type
-                                    in (DataTypeChoices.JSON, DataTypeChoices.ARRAY)
-                                )
-                            for column_name, values in structured_cells.items():
-                                cells = page[column_name].astype(object)
-                                # pandas may hold a missing cell as NaN.
-                                values.extend(cells.where(cells.notna(), None).tolist())
                         # CSV has no native representation for arrays and objects.
                         # Encode those cells as JSON so a round trip never emits
                         # Python's single-quoted repr (for example ``{'x': [1]}``).
@@ -1164,6 +1360,38 @@ class Dataset(APIKeyAuth):
                     if has_more is False or total_pages <= params["current_page_index"] or not dataset_table.rows:
                         pbar.update(1)
                         break
+            for note in filter(None, (_date_note(name, stored_texts[name]) for name in sorted(dates - as_text))):
+                logging.warning(note)
+            # A cell on one page can keep a column as text, or its dates in UTC: the other pages follow.
+            late: Dict[str, List[Any]] = {name: stored_texts[name] for name in as_text & typed_pages}
+            for column_name in dates - as_text:
+                stored_texts[column_name].extend([None] * (row_count - len(stored_texts[column_name])))
+                if _has_several_zones(stored_texts[column_name]):
+                    write = {".csv": str, ".xlsx": pd.Timestamp}.get(extension, pd.Timestamp.isoformat)
+                    late[column_name] = [None if date is None else write(date) for date in _in_utc(stored_texts[column_name])]
+            for column_name in as_text:
+                stored_texts[column_name].extend([None] * (row_count - len(stored_texts[column_name])))
+                if text_cells is not None:
+                    text_cells[column_name] = [text if text and text.strip() else None for text in stored_texts[column_name]]
+                if structured_cells is not None:
+                    structured_cells.pop(column_name, None)
+                if column_types is not None:
+                    column_types[column_name] = DataTypeChoices.TEXT
+            for column_name, values in late.items():
+                for record, value in zip(records, values):
+                    if column_name in record:
+                        record[column_name] = value
+            if extension == ".csv" and format is None and text_cells is not None and column_types and structured_cells is None:
+                # A DataFrame has the text of the released version. The file itself holds JSON.
+                for column_name, data_type in column_types.items():
+                    if data_type in (DataTypeChoices.JSON, DataTypeChoices.ARRAY):
+                        text_cells[column_name] = [_released_text(text, data_type) for text in stored_texts[column_name]]
+                        column_types[column_name] = DataTypeChoices.TEXT
+            if extension == ".csv" and late:
+                staged_rows = pd.read_csv(
+                    staged, dtype=str, keep_default_na=False, header=0, names=columns, skip_blank_lines=False
+                )
+                staged_rows.assign(**late).to_csv(staged, index=False)
             if extension == ".json":
                 with open(staged, "w") as f:
                     json.dump(records, f)
@@ -1172,9 +1400,13 @@ class Dataset(APIKeyAuth):
                     for record in records:
                         f.write(json.dumps(record) + "\n")
             elif extension in (".xlsx", ".xls"):
-                _write_excel(pd.concat(frames, ignore_index=True), staged)
+                rows = pd.concat(frames, ignore_index=True)
+                for column_name, values in late.items():
+                    rows[column_name] = pd.Series(values, index=rows.index, dtype=object)
+                _write_excel(rows, staged)
             with open(staged, "rb") as source, open(file_path, "wb") as target:
                 shutil.copyfileobj(source, target)
+            return row_count
         finally:
             if os.path.exists(staged):
                 os.remove(staged)
@@ -1183,18 +1415,49 @@ class Dataset(APIKeyAuth):
     def _restore_text_cells(
         frame: pd.DataFrame, text_cells: Dict[str, List[Any]]
     ) -> pd.DataFrame:
-        """Put back the text that the pandas readers take for a missing cell.
+        """Put back the text that the pandas readers change.
 
-        ``read_csv`` reads "", "NaN", "None" and "null" as NaN, and ``read_json``
-        reads "NaN" so next to numbers. A column that lost text this way gets the
-        values of the dataset, with NaN for its missing cells; every other column
-        stays as pandas read it.
+        ``read_csv`` reads "007" as 7. A column with such a value gets the values of the
+        dataset. Every other column stays as pandas read it: numbers in a text column load
+        as numbers, and what the reader takes for a missing cell, such as "", "N/A", "NaN"
+        or "None" in a CSV file, is missing, as in version 0.9.0.
+        A typed column with a value such as "007" is a text column here, as a whole.
         """
+
+        def is_same(read: Any, text: Any) -> bool:
+            if isinstance(text, int) and isinstance(read, str):
+                return False  # an integer with more digits than Excel keeps is in the file as text
+            if isinstance(read, bool):
+                return str(read).lower() == str(text).strip().lower()
+            if isinstance(read, int):
+                return read in _INT64 and (str(read) == str(text).strip() or _is_number(str(text)))
+            if isinstance(read, float):
+                return _is_number(str(text))
+            return str(read) == str(text)
+
         for column_name, values in text_cells.items():
             if column_name not in frame.columns or len(values) != len(frame):
                 continue
-            missing = pd.isna(pd.Series(values, index=frame.index, dtype=object))
-            if (frame[column_name].isna() & ~missing).any():
+            exact = _exact_integers(values) if frame[column_name].dtype.kind in "iuf" else None
+            if exact:
+                # read_csv has these numbers too. read_json rounds hashes of 64 bits, and long ids with pandas 2.
+                if exact != (frame[column_name].dtype, frame[column_name].tolist()):
+                    frame[column_name] = pd.Series(exact[1], index=frame.index, dtype=exact[0])
+                continue
+            missing = frame[column_name].isna() | pd.isna(pd.Series(values, index=frame.index, dtype=object))
+            # read_csv has '' for a missing cell below an integer of more than 64 bits.
+            if (missing & frame[column_name].notna()).any() or not all(
+                gone or is_same(read, text) for read, text, gone in zip(frame[column_name], values, missing)
+            ):
+                kept = [value for value, gone in zip(values, missing) if not gone]
+                if kept and all(isinstance(value, int) for value in kept):
+                    # As floats next to missing cells, or in Excel, large integers lose digits.
+                    frame[column_name] = pd.Series(
+                        [None if gone else value for value, gone in zip(values, missing)],
+                        index=frame.index,
+                        dtype="Int64" if missing.any() else "int64",
+                    )
+                    continue
                 frame[column_name] = pd.Series(
                     [float("nan") if gone else value for value, gone in zip(values, missing)],
                     index=frame.index,
@@ -1242,6 +1505,28 @@ class Dataset(APIKeyAuth):
                 frame[column_name] = cells.where(cells.notna(), None)
         return frame
 
+    @staticmethod
+    def _read_json(file_path: str, *, lines: bool) -> pd.DataFrame:
+        """Read a file of rows with every digit of its numbers."""
+        try:
+            # Dates are read by column type: read_json itself goes by names such as "timestamp".
+            if not _PANDAS_3_1:
+                return pd.read_json(file_path, lines=lines, convert_dates=False, precise_float=True)
+            frame = pd.read_json(file_path, lines=lines, dtype=False, precise_float=True)
+        except ValueError as error:
+            if "Range error" not in str(error):
+                raise
+            # pandas has no precise reading of a number below 2.2e-308. Python's own reader has.
+            with open(file_path, encoding="utf-8") as file:
+                frame = pd.DataFrame([json.loads(line) for line in file] if lines else json.load(file))
+        # By position: read_json reads names such as "1" and "1.0" as one number, which gives two columns of one name.
+        for position in range(frame.shape[1]):
+            cells = frame.iloc[:, position]
+            if cells.dtype == object:
+                cells = cells.where(cells.notna(), None)  # dtype=False gives NaN for a missing cell next to objects
+            frame.isetitem(position, _numbers_as_read_json(cells))
+        return frame
+
     def _read_downloaded_file(self, file_path: str, format: Optional[str] = None) -> pd.DataFrame:
         """Load a downloaded dataset file into a DataFrame."""
         if not os.path.exists(file_path) or os.path.getsize(file_path) == 0:
@@ -1254,7 +1539,7 @@ class Dataset(APIKeyAuth):
         )
         if extension == ".csv":
             try:
-                return pd.read_csv(file_path)
+                return pd.read_csv(file_path, **_CSV_EXACT)
             except pd.errors.EmptyDataError:
                 return pd.DataFrame()
             except Exception as e:
@@ -1264,7 +1549,7 @@ class Dataset(APIKeyAuth):
         elif extension == ".json":
             try:
                 # The file holds one JSON array of row objects, not JSON Lines.
-                return pd.read_json(file_path)
+                return self._read_json(file_path, lines=False)
             except pd.errors.EmptyDataError:
                 return pd.DataFrame()
             except Exception as e:
@@ -1273,13 +1558,15 @@ class Dataset(APIKeyAuth):
                 )
         elif extension == ".jsonl":
             try:
-                return pd.read_json(file_path, lines=True)
+                return self._read_json(file_path, lines=True)
             except pd.errors.EmptyDataError:
                 return pd.DataFrame()
             except Exception as e:
                 raise DatasetError(
                     f"Error reading JSONL file '{file_path}' with pandas: {e}"
                 )
+        elif extension == ".xlsx":
+            return pd.read_excel(file_path)
         raise DatasetValidationError(
             f"Unsupported file format for pandas loading: {file_path}"
         )
@@ -1332,7 +1619,11 @@ class Dataset(APIKeyAuth):
         for cell in row.cells:
             if not cell.column_name:
                 raise DatasetValidationError("Each cell needs a column_name to be added to a dataset.")
-            cells.append({"column_name": cell.column_name, "value": cell.value})
+            try:
+                value = _request_value(cell.value)
+            except (DatasetValidationError, TypeError) as error:
+                raise type(error)(f"Column {cell.column_name!r}: {error}") from None
+            cells.append({"column_name": cell.column_name, "value": value})
         return {"id": str(row.id), "cells": cells}
 
     def _add_rows(self, rows: List[Row], **kwargs) -> None:
@@ -1367,6 +1658,11 @@ class Dataset(APIKeyAuth):
         while retries < max_retries:
             try:
                 return self.request(config=config, response_handler=response_handler)
+            except ChangedWriteError as e:
+                raise _wrapped_error(str(e), e)
+            except DatasetNotFoundError:
+                self._drop_served_config()
+                raise
             except (ConnectionError, Timeout) as e:
                 # Transport-level only. 5xx/parse errors must not re-send a
                 # non-idempotent POST (would duplicate server-side writes).
@@ -1473,7 +1769,6 @@ class Dataset(APIKeyAuth):
         cached_config = cls._dataset_instance_cache.get(cache_key)
         if isinstance(cached_config, DatasetConfig) and cached_config.id:
             request_instance._set_dataset_config(cached_config.model_copy(deep=True))
-            request_instance._served_config_key = cache_key
             return request_instance
 
         params = {"search_text": dataset_name}
@@ -1505,7 +1800,6 @@ class Dataset(APIKeyAuth):
         request_instance._set_dataset_config(fetched_dataset_config)
         if cls._config_cache_key(request_instance, dataset_name, excluded_datasets) == cache_key:
             cls._dataset_instance_cache.put(cache_key, fetched_dataset_config.model_copy(deep=True))
-            request_instance._served_config_key = cache_key
         return request_instance
 
     @classmethod

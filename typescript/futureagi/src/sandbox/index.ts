@@ -1,9 +1,14 @@
 // TypeScript Sandbox client built on the shared `@future-agi/sdk` platform transport.
 
-import { APIError, Auth, Client, ClientConfig, NotFoundError, RequestOptions } from "../platform";
-import type { FetchLike } from "../platform/transport";
+import { APIConnectionError, APIError, Auth, Client, ClientConfig, NotFoundError, RequestOptions } from "../platform";
+import { FetchLike, retryDelay, sleep } from "../platform/transport";
+import { insecureHttpCause, plainHttpRoute } from "../utils/plain-http";
+import { ExecResult, execOptions, readExecAnswer } from "./exec";
 
 export class SandboxError extends Error {
+  /** When `fork` fails after it made some copies: those copies. They keep running. */
+  copies: readonly Sandbox[] = [];
+
   constructor(message: string) {
     super(message);
     this.name = "SandboxError";
@@ -31,27 +36,37 @@ export class SandboxConnectionError extends SandboxError {
   }
 }
 
-export class CommandIncompleteError extends SandboxError {
-  constructor(message: string) {
+/** A command whose end is not known. It holds what arrived before. */
+class CommandError extends SandboxError {
+  readonly execId?: string;
+  readonly stdout: string;
+  readonly stderr: string;
+
+  constructor(message: string, result?: ExecResult) {
     super(message);
+    this.execId = result?.execId;
+    this.stdout = result?.stdout ?? "";
+    this.stderr = result?.stderr ?? "";
+  }
+}
+
+/** The answer ended without the command's exit status: it may or may not have run to its end. */
+export class CommandIncompleteError extends CommandError {
+  constructor(message: string, result?: ExecResult) {
+    super(message, result);
     this.name = "CommandIncompleteError";
   }
 }
 
-export class CommandFailedError extends SandboxError {
-  constructor(message: string) {
-    super(message);
+/** The service failed after the command started. A command that ends with a non-zero exit code does not throw. */
+export class CommandFailedError extends CommandError {
+  constructor(message: string, result?: ExecResult) {
+    super(message, result);
     this.name = "CommandFailedError";
   }
 }
 
-export interface ExecResult {
-  readonly stdout: string;
-  readonly stderr: string;
-  readonly exitCode: number;
-  readonly raw: Record<string, unknown>;
-}
-
+export type { ExecResult };
 export type CommandResult = ExecResult;
 export type SandboxInfo = Record<string, unknown>;
 export type SandboxList = Record<string, unknown>;
@@ -59,14 +74,18 @@ export type CommandOptions = SandboxExecOptions;
 export type RunOptions = SandboxExecOptions;
 
 export interface SandboxCreateOptions {
+  /** Fields of the request as the API names them. The options below go before them. */
   readonly body?: Record<string, unknown>;
+  /** One of `Sandbox.templates()`. Without a template or an image, the server's default template. */
   readonly template?: string;
   readonly image?: string;
   readonly size?: string;
+  /** With `memoryMb` or `memoryGb`, an alternative to `size`. */
   readonly cpu?: number;
   readonly memoryMb?: number;
   readonly memoryGb?: number;
   readonly name?: string;
+  /** Variables that every command in the sandbox gets. */
   readonly env?: Record<string, string>;
   readonly metadata?: Record<string, unknown>;
   readonly client?: Client;
@@ -78,6 +97,8 @@ export type CreateSandboxOptions = SandboxCreateOptions;
 export interface SandboxExecOptions {
   readonly cwd?: string;
   readonly env?: Record<string, string>;
+  /** Whole seconds after which the service stops the command (its default is 60). The request waits at least that
+   * long, unless `options` has a `timeout`. */
   readonly timeoutSeconds?: number;
   readonly options?: RequestOptions;
 }
@@ -106,18 +127,20 @@ function unwrapSandboxRecord(payload: unknown, fallbackId = ""): Record<string, 
   return fallbackId ? { id: fallbackId } : {};
 }
 
-function parseExecResult(payload: unknown): ExecResult {
-  if (!isRecord(payload)) {
-    return { stdout: payload == null ? "" : String(payload), stderr: "", exitCode: 0, raw: {} };
+function commandResult(payload: unknown, sandboxId: string): ExecResult {
+  const answer = readExecAnswer(payload);
+  if (answer.ended) return answer.result;
+  const target = `sandbox ${sandboxId}`;
+  if (answer.failure !== undefined) {
+    throw new CommandFailedError(`${target}: the service failed while the command ran: ${answer.failure}`, answer.result);
   }
-  const rawExit = payload.exit_code ?? payload.exitCode ?? payload.code ?? 0;
-  const parsedExit = Number(rawExit);
-  return {
-    stdout: String(payload.stdout ?? ""),
-    stderr: String(payload.stderr ?? ""),
-    exitCode: Number.isFinite(parsedExit) ? parsedExit : 0,
-    raw: { ...payload },
-  };
+  if (!answer.started) {
+    throw new SandboxError(`${target}: the server did not answer with the output of a command. Check the base URL.`);
+  }
+  throw new CommandIncompleteError(
+    `${target}: the answer ended before the exit status, so the command may not have run to its end`,
+    answer.result,
+  );
 }
 
 function normalizeActivityPage(payload: unknown): SandboxActivityPage {
@@ -135,12 +158,25 @@ function normalizeActivityPage(payload: unknown): SandboxActivityPage {
   };
 }
 
-function mapApiError(err: unknown, target: string): SandboxError {
+/** Whether a refusal is about a hibernated sandbox. The text of others, such as a full workspace, can name hibernation
+ * too, so the state in the answer decides when there is one. */
+function isHibernated(status: number, body: unknown, message: string): boolean {
+  if (status !== 409) return false;
+  const refusal = isRecord(body) && isRecord(body.error) ? body.error : body;
+  const detail = isRecord(refusal) ? refusal.detail : undefined;
+  if (isRecord(detail) && detail.state) return detail.state === "hibernated";
+  return message.toLowerCase().includes("is hibernated");
+}
+
+function mapApiError(err: unknown, target: string): Error {
+  const refusal = insecureHttpCause(err);
+  if (refusal) return refusal; // keeps its code
   if (err instanceof SandboxError) return err;
+  if (err instanceof APIConnectionError) return new SandboxConnectionError(`${target}: ${err.message}`);
   if (err instanceof NotFoundError || (err instanceof APIError && err.status === 404)) {
     return new SandboxNotFoundError(`${target}: ${err.message}`);
   }
-  if (err instanceof APIError && err.status === 409 && err.message.toLowerCase().includes("hibernat")) {
+  if (err instanceof APIError && isHibernated(err.status, err.body, err.message)) {
     return new SandboxHibernatedError(`${target}: ${err.message}`);
   }
   const msg = err instanceof Error ? err.message : String(err);
@@ -158,16 +194,22 @@ export interface SandboxTransportLike {
   request(
     method: string,
     path: string,
-    args?: { query?: Record<string, unknown>; body?: unknown; unwrap?: string | null },
+    args?: { query?: Record<string, unknown>; body?: unknown; unwrap?: string | null; decode?: "auto" },
     options?: RequestOptions,
   ): Promise<unknown>;
+}
+
+function timeoutOf(client: SandboxTransportLike): number | undefined {
+  if (client instanceof BearerSandboxTransport) return client.timeout;
+  return client instanceof Client ? client.transport.config.timeout : undefined;
 }
 
 export class Sandboxes {
   private readonly _client: SandboxTransportLike;
 
+  /** Without `client`, the address and the credentials are those of `new FutureAGIClient()`. */
   constructor(client?: SandboxTransportLike) {
-    this._client = client ?? new Client();
+    this._client = client ?? new FutureAGIClient().sandboxes["_api"]._client;
   }
 
   private _raw(
@@ -194,15 +236,11 @@ export class Sandboxes {
 
   async create(params: Omit<SandboxCreateOptions, "client" | "options"> = {}, options?: RequestOptions): Promise<Record<string, unknown>> {
     const body: Record<string, unknown> = params.body ? { ...params.body } : {};
-    if (params.template !== undefined) {
-      body.template = params.template;
-    } else if (!params.body) {
-      body.template = "python";
-    }
+    if (params.template !== undefined) body.template = params.template;
     if (params.image !== undefined) body.image = params.image;
     if (params.size !== undefined) body.size = params.size;
     if (params.name !== undefined) body.name = params.name;
-    if (params.env !== undefined) body.env = { ...params.env };
+    if (params.env !== undefined) body.envs = { ...params.env };
     if (params.metadata !== undefined) body.metadata = { ...params.metadata };
     const limits: Record<string, unknown> = {};
     if (params.cpu !== undefined) limits.cpus = params.cpu;
@@ -218,18 +256,18 @@ export class Sandboxes {
     if (params.cwd !== undefined) body.cwd = params.cwd;
     if (params.env !== undefined) body.env = { ...params.env };
     if (params.timeoutSeconds !== undefined) body.timeoutSeconds = params.timeoutSeconds;
-    const res = await this._raw(
+    const res = await this._client.request(
       "POST",
       `/workspace/sandboxes/${encodeURIComponent(sandboxId)}/exec`,
-      { body },
-      params.options,
+      { body, unwrap: null, decode: "auto" },
+      execOptions(timeoutOf(this._client), params.options, params.timeoutSeconds),
     );
-    return parseExecResult(res);
+    return commandResult(res, sandboxId);
   }
 
   async delete(sandboxId: string, options?: RequestOptions): Promise<Record<string, unknown>> {
     const res = await this._raw("DELETE", `/workspace/sandboxes/${encodeURIComponent(sandboxId)}`, {}, options);
-    return isRecord(res) ? { ...res } : { id: sandboxId, deleted: true };
+    return isRecord(res) ? unwrapSandboxRecord(res) : { id: sandboxId, deleted: true };
   }
 
   async activity(
@@ -246,7 +284,9 @@ export class Sandboxes {
       { query },
       options,
     );
-    return normalizeActivityPage(res);
+    const page = normalizeActivityPage(res);
+    // Newest first, and a server may send more than it was asked for.
+    return params.limit ? { ...page, activity: page.activity.slice(0, params.limit) } : page;
   }
 
   async snapshotsCreate(sandboxId: string, options?: RequestOptions): Promise<Record<string, unknown>> {
@@ -294,7 +334,7 @@ export class Sandboxes {
       { body: {} },
       options,
     );
-    return isRecord(res) ? { ...res } : { id: sandboxId, status: "hibernated" };
+    return isRecord(res) ? unwrapSandboxRecord(res) : { id: sandboxId, state: "hibernated" };
   }
 
   pause(sandboxId: string, options?: RequestOptions): Promise<Record<string, unknown>> {
@@ -308,7 +348,7 @@ export class Sandboxes {
       { body: {} },
       options,
     );
-    return isRecord(res) ? { ...res } : { id: sandboxId, status: "running" };
+    return isRecord(res) ? unwrapSandboxRecord(res) : { id: sandboxId, state: "active" };
   }
 
   async settings(options?: RequestOptions): Promise<Record<string, unknown>> {
@@ -318,7 +358,7 @@ export class Sandboxes {
 
   async templates(options?: RequestOptions): Promise<SandboxTemplatesCatalog> {
     const payload = await this.settings(options);
-    const source = isRecord(payload.capabilities) ? payload.capabilities : payload;
+    const source = isRecord(payload.caps) ? payload.caps : payload;
     return {
       templates: Array.isArray(source.templates) ? [...source.templates] : [],
       sizes: Array.isArray(source.sizes) ? [...source.sizes] : [],
@@ -362,8 +402,13 @@ export class Sandbox {
     }
   }
 
-  static templates(params: { client?: Client; options?: RequestOptions } = {}): Promise<SandboxTemplatesCatalog> {
-    return new Sandboxes(params.client).templates(params.options);
+  static async templates(params: { client?: Client; options?: RequestOptions } = {}): Promise<SandboxTemplatesCatalog> {
+    const api = new Sandboxes(params.client);
+    try {
+      return await api.templates(params.options);
+    } catch (err) {
+      throw mapApiError(err, "sandbox templates");
+    }
   }
 
   async exec(command: string, params: SandboxExecOptions = {}): Promise<ExecResult> {
@@ -382,6 +427,8 @@ export class Sandbox {
     }
   }
 
+  /** Create `count` (1 to 10) new sandboxes from `snapshotId`, or take a fresh snapshot first. When one of them fails,
+   * the error's `copies` holds those that were made: use or delete them. */
   async fork(
     snapshotId?: string,
     params: { count?: number; options?: RequestOptions } = {},
@@ -402,11 +449,18 @@ export class Sandbox {
       for (let i = 0; i < n; i++) {
         const restored = await this._sandboxes.snapshotsRestore(this.id, snapId, params.options);
         const newId = String(restored.id ?? restored.sandbox_id ?? "");
+        if (!newId) throw new SandboxError(`sandbox ${this.id}, snapshot ${snapId}: the restore returned no id`);
         copies.push(new Sandbox(newId, this._sandboxes, restored));
       }
       return copies;
     } catch (err) {
-      throw mapApiError(err, `sandbox ${this.id}, snapshot ${snapId}`);
+      const failure = mapApiError(err, `sandbox ${this.id}, snapshot ${snapId}`);
+      if (failure instanceof SandboxError && copies.length > 0) {
+        const ids = copies.map((copy) => copy.id).join(", ");
+        failure.message += ` (made before: ${copies.length} of ${n} copies, still running: ${ids})`;
+        failure.copies = copies;
+      }
+      throw failure;
     }
   }
 
@@ -490,19 +544,37 @@ function isLoopbackOrigin(url: string): boolean {
   }
 }
 
+/** The address of the sandbox API: what the caller passed, else what the environment names. A platform (`baseUrl`,
+ * `FI_BASE_URL`) serves it under `/omega/api`. */
 function resolveSandboxBaseUrl(config: FutureAGIClientConfig): string | undefined {
   const env = typeof process !== "undefined" ? process.env : {};
-  if (config.platformBaseUrl) return config.platformBaseUrl.replace(/\/+$/, "");
-  const envPlatform = (env.FI_PLATFORM_BASE_URL ?? "").trim();
-  if (envPlatform) return envPlatform.replace(/\/+$/, "");
-  const envOmega = (env.OMEGA_BASE_URL ?? "").trim();
-  if (envOmega) return envOmega.replace(/\/+$/, "");
-  const rawBase = (config.baseUrl ?? env.FI_BASE_URL ?? "").trim();
-  if (rawBase) {
-    const cleaned = rawBase.replace(/\/+$/, "");
-    return cleaned.endsWith("/omega/api") ? cleaned : `${cleaned}/omega/api`;
+  const sources = [
+    [config.platformBaseUrl, config.baseUrl],
+    [env.FI_PLATFORM_BASE_URL, undefined],
+    [env.OMEGA_BASE_URL, env.FI_BASE_URL],
+  ];
+  for (const [sandboxUrl, platformUrl] of sources) {
+    if (sandboxUrl?.trim()) return sandboxUrl.trim().replace(/\/+$/, "");
+    if (platformUrl?.trim()) {
+      const cleaned = platformUrl.trim().replace(/\/+$/, "");
+      return cleaned.endsWith("/omega/api") ? cleaned : `${cleaned}/omega/api`;
+    }
   }
   return undefined;
+}
+
+const MAX_REDIRECTS = 5;
+const MAX_TIMER = 2 ** 31 - 1;
+
+/** The target of a redirect from `from`, when it is on the same origin. */
+function withinOrigin(from: URL, location: string | null): URL | undefined {
+  if (!location) return undefined;
+  try {
+    const target = new URL(location, from);
+    return target.origin === from.origin ? target : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 class BearerSandboxTransport implements SandboxTransportLike {
@@ -511,6 +583,9 @@ class BearerSandboxTransport implements SandboxTransportLike {
   private readonly _workspaceId?: string;
   private readonly _organizationId?: string;
   private readonly _extraHeaders: Record<string, string>;
+  private readonly _allowInsecureHttp?: boolean;
+  readonly timeout?: number;
+  private readonly _maxRetries: number;
   private readonly _fetch: FetchLike;
 
   constructor(opts: {
@@ -519,8 +594,14 @@ class BearerSandboxTransport implements SandboxTransportLike {
     workspaceId?: string;
     organizationId?: string;
     extraHeaders?: Record<string, string>;
+    allowInsecureHttp?: boolean;
+    timeout?: number;
+    maxRetries?: number;
     fetch?: FetchLike;
   }) {
+    this._allowInsecureHttp = opts.allowInsecureHttp;
+    this.timeout = opts.timeout;
+    this._maxRetries = opts.maxRetries ?? 2;
     this._baseUrl = opts.baseUrl.replace(/\/+$/, "");
     this._token = opts.token;
     this._workspaceId = opts.workspaceId;
@@ -531,12 +612,16 @@ class BearerSandboxTransport implements SandboxTransportLike {
       throw new Error("no global fetch: pass `fetch` in FutureAGIClientConfig");
     }
     this._fetch = fetchImpl;
+    // A printed client shows no credentials.
+    for (const name of ["_token", "_extraHeaders"]) {
+      Object.defineProperty(this, name, { enumerable: false });
+    }
   }
 
   async request(
     method: string,
     path: string,
-    args: { query?: Record<string, unknown>; body?: unknown; unwrap?: string | null } = {},
+    args: { query?: Record<string, unknown>; body?: unknown; unwrap?: string | null; decode?: "auto" } = {},
     options?: RequestOptions,
   ): Promise<unknown> {
     const url = new URL(`${this._baseUrl}/${path.replace(/^\/+/, "")}`);
@@ -550,6 +635,7 @@ class BearerSandboxTransport implements SandboxTransportLike {
     const headers: Record<string, string> = {
       ...this._extraHeaders,
       Authorization: `Bearer ${this._token}`,
+      ...(options?.idempotencyKey === undefined ? {} : { "Idempotency-Key": options.idempotencyKey }),
       ...(options?.headers ?? {}),
     };
     if (this._workspaceId) headers["x-omega-workspace"] = this._workspaceId;
@@ -561,8 +647,63 @@ class BearerSandboxTransport implements SandboxTransportLike {
       body = JSON.stringify(args.body);
     }
 
-    const res = await this._fetch(url.toString(), { method, headers, body });
-    const text = await res.text();
+    for (const [name, value] of Object.entries(headers)) {
+      if (/[\0\r\n]|[^\0-\xff]/.test(String(value).trim())) {
+        throw new SandboxError(`The value of the header '${name}' holds a character that a header cannot carry, such as a line break`);
+      }
+    }
+
+    // The token goes to this origin only: over plain http by opt-in, as for every keyed request, and not to the target
+    // of a redirect that leaves it.
+    plainHttpRoute(url.toString(), true, this._allowInsecureHttp);
+    const timeout = Math.ceil(options?.timeout ?? this.timeout ?? 0);
+    const maxRetries = options?.maxRetries ?? this._maxRetries;
+    let target = url;
+    let res: Response;
+    let text: string;
+    let redirects = 0;
+    let attempt = 0;
+    for (;;) {
+      // Timers take 31 bits: a longer limit, like Infinity, is none.
+      const signal = timeout > 0 && timeout <= MAX_TIMER ? AbortSignal.timeout(timeout) : undefined;
+      try {
+        res = await this._fetch(target.toString(), {
+          method,
+          headers,
+          body,
+          redirect: "manual",
+          ...(signal ? { signal } : {}),
+        });
+        text = await res.text();
+      } catch (err) {
+        const wait = retryDelay(method, null, null, attempt, maxRetries);
+        if (wait !== null) {
+          await sleep(wait);
+          attempt += 1;
+          continue;
+        }
+        let reason = err instanceof Error ? (err.cause instanceof Error ? err.cause.message : err.message) : String(err);
+        // The runtime repeats a header value that it refuses.
+        for (const value of Object.values(headers)) {
+          if (value) reason = reason.split(value).join("[REDACTED]");
+        }
+        throw new SandboxConnectionError(`${method} ${url.origin}: ${reason}`);
+      }
+      if (res.type !== "opaqueredirect" && (res.status < 300 || res.status >= 400)) {
+        const wait = retryDelay(method, res.status, res.headers.get("retry-after"), attempt, maxRetries);
+        if (wait === null) break;
+        await sleep(wait);
+        attempt += 1;
+        continue;
+      }
+      const next = withinOrigin(target, res.headers.get("location"));
+      if (method !== "GET" || !next || redirects >= MAX_REDIRECTS) {
+        throw new SandboxError(`${url.origin} answered with a redirect, which is not followed; check platformBaseUrl`);
+      }
+      target = next;
+      redirects += 1;
+    }
+    if (res.ok && args.decode === "auto" && !(res.headers.get("content-type") ?? "").includes("json")) return text;
     let parsed: unknown = {};
     if (text) {
       try {
@@ -580,7 +721,7 @@ class BearerSandboxTransport implements SandboxTransportLike {
       if (res.status === 404) {
         throw new SandboxNotFoundError(msg);
       }
-      if (res.status === 409 && msg.toLowerCase().includes("hibernat")) {
+      if (isHibernated(res.status, parsed, msg)) {
         throw new SandboxHibernatedError(msg);
       }
       throw new SandboxError(msg);
@@ -682,7 +823,7 @@ export class FutureAGIClient {
     const hasExplicitKeys = Boolean(config.apiKey || config.secretKey || config.auth);
     const hasEnvKeys = Boolean(env.FI_API_KEY && env.FI_SECRET_KEY);
     const resolvedToken =
-      config.platformToken ?? (!hasExplicitKeys && !hasEnvKeys ? (env.FUTUREAGI_OMEGA_API_KEY ?? "").trim() || undefined : undefined);
+      config.platformToken?.trim() ?? (!hasExplicitKeys && !hasEnvKeys ? (env.FUTUREAGI_OMEGA_API_KEY ?? "").trim() || undefined : undefined);
 
     const workspaceId = config.workspaceId ?? ((env.FI_WORKSPACE_ID ?? "").trim() || undefined);
     const organizationId = config.organizationId ?? ((env.FI_ORGANIZATION_ID ?? "").trim() || undefined);
@@ -705,6 +846,9 @@ export class FutureAGIClient {
         workspaceId,
         organizationId,
         extraHeaders: { ...(config.defaultHeaders ?? {}), ...(config.extraHeaders ?? {}) },
+        allowInsecureHttp: config.allowInsecureHttp,
+        timeout: config.timeout,
+        maxRetries: config.maxRetries,
         fetch: config.fetch,
       });
       this.sandboxes = new FutureAGISandboxes(new Sandboxes(transport));
@@ -734,12 +878,14 @@ export class FutureAGIClient {
 
     this.platform = new Client(clientConfig);
 
+    const platformUrl = this.platform.transport.config.baseUrl;
+    const baseUrl = sandboxBaseUrl ?? `${platformUrl}/omega/api`;
     const sandboxTransport =
-      sandboxBaseUrl && sandboxBaseUrl !== (config.baseUrl ? config.baseUrl.replace(/\/+$/, "") : undefined)
+      baseUrl !== platformUrl
         ? new Client(
             config.auth
-              ? { auth: config.auth, baseUrl: sandboxBaseUrl, ...sharedOpts }
-              : { apiKey: config.apiKey, secretKey: config.secretKey, baseUrl: sandboxBaseUrl, ...sharedOpts },
+              ? { auth: config.auth, baseUrl, ...sharedOpts }
+              : { apiKey: config.apiKey, secretKey: config.secretKey, baseUrl, ...sharedOpts },
           )
         : this.platform;
 

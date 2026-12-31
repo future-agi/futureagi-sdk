@@ -429,14 +429,16 @@ Fetch a prompt template by name; the default version unless `version` is given.
 
 <ApiEndpoint method="GET" path="/model-hub/prompt-templates/get-template-by-name/" />
 
+`name` is required.
+
 <CodeGroup>
 
 ```python Python
-result = client.prompts.get_by_name()
+result = client.prompts.get_by_name(name="your-prompt-name")
 ```
 
 ```typescript TypeScript
-const result = await client.prompts.getByName();
+const result = await client.prompts.getByName({ name: "your-prompt-name" });
 ```
 
 </CodeGroup>
@@ -727,11 +729,11 @@ Run a configured prompt version by supplying version and is_run="prompt". Option
 <CodeGroup>
 
 ```python Python
-result = client.prompts.run("your-id")
+result = client.prompts.run("your-id", version="v1", is_run="prompt")
 ```
 
 ```typescript TypeScript
-const result = await client.prompts.run("your-id");
+const result = await client.prompts.run("your-id", { version: "v1", is_run: "prompt" });
 ```
 
 </CodeGroup>
@@ -1043,14 +1045,16 @@ List the labels assigned to a prompt template's versions.
 
 <ApiEndpoint method="GET" path="/model-hub/prompt-labels/template-labels/" />
 
+Either `template_name` or `template_id` is required.
+
 <CodeGroup>
 
 ```python Python
-result = client.prompts.labels.for_template()
+result = client.prompts.labels.for_template(template_name="your-prompt-name")
 ```
 
 ```typescript TypeScript
-const result = await client.prompts.labels.forTemplate();
+const result = await client.prompts.labels.forTemplate({ template_name: "your-prompt-name" });
 ```
 
 </CodeGroup>
@@ -1105,14 +1109,16 @@ Fetch the prompt template version a label points to, by template name and label 
 
 <ApiEndpoint method="GET" path="/model-hub/prompt-labels/get-by-name/" />
 
+`name` is required, with either `label` or `version`.
+
 <CodeGroup>
 
 ```python Python
-result = client.prompts.labels.get_template()
+result = client.prompts.labels.get_template(name="your-prompt-name", label="Production")
 ```
 
 ```typescript TypeScript
-const result = await client.prompts.labels.getTemplate();
+const result = await client.prompts.labels.getTemplate({ name: "your-prompt-name", label: "Production" });
 ```
 
 </CodeGroup>

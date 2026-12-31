@@ -1,13 +1,18 @@
 // The hand-written transport, against an injected `fetch` (no backend, no mocking framework).
 
+import axios from "axios";
+import { format, inspect } from "node:util";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
+import { runInNewContext } from "node:vm";
 
 import { Client } from "../client";
 import { APIConnectionError, APIError, BadRequestError, InternalServerError, NotFoundError, RateLimitError, RedirectNotFollowedError } from "../errors";
+import { Pager } from "../pagination";
 import { OP_DATASETS_CREATE } from "../_operations";
-import { FetchLike, operationOptions, RequestOptions, withIdempotencyKey } from "../transport";
+import { FetchLike, FileInput, operationOptions, RequestOptions, withIdempotencyKey } from "../transport";
 
 const BASE = "https://backend.test";
 
@@ -108,6 +113,52 @@ describe("errors", () => {
     expect(error.detail).toEqual({ new_dataset_name: ["This field may not be blank."] });
   });
 
+  test.each([
+    [{ message: "", error: "the real reason" }, "400 the real reason"],
+    [{ message: "", detail: { name: ["required"] } }, '400 {"name":["required"]}'],
+    [{ message: "" }, "400 HTTP 400"],
+  ])("an empty field does not hide the reason in the next one (%#)", async (body, message) => {
+    const { fetch } = fake(json(400, body));
+    await expect(client(fetch).datasets.get("d1")).rejects.toMatchObject({ message, body });
+  });
+
+  test.each([
+    [{ code: "ENOTFOUND", message: "getaddrinfo ENOTFOUND api.test" }, "fetch failed: getaddrinfo ENOTFOUND api.test"],
+    [{ code: "ECONNREFUSED", message: "" }, "fetch failed: ECONNREFUSED"],
+    [{ code: "ECONNRESET", message: "fetch failed" }, "fetch failed"],
+    [{ code: "ERR_SSL", message: "wrong version number\n" }, "fetch failed: wrong version number"],
+    [undefined, "fetch failed"],
+  ])("a request without a response says why (%#)", async (reason, message) => {
+    const failure = Object.assign(new TypeError("fetch failed"), { cause: reason && Object.assign(new Error(reason.message), { code: reason.code }) });
+    const error = await client(fake(failure).fetch).datasets.get("d1").catch((e) => e);
+    expect(error).toBeInstanceOf(APIConnectionError);
+    expect(error.message).toBe(message);
+    expect(error.cause).toEqual({ name: "TypeError", message: "fetch failed", ...(reason && { cause: { name: "Error", ...reason } }) });
+  });
+
+  test("a failure in the caller's own fetch can be logged without the keys", async () => {
+    const viaAxios: FetchLike = async (url, init) => {
+      const { data, status } = await axios({ url, method: init.method, headers: init.headers as Record<string, string>, proxy: false });
+      return new Response(JSON.stringify(data), { status });
+    };
+    const keys = { apiKey: "print-me-not", secretKey: "print-me-not", baseUrl: "http://127.0.0.1:1" };
+    const error = await client(viaAxios, keys).datasets.get("d1").catch((e) => e);
+    expect(error).toBeInstanceOf(APIConnectionError);
+    expect(error.message).toBe("connect ECONNREFUSED 127.0.0.1:1");
+    expect(error.cause.code).toBe("ECONNREFUSED");
+    for (const printed of [inspect(error, { depth: Infinity, showHidden: true }), format(error), JSON.stringify(error), JSON.stringify(error.cause)]) {
+      expect(printed).not.toContain("print-me-not");
+    }
+  });
+
+  test("an error whose cause refers to itself can be serialized", async () => {
+    const failure = Object.assign(new Error("certificate for another name"), { code: "ERR_TLS_CERT_ALTNAME_INVALID", cert: {} as Record<string, unknown> });
+    failure.cert.issuerCertificate = failure.cert;
+    const error = await client(fake(Object.assign(failure, { cause: failure })).fetch).datasets.get("d1").catch((e) => e);
+    expect(JSON.stringify(error)).toBe('{"name":"APIConnectionError"}');
+    expect(() => JSON.stringify(error.cause)).not.toThrow();
+  });
+
   test("a redirect without a target is an error, not an empty result", async () => {
     const { fetch } = fake(new Response(null, { status: 301 }));
     const error = await client(fetch).datasets.list().firstPage().catch((e) => e);
@@ -150,17 +201,48 @@ describe("redirects", () => {
     ["PATCH", 307],
     ["PATCH", 308],
   ] as const) {
-    test(`refuses ${status} redirect that would re-send ${method} body`, async () => {
-      const { fetch, calls } = fake(new Response(null, { status, headers: { location: "/redirected/" } }));
-      const error = await client(fetch)
-        .request(method, "/x/", { body: { a: 1 } }, { idempotencyKey: "k-1", maxRetries: 0 })
-        .catch((e: unknown) => e);
-      expect(error).toBeInstanceOf(APIConnectionError);
-      if (!(error instanceof APIConnectionError)) throw error;
-      expect(error.message).toMatch(new RegExp(`${status} redirect.*re-send.*${method}`));
-      expect(calls).toHaveLength(1);
+    test(`${method} follows a ${status} redirect on the same server with its body`, async () => {
+      const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+      const { fetch, calls } = fake(
+        new Response(null, { status, headers: { location: "/redirected/?token=t" } }),
+        json(200, { status: true, result: { ok: true } }),
+      );
+      try {
+        const result = await client(fetch).request(method, "/x/", { body: { a: 1 } }, { idempotencyKey: "k-1", maxRetries: 0 });
+        expect(result).toEqual({ ok: true });
+        expect(warn.mock.calls).toEqual([
+          [`[futureagi] ${status} redirect: ${method} was sent again to ${BASE}/redirected/. Check that FI_BASE_URL is the final address of your server.`],
+        ]);
+      } finally {
+        warn.mockRestore();
+      }
+      expect(calls.map((c) => [c.method, c.url, c.body, c.headers["Idempotency-Key"]])).toEqual([
+        [method, `${BASE}/x/`, '{"a":1}', "k-1"],
+        [method, `${BASE}/redirected/?token=t`, '{"a":1}', "k-1"],
+      ]);
     });
   }
+
+  test.each(["http://backend.test/x/", "https://backend.test:444/x/", "https://other.test/x/"])("a POST never follows a redirect to %s", async (location) => {
+    const { fetch, calls } = fake(new Response(null, { status: 307, headers: { location } }));
+    await expect(client(fetch).request("POST", "/x/", { body: { a: 1 } })).rejects.toThrow(/was not followed: it leaves/);
+    expect(calls).toHaveLength(1);
+  });
+
+  test("redirected writes are logged once for each client, and an upload is sent again with its file", async () => {
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { fetch, calls } = fake((seen) => (seen.url.includes("/new/") ? dataset() : new Response(null, { status: 308, headers: { location: `/new${new URL(seen.url).pathname}` } })));
+    try {
+      const c = client(fetch);
+      await c.request("POST", "/x/", { body: { a: 1 } });
+      await c.datasets.createFromFile({ file: { name: "a.csv", data: "q\n1\n" }, new_dataset_name: "x", model_type: "t" });
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+    const files = await Promise.all(calls.slice(2).map((c) => ((c.body as FormData).get("file") as Blob).text()));
+    expect(files).toEqual(["q\n1\n", "q\n1\n"]);
+  });
 
   for (const status of [301, 302, 303] as const) {
     test(`follows ${status} redirect on POST as GET without body`, async () => {
@@ -478,9 +560,30 @@ describe("retries", () => {
     await client(fetch, { timeout: 1234 }).datasets.create({ new_dataset_name: "x" });
     expect(calls[0].signal).toBeInstanceOf(AbortSignal);
   });
+
+  test.each([1500.5, 2 ** 31, Infinity])("a timeout of %d ms is accepted and does not end the call at once", async (timeout) => {
+    const { fetch, calls } = fake(dataset());
+    await client(fetch, { timeout }).datasets.create({ new_dataset_name: "x" });
+    await client(fetch).datasets.create({ new_dataset_name: "x" }, { timeout });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(calls.map((c) => c.signal?.aborted)).toEqual([false, false]);
+  });
 });
 
 describe("per-call options", () => {
+  test("null and undefined are left out of a query list, as they are alone", async () => {
+    const { fetch, calls } = fake(json(200, {}));
+    await client(fetch).request("GET", "/x/", { query: { ids: ["a", null, undefined, 0, false, ""], none: null } });
+    expect([...new URL(calls[0].url).searchParams]).toEqual([["ids", "a"], ["ids", "0"], ["ids", "false"], ["ids", ""]]);
+  });
+
+  test("a Date in the query is sent as ISO 8601 text, alone and in a list", async () => {
+    const { fetch, calls } = fake(json(200, {}));
+    const at = new Date("2026-12-30T10:00:00Z");
+    await client(fetch).request("GET", "/x/", { query: { at, days: [at] } });
+    expect([...new URL(calls[0].url).searchParams]).toEqual([["at", "2026-12-30T10:00:00.000Z"], ["days", "2026-12-30T10:00:00.000Z"]]);
+  });
+
   test("override headers, timeout and retries for one call only", async () => {
     const { fetch, calls } = fake(json(503, {}, { "retry-after": "0" }), json(200, { status: true, result: { datasets: [], total_pages: 1 } }), dataset());
     const c = client(fetch, { defaultHeaders: { "X-Team": "sdk", "User-Agent": "mine" } });
@@ -536,6 +639,12 @@ describe("pagination", () => {
     const { fetch, calls } = fake(json(200, { results: [{ id: 1 }], next: null }));
     expect(await client(fetch).prompts.list().toArray(0)).toEqual([]);
     expect(calls).toHaveLength(0);
+  });
+
+  test("a list that does not end within the page limit is an error, not a shorter list", async () => {
+    const pager = new Pager<number>(async (page) => ({ results: [page], next: "more" }), { page_param: "page", size_param: "limit", first_page: 1, items: "results", next: "next" });
+    await expect(pager.toArray()).rejects.toThrow(/truncated after 10000 pages/);
+    expect(await pager.toArray(10_000)).toHaveLength(10_000);
   });
 
   test("a page without its items list is an error, never an empty result", async () => {
@@ -599,6 +708,94 @@ describe("multipart", () => {
     expect(files.map((f) => f.name)).toEqual(["notes.txt", "inline.txt", "upload"]);
     expect(await Promise.all(files.map((f) => f.text()))).toEqual(["from a path", "from a string", "hi"]);
   });
+
+  test("every kind of byte container is uploaded with its content", async () => {
+    const padded = new TextEncoder().encode("-hi-");
+    const part = padded.subarray(1, 3);
+    const shared = new SharedArrayBuffer(2);
+    new Uint8Array(shared).set(part);
+    const otherRealm = runInNewContext("new Uint8Array([104, 105])") as Uint8Array;
+    const kinds: FileInput[] = [Buffer.from("hi"), part, part.slice().buffer, new DataView(padded.buffer, 1, 2), shared, otherRealm, otherRealm.buffer];
+    const generated = (function* () {
+      yield* part;
+    })();
+    const items = [[104, 105], ["104", "105"], Uint16Array.from([104, 105]), part.values(), generated, new Set(part), { length: 2, 0: 104, 1: 105 }];
+    const contents = [...kinds, ...items, new Blob(["hi"])];
+    const file = [...kinds, ...contents.map((data) => ({ name: "a", data }))] as FileInput[];
+    const { fetch, calls } = fake(json(200, { status: true, result: {} }));
+    await client(fetch).fileKnowledgeBases.create({ name: "x", file });
+    const sent = (calls[0].body as FormData).getAll("file") as File[];
+    expect(await Promise.all(sent.map((f) => f.text()))).toEqual(file.map(() => "hi"));
+    expect(sent.map((f) => f.name)).toEqual(file.map((_, i) => (i < kinds.length ? "upload" : "a")));
+  });
+
+  test.each([{ data: "hi" }, { name: "", data: Buffer.from("hi") }, { name: null, data: new Blob(["hi"]) }])("content without a name is uploaded as 'upload' (%#)", async (value) => {
+    const { fetch, calls } = fake(json(200, { status: true, result: {} }));
+    await client(fetch).fileKnowledgeBases.create({ name: "x", file: [value as unknown as FileInput] });
+    const sent = (calls[0].body as FormData).get("file") as File;
+    expect([sent.name, await sent.text()]).toEqual(["upload", "hi"]);
+  });
+
+  test.each([undefined, "", null])("a File without a name beside it keeps its own (%#)", async (name) => {
+    const { fetch, calls } = fake(json(200, { status: true, result: {} }));
+    const file = [{ name, data: new File(["hi"], "notes.txt") }] as unknown as FileInput[];
+    await client(fetch).fileKnowledgeBases.create({ name: "x", file });
+    expect(((calls[0].body as FormData).get("file") as File).name).toBe("notes.txt");
+  });
+
+  test("a Blob is never made from shared or resizable memory", async () => {
+    const memory = [new SharedArrayBuffer(2), new (ArrayBuffer as any)(2, { maxByteLength: 4 })];
+    const values = memory.flatMap((buffer) => [buffer, new Uint8Array(buffer), new DataView(buffer), Buffer.from(buffer)]);
+    const parts: unknown[] = [];
+    const RealBlob = globalThis.Blob;
+    globalThis.Blob = class extends RealBlob {
+      constructor(content: any[]) {
+        super(content);
+        parts.push(...content);
+      }
+    } as typeof Blob;
+    try {
+      const { fetch } = fake(json(200, { status: true, result: {} }));
+      await client(fetch).fileKnowledgeBases.create({ name: "x", file: [...values, ...values.map((data) => ({ name: "a", data }))] as FileInput[] });
+    } finally {
+      globalThis.Blob = RealBlob;
+    }
+    expect(parts).toHaveLength(2 * values.length);
+    expect(parts.filter((part: any) => part.buffer instanceof SharedArrayBuffer || part.buffer.resizable)).toEqual([]);
+  });
+
+  describe.each(["create", "update"] as const)("fileKnowledgeBases.%s", (operation) => {
+    const run = async (file: unknown) => {
+      const { fetch, calls } = fake(json(200, { status: true, result: {} }));
+      await client(fetch).fileKnowledgeBases[operation]({ kb_id: "kb1", name: "x", file: file as FileInput[] });
+      return calls[0].body;
+    };
+
+    test.each([[new File(["hi"], "a.txt"), "a.txt"], [{ name: "a.txt", data: "hi" }, "a.txt"], [new Blob(["hi"]), "upload"], [new TextEncoder().encode("hi").buffer, "upload"], [Buffer.from("hi"), "upload"]])(
+      "uploads a file given on its own (%#)",
+      async (file, name) => {
+        const sent = ((await run(file)) as FormData).getAll("file") as File[];
+        expect(await Promise.all(sent.map(async (f) => [f.name, await f.text()]))).toEqual([[name, "hi"]]);
+      },
+    );
+
+    test.each([[undefined], [null], [[]]])("sends no form without a file (%#)", async (file) => {
+      expect(await run(file)).toEqual(expect.any(String));
+    });
+
+    test.each([[Readable.from(["hi"])], [0], [false]])("refuses a value on its own that is not a file (%#)", async (file) => {
+      await expect(run(file)).rejects.toThrow(/a file must be a path/);
+    });
+  });
+
+  test.each([[Readable.from(["hi"])], [new URL("file:///notes.txt")], [5], [null], [{ name: "a" }], [{ name: "a", data: 5 }], [{ name: "a", data: ["hi"] }], [{ name: "a", data: new Set(["hi"]) }], [{ name: "a", data: { length: 1 } }], [{ name: "a", data: Readable.from(["hi"]) }]])(
+    "a value that is not a file is refused before anything is sent (%#)",
+    async (value) => {
+      const { fetch, calls } = fake(json(200, { status: true, result: {} }));
+      await expect(client(fetch).fileKnowledgeBases.create({ name: "x", file: [value as unknown as FileInput] })).rejects.toThrow(/a file must be a path, bytes, a Blob/);
+      expect(calls).toHaveLength(0);
+    },
+  );
 
   test("a list of plain values is a repeated form field; a list of objects stays one JSON field", async () => {
     const { fetch, calls } = fake(json(200, { status: true, result: { kb_id: "kb1", kb_name: "x", file_ids: [] } }));

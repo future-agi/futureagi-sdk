@@ -3,32 +3,78 @@
 
 Every field is typed optional, so a response that leaves one out or adds one never breaks a
 call by default. In strict mode, wire models validate raw JSON (including required nullable
-keys); other models enforce non-null required fields, excluding unverified nested refs.
+keys); other models enforce non-null required fields, excluding unverified nested refs. A
+missing field that older servers do not send (`__added_required__`) is a warning.
 """
 
 from __future__ import annotations
 
+import warnings
+
 # typing aliases (not `X | None`): pydantic evaluates these at runtime, and the SDK supports Python 3.9
-from typing import Any, ClassVar, Dict, FrozenSet, Iterator, List, Optional
+from typing import (
+    Any,
+    ClassVar,
+    Dict,
+    FrozenSet,
+    ItemsView,
+    Iterator,
+    KeysView,
+    List,
+    Optional,
+    ValuesView,
+)
 
 from pydantic import BaseModel, Field, RootModel, ValidationInfo, model_validator
 
+from ._errors import ResponseShapeWarning
 from ._wire import RESPONSE_CONFIG, WireResponse
 
 
 class _Model(BaseModel):
     model_config = RESPONSE_CONFIG
     __required__: ClassVar[FrozenSet[str]] = frozenset()
+    __added_required__: ClassVar[FrozenSet[str]] = frozenset()
 
     @model_validator(mode="after")
     def _required_fields_are_present(self, info: ValidationInfo) -> "_Model":
         # Tolerant by default; strict validation (the transport passes `strict` in the context)
         # holds the response to the contract's required fields.
         if info.context and info.context.get("strict"):
-            missing = [name for name in sorted(self.__required__) if getattr(self, name) is None]
+            missing = {name for name in self.__required__ if getattr(self, name) is None}
+            if refused := missing - self.__added_required__:
+                raise ValueError(f"missing required field(s): {', '.join(sorted(refused))}")
             if missing:
-                raise ValueError(f"missing required field(s): {', '.join(missing)}")
+                warnings.warn(f"{type(self).__name__}: the server did not send {', '.join(sorted(missing))}", ResponseShapeWarning, stacklevel=2)
         return self
+
+
+class _DictModel(_Model):
+    """An answer, or a part of one, that was a plain `dict` in futureagi 0.9.0. `r["name"]` still reads it, next to
+    `r.name`, and so do `in`, `get`, `keys`, `values` and `items`: they hold the fields the server sent, by its names."""
+
+    def _sent(self) -> Dict[str, Any]:
+        fields = type(self).model_fields.items()
+        sent = {field.alias or name: getattr(self, name) for name, field in fields if name in self.model_fields_set}
+        return {**sent, **(self.model_extra or {})}
+
+    def __getitem__(self, key: str) -> Any:
+        return self._sent()[key]
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._sent()
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self._sent().get(key, default)
+
+    def keys(self) -> KeysView[str]:
+        return self._sent().keys()
+
+    def values(self) -> ValuesView[Any]:
+        return self._sent().values()
+
+    def items(self) -> ItemsView[str, Any]:
+        return self._sent().items()
 
 
 class AddEvalConfigsResponse(_Model):
@@ -526,6 +572,7 @@ class AgentFixIssueEnvironment(_Model):
 
 class AgentFixIssueEpoch(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['continuable', 'environment_id', 'id', 'limited_validation', 'retryable', 'state'])
+    __added_required__: ClassVar[FrozenSet[str]] = frozenset(['continuable'])
     id: Optional[str] = Field(default=None)
     number: Optional[int] = Field(default=None)
     environment_id: Optional[str] = Field(default=None)
@@ -583,6 +630,7 @@ class AgentFixIssueLinkedAgent(_Model):
 
 class AgentFixIssuePlan(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['agent_editable', 'fit_warnings', 'project_linked'])
+    __added_required__: ClassVar[FrozenSet[str]] = frozenset(['agent_editable', 'fit_warnings', 'project_linked'])
     issue: Optional[AgentFixIssue] = Field(default=None)
     environment: Optional[AgentFixIssueEnvironment] = Field(default=None)
     blocked: Optional[AgentFixFailure] = Field(default=None)
@@ -1957,6 +2005,7 @@ class DatasetEvalStatsMetric(_Model):
 
 class DatasetListItem(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['created_at', 'dataset_type', 'derived_datasets', 'id', 'name', 'number_of_datapoints', 'number_of_experiments', 'number_of_optimisations', 'source', 'updated_at'])
+    __added_required__: ClassVar[FrozenSet[str]] = frozenset(['source', 'updated_at'])
     id: Optional[str] = Field(default=None)
     name: Optional[str] = Field(default=None)
     number_of_datapoints: Optional[int] = Field(default=None)
@@ -2211,7 +2260,7 @@ class DebugAnalysisWay(_Model):
     call_ids: Optional[List[Optional[str]]] = Field(default=None)
 
 
-class DecisionConnection(_Model):
+class DecisionConnection(_DictModel):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['is_available', 'label', 'model_name', 'provider'])
     model_name: Optional[str] = Field(default=None)
     provider: Optional[str] = Field(default=None)
@@ -2494,7 +2543,7 @@ class EvalExecutionResponseResult(_Model):
     ran_working_copy: Optional[bool] = Field(default=None)
 
 
-class EvalGroup(_Model):
+class EvalGroup(_DictModel):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['name'])
     id: Optional[str] = Field(default=None)
     name: Optional[str] = Field(default=None)
@@ -2507,7 +2556,7 @@ class EvalGroup(_Model):
     is_sample: Optional[bool] = Field(default=None)
 
 
-class EvalGroupMember(_Model):
+class EvalGroupMember(_DictModel):
     eval_template_id: Optional[str] = Field(default=None)
     name: Optional[str] = Field(default=None)
     description: Optional[str] = Field(default=None)
@@ -2631,6 +2680,7 @@ class EvalTemplateCreateResponseResult(_Model):
 
 class EvalTemplateDetailResponseResult(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['aggregation_enabled', 'aggregation_function', 'check_internet', 'created_at', 'created_by_name', 'current_version', 'error_localizer_enabled', 'eval_type', 'has_unsaved_changes', 'id', 'multi_choice', 'name', 'output_type', 'owner', 'pass_threshold', 'required_keys', 'tags', 'template_format', 'template_type', 'updated_at', 'version_count'])
+    __added_required__: ClassVar[FrozenSet[str]] = frozenset(['has_unsaved_changes'])
     jev_mapping: Optional[Any] = Field(default=None)
     id: Optional[str] = Field(default=None)
     name: Optional[str] = Field(default=None)
@@ -2709,6 +2759,51 @@ class EvalsGroupsGetResult(_Model):
     required_keys: Optional[List[Optional[str]]] = Field(default=None)
     models: Optional[List[Optional[Any]]] = Field(default=None)
     function_params_requirements: Optional[Any] = Field(default=None)
+
+    @property
+    def id(self) -> Any:
+        """None, as in futureagi 0.9.0: use `eval_group.id`."""
+        return (self.model_extra or {}).get('id')
+
+    @property
+    def name(self) -> Any:
+        """None, as in futureagi 0.9.0: use `eval_group.name`."""
+        return (self.model_extra or {}).get('name')
+
+    @property
+    def organization(self) -> Any:
+        """None, as in futureagi 0.9.0: use `eval_group.organization`."""
+        return (self.model_extra or {}).get('organization')
+
+    @property
+    def workspace(self) -> Any:
+        """None, as in futureagi 0.9.0: use `eval_group.workspace`."""
+        return (self.model_extra or {}).get('workspace')
+
+    @property
+    def created_at(self) -> Any:
+        """None, as in futureagi 0.9.0: use `eval_group.created_at`."""
+        return (self.model_extra or {}).get('created_at')
+
+    @property
+    def updated_at(self) -> Any:
+        """None, as in futureagi 0.9.0: use `eval_group.updated_at`."""
+        return (self.model_extra or {}).get('updated_at')
+
+    @property
+    def description(self) -> Any:
+        """None, as in futureagi 0.9.0: use `eval_group.description`."""
+        return (self.model_extra or {}).get('description')
+
+    @property
+    def created_by(self) -> Any:
+        """None, as in futureagi 0.9.0: use `eval_group.created_by`."""
+        return (self.model_extra or {}).get('created_by')
+
+    @property
+    def is_sample(self) -> Any:
+        """None, as in futureagi 0.9.0: use `eval_group.is_sample`."""
+        return (self.model_extra or {}).get('is_sample')
 
 
 class EvaluationColumn(_Model):
@@ -3008,7 +3103,7 @@ class EvidenceTurn(_Model):
     at: Optional[str] = Field(default=None)
 
 
-class ExperimentCreateV2Result(_Model):
+class ExperimentCreateV2Result(_DictModel):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['dataset_id', 'experiment_id', 'id', 'message', 'name', 'status'])
     id: Optional[str] = Field(default=None)
     experiment_id: Optional[str] = Field(default=None)
@@ -3248,6 +3343,7 @@ class GatewayStatus(_Model):
 
 class GatewaySummaryResult(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['base_url', 'id', 'last_health_check', 'name', 'status'])
+    __added_required__: ClassVar[FrozenSet[str]] = frozenset(['last_health_check'])
     id: Optional[str] = Field(default=None)
     name: Optional[str] = Field(default=None)
     base_url: Optional[str] = Field(default=None)
@@ -3595,6 +3691,7 @@ class HarnessActorView(_Model):
 
 class HarnessActorWritten(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['actions', 'actors', 'channel_options', 'channels', 'has_caller', 'id_hint', 'limit_fields', 'record_max_chars', 'record_schemas', 'reserved_ids', 'revision', 'role_note', 'source', 'trigger_fields'])
+    __added_required__: ClassVar[FrozenSet[str]] = frozenset(['role_note'])
     actors: Optional[List[Optional[HarnessActor]]] = Field(default=None)
     source: Optional[str] = Field(default=None)  # one of: draft, saved
     revision: Optional[int] = Field(default=None)
@@ -4199,7 +4296,7 @@ class HarnessControlStep(_Model):
     arguments: Optional[Any] = Field(default=None)
 
 
-class HarnessConversationBlockingInput(_Model):
+class HarnessConversationBlockingInput(_DictModel):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['kind', 'message_id'])
     schema_version: Optional[int] = Field(default=None)
     source: Optional[str] = Field(default=None)  # one of: chat, build
@@ -4223,7 +4320,7 @@ class HarnessConversationBlockingInput(_Model):
     expires_at: Optional[str] = Field(default=None)
 
 
-class HarnessConversationBlockingInputEvidence(_Model):
+class HarnessConversationBlockingInputEvidence(_DictModel):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['line', 'path'])
     path: Optional[str] = Field(default=None)
     line: Optional[int] = Field(default=None)
@@ -4265,6 +4362,7 @@ class HarnessConversationMessage(_Model):
 
 class HarnessConversationRead(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['conversation_id', 'event_watermark', 'events', 'events_has_newer', 'job_id', 'messages', 'stage', 'state'])
+    __added_required__: ClassVar[FrozenSet[str]] = frozenset(['events_has_newer'])
     conversation_id: Optional[str] = Field(default=None)
     job_id: Optional[str] = Field(default=None)
     state: Optional[str] = Field(default=None)
@@ -4378,6 +4476,7 @@ class HarnessDrafts(_Model):
 
 class HarnessEnvironment(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['agent_policy', 'created_at', 'epoch_pickable', 'id', 'name', 'runs_count', 'scenario_count', 'source_kind', 'stage', 'status'])
+    __added_required__: ClassVar[FrozenSet[str]] = frozenset(['agent_policy', 'epoch_pickable'])
     id: Optional[str] = Field(default=None)
     name: Optional[str] = Field(default=None)
     description: Optional[str] = Field(default=None)
@@ -4485,6 +4584,7 @@ class HarnessEnvironmentCallActorTrigger(_Model):
 
 class HarnessEnvironmentCatalogueSubGoal(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['check', 'claim', 'kind', 'name', 'output', 'overlay', 'what'])
+    __added_required__: ClassVar[FrozenSet[str]] = frozenset(['output', 'overlay'])
     name: Optional[str] = Field(default=None)
     what: Optional[str] = Field(default=None)
     kind: Optional[str] = Field(default=None)  # one of: checkpoint, judge
@@ -4512,6 +4612,7 @@ class HarnessEnvironmentConnectAgent(_Model):
 
 class HarnessEnvironmentContract(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['amendments', 'call_actors', 'fault_targets', 'sub_goals', 'tool_status'])
+    __added_required__: ClassVar[FrozenSet[str]] = frozenset(['call_actors', 'fault_targets', 'tool_status'])
     agent: Optional[str] = Field(default=None)
     one_liner: Optional[str] = Field(default=None)
     modality: Optional[str] = Field(default=None)
@@ -4591,6 +4692,7 @@ class HarnessEnvironmentDoorProblem(_Model):
 
 class HarnessEnvironmentEndConditions(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['clock', 'ended_reasons', 'terminate_reasons', 'truncate_reasons'])
+    __added_required__: ClassVar[FrozenSet[str]] = frozenset(['terminate_reasons', 'truncate_reasons'])
     max_turns: Optional[int] = Field(default=None)
     max_duration_seconds: Optional[int] = Field(default=None)
     clock: Optional[str] = Field(default=None)  # one of: real-time, stepped
@@ -4650,6 +4752,7 @@ class HarnessEnvironmentOrigin(_Model):
 
 class HarnessEnvironmentOverview(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['agent_policy', 'created_at', 'evaluations_count', 'id', 'name', 'runs_count', 'scenario_count', 'source_kind', 'stage', 'status'])
+    __added_required__: ClassVar[FrozenSet[str]] = frozenset(['agent_policy'])
     id: Optional[str] = Field(default=None)
     name: Optional[str] = Field(default=None)
     description: Optional[str] = Field(default=None)
@@ -4726,6 +4829,7 @@ class HarnessEnvironmentRunLink(_Model):
 
 class HarnessEnvironmentScenario(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['actors', 'instruction', 'name', 'scenario_id', 'scenario_key', 'status', 'sub_goals'])
+    __added_required__: ClassVar[FrozenSet[str]] = frozenset(['actors'])
     scenario_key: Optional[str] = Field(default=None)
     scenario_id: Optional[str] = Field(default=None)
     name: Optional[str] = Field(default=None)
@@ -4796,6 +4900,7 @@ class HarnessEnvironmentSeed(_Model):
 
 class HarnessEnvironmentSelectedEval(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['agent_type', 'charges_judge_tokens', 'credits_per_run', 'description', 'editable', 'id', 'inputs', 'modality', 'name', 'pass_threshold', 'required', 'required_keys', 'runnable', 'source', 'tags'])
+    __added_required__: ClassVar[FrozenSet[str]] = frozenset(['pass_threshold', 'required'])
     name: Optional[str] = Field(default=None)
     description: Optional[str] = Field(default=None)
     source: Optional[str] = Field(default=None)  # one of: system, custom
@@ -4822,7 +4927,7 @@ class HarnessEnvironmentSettings(_Model):
     security: Optional[Any] = Field(default=None)
     artifacts: Optional[Any] = Field(default=None)
     scenario_count: Optional[int] = Field(default=None)
-    seed: Optional[str] = Field(default=None)
+    seed: Optional[int] = Field(default=None)
     enable_tool_evaluation: Optional[bool] = Field(default=None)
     allow_production_scenarios: Optional[bool] = Field(default=None)
     workspace_id: Optional[str] = Field(default=None)
@@ -4944,6 +5049,7 @@ class HarnessEnvironmentWorker(_Model):
 
 class HarnessEnvironmentWorld(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['personas', 'runtime', 'stores', 'tables', 'total_rows'])
+    __added_required__: ClassVar[FrozenSet[str]] = frozenset(['tables', 'total_rows'])
     runtime: Optional[Any] = Field(default=None)
     personas: Optional[List[Optional[HarnessEnvironmentPersona]]] = Field(default=None)
     stores: Optional[List[Optional[HarnessEnvironmentStore]]] = Field(default=None)
@@ -5262,6 +5368,7 @@ class HarnessPreflightPrebuildGate(_Model):
 
 class HarnessPreflightResponse(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['checks', 'credential_files', 'effective_parallelism', 'parallelism_enabled', 'ready_to_submit', 'rejected', 'snapshot', 'state'])
+    __added_required__: ClassVar[FrozenSet[str]] = frozenset(['credential_files', 'rejected'])
     ready_to_submit: Optional[bool] = Field(default=None)
     state: Optional[str] = Field(default=None)  # one of: connected, failed
     verdict: Optional[str] = Field(default=None)  # one of: pass, warn, block
@@ -5455,6 +5562,7 @@ class HarnessRunPinnedVersions(_Model):
 
 class HarnessRunPlan(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['blocked_tools', 'calls', 'held_back', 'max_executions', 'runnable', 'trials', 'warnings'])
+    __added_required__: ClassVar[FrozenSet[str]] = frozenset(['calls', 'max_executions', 'trials'])
     versions: Optional[HarnessRunPinnedVersions] = Field(default=None)
     warnings: Optional[List[Optional[HarnessRunWarning]]] = Field(default=None)
     bundle_cached: Optional[bool] = Field(default=None)
@@ -5492,6 +5600,7 @@ class HarnessRunReadinessSelection(_Model):
 
 class HarnessRunSummary(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['graded_measured', 'graded_passed', 'kind', 'run_test_id', 'run_test_name', 'scenarios_failed', 'scenarios_flaky', 'scenarios_not_scored', 'scenarios_passed', 'scenarios_running', 'status', 'test_execution_id', 'trials_evaluated', 'trials_excluded_not_comparable', 'trials_inconclusive', 'trials_passed'])
+    __added_required__: ClassVar[FrozenSet[str]] = frozenset(['graded_measured', 'graded_passed', 'scenarios_failed', 'scenarios_flaky', 'scenarios_not_scored', 'scenarios_passed', 'scenarios_running', 'trials_evaluated', 'trials_excluded_not_comparable', 'trials_inconclusive', 'trials_passed'])
     graded_passed: Optional[int] = Field(default=None)
     graded_measured: Optional[int] = Field(default=None)
     graded_pass_rate: Optional[float] = Field(default=None)
@@ -5871,6 +5980,7 @@ class HarnessVersionPerson(_Model):
 
 class HarnessVersions(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['agent', 'environment', 'locked_versions', 'suite'])
+    __added_required__: ClassVar[FrozenSet[str]] = frozenset(['locked_versions'])
     agent: Optional[List[Optional[HarnessVersion]]] = Field(default=None)
     environment: Optional[List[Optional[HarnessVersion]]] = Field(default=None)
     suite: Optional[List[Optional[HarnessVersion]]] = Field(default=None)
@@ -6100,7 +6210,7 @@ class ModelHubSuccessMessageResult(_Model):
     success: Optional[str] = Field(default=None)
 
 
-class ModelListEntry(_Model):
+class ModelListEntry(_DictModel):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['model_name', 'type'])
     model_name: Optional[str] = Field(default=None)
     label: Optional[str] = Field(default=None)
@@ -6386,7 +6496,7 @@ class ProviderBreakdown(_Model):
     provider: Optional[str] = Field(default=None)
 
 
-class QueueAddItemsError(_Model):
+class QueueAddItemsError(_DictModel):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['error'])
     error: Optional[str] = Field(default=None)
     source_type: Optional[str] = Field(default=None)
@@ -6394,7 +6504,7 @@ class QueueAddItemsError(_Model):
     code: Optional[str] = Field(default=None)
 
 
-class QueueAddItemsResult(_Model):
+class QueueAddItemsResult(_DictModel):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['added', 'duplicates', 'errors', 'queue_status'])
     added: Optional[int] = Field(default=None)
     duplicates: Optional[int] = Field(default=None)
@@ -6496,7 +6606,7 @@ class QueueAnnotatorNested(_Model):
     roles: Optional[List[Optional[str]]] = Field(default=None)
 
 
-class QueueArchiveResult(_Model):
+class QueueArchiveResult(_DictModel):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['archived', 'deleted', 'queue_id'])
     deleted: Optional[bool] = Field(default=None)
     archived: Optional[bool] = Field(default=None)
@@ -8580,6 +8690,7 @@ class StoredAgent(_Model):
 
 class StoredAgentResponse(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['origin', 'sdk_version', 'setup_stale', 'stored_at'])
+    __added_required__: ClassVar[FrozenSet[str]] = frozenset(['origin'])
     agent: Optional[StoredAgent] = Field(default=None)
     sdk_version: Optional[str] = Field(default=None)
     stored_at: Optional[str] = Field(default=None)
@@ -8730,6 +8841,7 @@ class TestExecutionAnalytics(_Model):
 
 class TestExecutionDebugAnalysisResponse(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['eval_disagreements', 'findings', 'goals', 'one_offs', 'status', 'test_execution_id'])
+    __added_required__: ClassVar[FrozenSet[str]] = frozenset(['eval_disagreements'])
     test_execution_id: Optional[str] = Field(default=None)
     status: Optional[str] = Field(default=None)  # one of: not_requested, pending, running, completed, failed
     generation: Optional[int] = Field(default=None)
@@ -8747,6 +8859,7 @@ class TestExecutionDebugAnalysisResponse(_Model):
 
 class TestExecutionItemResponse(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['graded_measured', 'graded_passed', 'scenarios_failed', 'scenarios_flaky', 'scenarios_not_scored', 'scenarios_passed', 'scenarios_running', 'trials_evaluated', 'trials_excluded_not_comparable', 'trials_inconclusive', 'trials_passed'])
+    __added_required__: ClassVar[FrozenSet[str]] = frozenset(['graded_measured', 'graded_passed', 'scenarios_failed', 'scenarios_flaky', 'scenarios_not_scored', 'scenarios_passed', 'scenarios_running', 'trials_evaluated', 'trials_excluded_not_comparable', 'trials_inconclusive', 'trials_passed'])
     graded_passed: Optional[int] = Field(default=None)
     graded_measured: Optional[int] = Field(default=None)
     graded_pass_rate: Optional[float] = Field(default=None)
@@ -9286,6 +9399,7 @@ class WorkerTool(_Model):
 
 class WorkspaceManagementItem(_Model):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['allow_production_scenarios', 'created_at', 'description', 'display_name', 'id', 'is_default', 'member_count', 'name'])
+    __added_required__: ClassVar[FrozenSet[str]] = frozenset(['allow_production_scenarios'])
     id: Optional[str] = Field(default=None)
     name: Optional[str] = Field(default=None)
     display_name: Optional[str] = Field(default=None)
@@ -10171,6 +10285,9 @@ WorkspaceManagementListResult.model_rebuild()
 _EvalTaskListResultResponse.model_rebuild()
 _EvalTaskListRowResponse.model_rebuild()
 
+# Names of futureagi 0.9.0
+ModelHubPaginatedResponse = ModelListResponse
+
 __all__ = [
     'AddEvalConfigsResponse',
     'AgentBuildPreflightCheck',
@@ -10731,6 +10848,7 @@ __all__ = [
     'MetricObservationCondition',
     'MetricStats',
     'ModalityBreakdown',
+    'ModelHubPaginatedResponse',
     'ModelHubSuccessMessageResult',
     'ModelListEntry',
     'ModelListResponse',
