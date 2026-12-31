@@ -361,6 +361,8 @@ await sbx.delete();
 futureagi sandbox --help
 ```
 
+Sandbox requests go to `platform_base_url`, or to `/omega/api` under `base_url`. Without either argument the address comes from the environment: `FI_PLATFORM_BASE_URL`, then `OMEGA_BASE_URL`, then `/omega/api` under `FI_BASE_URL`. `Sandbox`, `AsyncSandbox` and the command line use the same rule. A client that you pass as `client=` is used as it is.
+
 ## 🎯 Core Use Cases
 
 | Feature | Use Case | Benefit |

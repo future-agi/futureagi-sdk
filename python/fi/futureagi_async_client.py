@@ -272,7 +272,9 @@ class AsyncFutureAGIClient:
                 platform_kwargs["allow_insecure_http"] = allow_insecure_http
             self._platform_client = AsyncClient(**platform_kwargs)
 
-            if sandbox_url and sandbox_url != (self._platform_client._transport.config.base_url if hasattr(self._platform_client, "_transport") else None):
+            platform_url = self._platform_client._transport.config.base_url
+            sandbox_url = sandbox_url or _resolve_sandbox_base_url(platform_base_url=None, base_url=platform_url)
+            if sandbox_url != platform_url:
                 sb_kwargs = dict(platform_kwargs)
                 sb_kwargs["base_url"] = sandbox_url
                 self._sandbox_transport = AsyncClient(**sb_kwargs)
