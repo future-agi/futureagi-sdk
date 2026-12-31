@@ -472,7 +472,7 @@ def _warnings(caplog) -> list[str]:
 
 @pytest.fixture
 def no_warned_hosts(monkeypatch):
-    monkeypatch.setattr("fi.utils._http_guard._other_token_hosts", set())
+    monkeypatch.setattr("fi.utils._http_guard._other_token_hosts", set(), raising=False)
 
 
 @pytest.mark.parametrize("token", OTHER_TOKENS.values(), ids=OTHER_TOKENS)
