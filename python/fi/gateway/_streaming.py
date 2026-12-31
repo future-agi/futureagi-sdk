@@ -230,13 +230,13 @@ class Stream:
     default), `Completion` for legacy completions, `ResponseStreamEvent` for the Responses API.
     The HTTP response is closed when the stream ends, however it ends.
 
-    `on_chunk` is called with every event; `on_finish` once, when the stream closes. A failed
-    stream passes its error (but for the Responses API, an error in the body after its
-    `response.completed` event is only raised to the caller: the request counts as finished).
-    One that the program itself ends before its end (closed early, a loop that stopped,
-    cancellation, KeyboardInterrupt) passes no error, and `stopped_early` is true. The client
-    uses them for callbacks and session accounting; `usage` and `chunk_count` are what was seen
-    by then.
+    `on_chunk` is called with every event; `on_finish` once, when the stream closes. It gets no
+    error when the stream was read to its end (or, for the Responses API, past its
+    `response.completed` event: an error in the body after that event is still raised to the
+    caller, but the request counts as finished), and none when the program stopped it before
+    (closed early, a loop that stopped, cancellation, KeyboardInterrupt), which `stopped_early`
+    tells. A failed stream passes its error, and is no finished request. The client uses them
+    for callbacks and session accounting; `usage` and `chunk_count` are what was seen by then.
     """
 
     def __init__(
