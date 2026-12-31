@@ -42,7 +42,6 @@ from .._transport import (
     RequestOptions,
     _backoff,
     _path_segment,
-    _retry_after_exceeds_budget,
 )
 from .base import (
     AsyncSimulationResource,
@@ -168,7 +167,7 @@ class _Wait:
             retryable = isinstance(error.__cause__, httpx.TransportError)  # not a refused redirect
         else:
             retryable = response.status_code in RETRY_RATE_LIMITED | RETRY_IDEMPOTENT
-        if not retryable or _retry_after_exceeds_budget(response):
+        if not retryable:
             raise error
         left = self._deadline - time.monotonic()
         if left <= 0:

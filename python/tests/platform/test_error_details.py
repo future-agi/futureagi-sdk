@@ -26,7 +26,7 @@ from fi.platform import (
     ResponseValidationError,
     _transport,
 )
-from fi.platform._transport import _parse_retry_after
+from fi.platform._transport import _parse_retry_after, _retry_after_exceeds_budget
 from fi.skills import StaleReleaseRevisionError
 from fi.utils.errors import MissingAuthError, SDKException
 from requests.exceptions import InvalidHeader
@@ -196,6 +196,7 @@ def _retry_after(value: str) -> httpx.Response:
 
 def test_platform_reads_retry_after_dates() -> None:
     assert 15 <= (_parse_retry_after(_retry_after(_in(20))) or 0) <= 20
+    assert not _retry_after_exceeds_budget(_retry_after(_in(20)))
 
 
 @pytest.mark.parametrize("seconds, waits", [(20, [pytest.approx(19.5, abs=0.6)]), (45, [0.5]), (3600, [0.5])])
@@ -218,6 +219,9 @@ def test_a_call_is_sent_again_after_a_retry_after_date(monkeypatch, seconds: int
             assert slept == waits
             slept.clear()
 
+
+def test_a_retry_after_number_above_the_longest_wait_ends_the_call() -> None:
+    assert _retry_after_exceeds_budget(_retry_after("45"))
 
 def test_a_retry_after_date_in_the_past_leaves_the_normal_backoff() -> None:
     assert _parse_retry_after(_retry_after(_in(-3600))) is None

@@ -1036,7 +1036,7 @@ operations:
   description: Execute a saved widget's query and return its chart data.
   operation: {method: POST, path: '/tracer/dashboard/{dashboard_pk}/widgets/{id}/query/'}
   surfaces:
-    sdk: {}
+    sdk: {reads_only: true}
     mcp: {name: query_dashboard_widget, group: dashboards, access: read}
 
 - id: dashboards.delete
@@ -1705,7 +1705,7 @@ operations:
   contract_fix:
     body_fields: {id: {type: string, as: new_id}}
     note: the body's `id` (the id a created actor takes) shares its name with the environment's path `id`
-  surfaces: {sdk: {}, mcp: {name: validate_environment_actor, group: simulation, access: read}}
+  surfaces: {sdk: {reads_only: true}, mcp: {name: validate_environment_actor, group: simulation, access: read}}
 
 - id: simulation.environments.actors.create
   description: Add one actor to the environment's draft; runs keep the saved version until simulation.environments.drafts.save saves the draft; new_id asks for the actor's id. Returns every actor.
@@ -1811,7 +1811,7 @@ operations:
 - id: simulation.environments.readiness.get_for_scenarios
   description: Return the same run readiness report as readiness.get for a selection of scenarios too long for a query string (scenario_ids, more than 200 keys). Writes nothing.
   operation: {method: POST, path: '/simulate/api/harness-environments/{id}/capabilities/'}
-  surfaces: {sdk: {}, mcp: {name: get_environment_readiness_for_scenarios, group: simulation, access: read}}
+  surfaces: {sdk: {reads_only: true}, mcp: {name: get_environment_readiness_for_scenarios, group: simulation, access: read}}
 
 - id: simulation.environments.readiness.cases
   description: List one page, by scenario number, of the selected scenarios in one readiness bucket (eligible, blocked, stale or untested) or held back by one readiness row; pass the previous page's next as cursor. Writes nothing.

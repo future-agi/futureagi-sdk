@@ -592,6 +592,12 @@ def _parse_retry_after(response: httpx.Response | None) -> float | None:
     return retry_after_seconds(response.headers.get("retry-after"), latest=_MAX_RETRY_AFTER_SECONDS)
 
 
+def _retry_after_exceeds_budget(response: httpx.Response | None) -> bool:
+    """Whether the server asks for more than 30 seconds. The sandbox client for platform tokens stops then."""
+    parsed = _parse_retry_after(response)
+    return parsed is not None and parsed > _MAX_RETRY_AFTER_SECONDS
+
+
 def _backoff(attempt: int, response: httpx.Response | None) -> float:
     parsed = _parse_retry_after(response)
     if parsed is not None:

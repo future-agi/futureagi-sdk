@@ -736,7 +736,7 @@ def index_page(
         '<ParamField name="max_retries / maxRetries" type="integer" optional>\n  Default 2. Retries 429, timeouts and 5xx on calls that are safe to repeat (GET, HEAD, OPTIONS, PUT, DELETE), after the seconds that a `Retry-After` asks for, up to 60; if it asks for more, after 30. Python also reads a date up to 30 seconds ahead; for any other date, and in TypeScript, the normal backoff applies. '
         'A POST or PATCH answered 429 raises `RateLimitError` at once, even with your own `Idempotency-Key`; only methods that send an idempotency key the server deduplicates '
         '(`simulation.environments.run`, `simulation.jobs.create`, `context_credentials.issue`) retry it with the same key. '
-        'In Python, `dashboards.query`, `evals.templates.list` and `sql.run` also retry it, because they only read. '
+        'In Python, so do the POSTs that only read, such as `dashboards.query`, `evals.templates.list` and `sql.run`. '
         'A redirect to the same scheme, host and port is followed and does not count as a retry: a POST is sent again with its body on 307 or 308, a PATCH also on 301 or 302. A redirect to another address raises `APIConnectionError`.\n</ParamField>\n'
         '<ParamField name="default_headers / defaultHeaders" type="object" optional>\n  Sent with every request.\n</ParamField>\n'
         '<ParamField name="strict_responses" type="boolean" optional>\n  Python `strict_responses` and TypeScript `strictResponses` reject malformed responses for generated operations marked strict-wire (see Strict mode).\n</ParamField>\n'

@@ -92,7 +92,14 @@ READS_WITH_POST = {
     "dashboards.query": lambda client, **kw: client.dashboards.query(
         workflow="observe", project_ids=[ID], time_range={"preset": "7D"}, metrics=[], granularity="day", **kw
     ),
+    "dashboards.widgets.query": lambda client, **kw: client.dashboards.widgets.query(ID, ID, **kw),
     "evals.templates.list": lambda client, **kw: client.evals.templates.list(**kw),
+    "simulation.environments.actors.validate": lambda client, **kw: client.simulation.environments.actors.validate(
+        ID, op="remove", actor_id="a", **kw
+    ),
+    "simulation.environments.readiness.get_for_scenarios": lambda client, **kw: (
+        client.simulation.environments.readiness.get_for_scenarios(ID, scenario_ids=["s"], **kw)
+    ),
     "sql.run": lambda client, **kw: client.sql.run(project_id=ID, sql="select 1", start="2026-01-01", end="2026-01-02", **kw),
 }
 
