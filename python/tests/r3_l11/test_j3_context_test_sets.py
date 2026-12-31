@@ -77,6 +77,20 @@ def test_run_creates_one_scoped_review_per_context_and_replays_with_stable_keys(
     assert first["runs"][0]["verdicts"] == [{"variant": "context", "answer": "pass"}]
 
 
+@pytest.mark.parametrize("status", ["failed", "cancelled", "timed_out", "interrupted"])
+def test_a_run_that_ended_is_reported_at_once(monkeypatch, status):
+    class Ended(Fake):
+        def request(self, method, path, body=None, query=None, options=None):
+            answer = super().request(method, path, body=body, query=query, options=options)
+            return {**answer, "status": status} if "status" in answer else answer
+
+    monkeypatch.setattr(testing.time, "sleep", lambda seconds: pytest.fail("waited for a run that has ended"))
+    fake = Ended()
+    result = run(fake, plan(fake), wait_seconds=240)
+    assert [row["status"] for row in result["runs"]] == [status, status]
+    assert [row["verdicts"] for row in result["runs"]] == [[], []]
+
+
 @pytest.mark.parametrize("change", [
     {"reviewed_plan": "sha256:" + "0" * 64}, {"reviewed_inventory": False}, {"no_known_answer_keys": False},
     {"acknowledge_provider_processing": False}, {"classify_flagged": None}, {"reason": " "},
