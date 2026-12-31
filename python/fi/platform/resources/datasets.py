@@ -501,6 +501,23 @@ def _needs_column_uuid_lookup(col_ref: Any) -> bool:
     return isinstance(col_ref, str) and bool(col_ref) and not _UUID_RE.match(col_ref)
 
 
+# ``order_by`` values that name the row itself, in a dataset without a column of that name.
+_ROW_ORDER_KEYS = ("order", "row_id", "id")
+
+
+def _order_column_id(table_payload: Any, order_by: str) -> Optional[str]:
+    """The id of the column to order by, or None for a word that names the row itself.
+
+    A column with that name comes first, also when it is called ``id`` or ``order``.
+    """
+    found = _find_column(table_payload, order_by.lower() if _UUID_RE.match(order_by) else order_by)
+    if found and found.get("id"):
+        return str(found["id"])
+    if order_by in _ROW_ORDER_KEYS:
+        return None
+    raise ValueError(f"order_by column {order_by!r} is not in the dataset")
+
+
 def _infer_rerun_op_from_column(col: Optional[Mapping[str, Any]]) -> Optional[str]:
     if not isinstance(col, Mapping):
         return None
@@ -582,6 +599,9 @@ def _extract_column_rows(
                 score = match.get("score", match.get("eval_score"))
             elif match is not None:
                 output = match
+        elif col_id and isinstance(row.get(col_id), Mapping):
+            cell_detail = dict(row[col_id])
+            output = cell_detail.get("cell_value")
         elif col_name and col_name in row:
             output = row.get(col_name)
         elif col_id and col_id in row:
@@ -939,15 +959,16 @@ def _build_examples_base_query(
     limit: int,
     offset: int,
     row_ids: Optional[Sequence[str]],
-    order_by: Optional[str],
+    order_column_id: Optional[str],
     norm_order: str,
     search: Optional[Union[str, Mapping[str, Any]]],
     filters: Optional[str],
     exact_snapshot: Optional[bool],
+    all_rows: bool,
 ) -> Dict[str, Any]:
     page_size = (
         min(MAX_DATASET_EXAMPLES_LIMIT, max(limit, limit + offset))
-        if row_ids is None
+        if row_ids is None and not all_rows
         else MAX_DATASET_EXAMPLES_LIMIT
     )
     query: Dict[str, Any] = {"page_size": page_size}
@@ -962,8 +983,9 @@ def _build_examples_base_query(
         query["search"] = json.dumps(search_payload)
     if filters is not None:
         query["filters"] = filters
-    if order_by is not None:
-        query["sort"] = f"-{order_by}" if norm_order == "desc" else order_by
+    if order_column_id is not None:
+        direction = "descending" if norm_order == "desc" else "ascending"
+        query["sort"] = json.dumps([{"column_id": order_column_id, "type": direction}])
     if exact_snapshot is not None:
         query["exact_snapshot"] = "true" if exact_snapshot else "false"
     return query
@@ -979,10 +1001,12 @@ class _ExamplesPageAccumulator:
         limit: int,
         offset: int,
         row_ids: Optional[Sequence[str]],
+        all_rows: bool,
     ) -> None:
         self.dataset_id = dataset_id
         self.limit = limit
         self.offset = offset
+        self.all_rows = all_rows
         self.requested_row_set: Optional[set[str]] = (
             {str(r).strip() for r in row_ids if str(r).strip()}
             if row_ids is not None
@@ -1037,7 +1061,7 @@ class _ExamplesPageAccumulator:
             if self.requested_row_set.issubset(self.found_row_ids):
                 self.server_has_more = False
                 return None
-        elif self.in_scope_count >= self.offset + self.limit:
+        elif not self.all_rows and self.in_scope_count >= self.offset + self.limit:
             self.server_has_more = True
             return None
 
@@ -1095,8 +1119,12 @@ def _extract_examples_from_table_payload(
     order_by: Optional[str] = None,
     order: str = "asc",
     max_field_chars: Optional[int] = None,
+    server_sorted: bool = False,
 ) -> Dict[str, Any]:
-    """Extract bounded, workspace-scoped dataset examples suitable for application prompts."""
+    """Extract bounded, workspace-scoped dataset examples suitable for application prompts.
+
+    With ``server_sorted`` the rows are in the order of a column already, with regard to its type.
+    """
     data = _unwrap_result(table_payload)
 
     _validate_table_page_scope(dataset_id, data)
@@ -1212,20 +1240,11 @@ def _extract_examples_from_table_payload(
         )
 
     reverse = order == "desc"
-    if order_by:
-        target_col = id_to_name.get(order_by, order_by)
-
-        def _sort_key(item: Dict[str, Any]) -> Tuple[int, str]:
-            if target_col == "order":
-                return (0, f"{int(item['order']):020d}")
-            if target_col in ("row_id", "id"):
-                return (0, str(item["row_id"]))
-            val = item["values"].get(target_col)
-            if val is None:
-                return (1, "")
-            return (0, str(val))
-
-        parsed_rows.sort(key=_sort_key, reverse=reverse)
+    if server_sorted:
+        pass
+    elif order_by:
+        key = "order" if order_by == "order" else "row_id"
+        parsed_rows.sort(key=lambda item: item[key], reverse=reverse)
     elif requested_row_ids is not None:
         pos = {rid: i for i, rid in enumerate(requested_row_ids)}
         parsed_rows.sort(key=lambda item: pos.get(item["row_id"], len(pos)), reverse=reverse)
@@ -1335,7 +1354,9 @@ class Datasets(DatasetsResource):
         """Retrieve bounded, workspace-scoped dataset examples with cell payloads for application prompts.
 
         Supports row selection (``row_ids``), field allowlisting (``fields``), deterministic ordering
-        (``order_by``, ``order``), and per-field character caps (``max_field_chars``).
+        (``order_by``, ``order``), and per-field character caps (``max_field_chars``). ``order_by``
+        is the name or id of a column. When no column has that name, ``"order"`` is the position of
+        the row and ``"row_id"`` or ``"id"`` its id; these read the whole dataset. ``order`` without ``order_by`` orders only the rows that ``limit`` and ``offset`` select.
         """
         ds_id, norm_order = _validate_examples_params(
             dataset_id,
@@ -1344,17 +1365,29 @@ class Datasets(DatasetsResource):
             order=order,
             max_field_chars=max_field_chars,
         )
+        order_column_id = None
+        if order_by:
+            table = self._t.raw(
+                "GET",
+                f"/model-hub/develops/{quote(ds_id, safe='')}/get-dataset-table/",
+                query={"column_config_only": "true"},
+                unwrap=None,
+                options=options,
+            )
+            order_column_id = _order_column_id(table, order_by)
+        all_rows = bool(order_by) and order_column_id is None  # The server does not sort by the row itself.
         base_query = _build_examples_base_query(
             limit=limit,
             offset=offset,
             row_ids=row_ids,
-            order_by=order_by,
+            order_column_id=order_column_id,
             norm_order=norm_order,
             search=search,
             filters=filters,
             exact_snapshot=exact_snapshot,
+            all_rows=all_rows,
         )
-        acc = _ExamplesPageAccumulator(ds_id, limit=limit, offset=offset, row_ids=row_ids)
+        acc = _ExamplesPageAccumulator(ds_id, limit=limit, offset=offset, row_ids=row_ids, all_rows=all_rows)
         page_index: Optional[int] = 0
         for _ in range(MAX_DATASET_EXAMPLE_PAGES):
             if page_index is None:
@@ -1377,6 +1410,7 @@ class Datasets(DatasetsResource):
             order_by=order_by,
             order=norm_order,
             max_field_chars=max_field_chars,
+            server_sorted=order_column_id is not None,
         )
 
     def _resolve_column_uuid(
@@ -2507,17 +2541,29 @@ class AsyncDatasets(AsyncDatasetsResource):
             order=order,
             max_field_chars=max_field_chars,
         )
+        order_column_id = None
+        if order_by:
+            table = await self._t.raw(
+                "GET",
+                f"/model-hub/develops/{quote(ds_id, safe='')}/get-dataset-table/",
+                query={"column_config_only": "true"},
+                unwrap=None,
+                options=options,
+            )
+            order_column_id = _order_column_id(table, order_by)
+        all_rows = bool(order_by) and order_column_id is None  # The server does not sort by the row itself.
         base_query = _build_examples_base_query(
             limit=limit,
             offset=offset,
             row_ids=row_ids,
-            order_by=order_by,
+            order_column_id=order_column_id,
             norm_order=norm_order,
             search=search,
             filters=filters,
             exact_snapshot=exact_snapshot,
+            all_rows=all_rows,
         )
-        acc = _ExamplesPageAccumulator(ds_id, limit=limit, offset=offset, row_ids=row_ids)
+        acc = _ExamplesPageAccumulator(ds_id, limit=limit, offset=offset, row_ids=row_ids, all_rows=all_rows)
         page_index: Optional[int] = 0
         for _ in range(MAX_DATASET_EXAMPLE_PAGES):
             if page_index is None:
@@ -2540,6 +2586,7 @@ class AsyncDatasets(AsyncDatasetsResource):
             order_by=order_by,
             order=norm_order,
             max_field_chars=max_field_chars,
+            server_sorted=order_column_id is not None,
         )
 
     async def _resolve_column_uuid(
