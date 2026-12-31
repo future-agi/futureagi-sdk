@@ -63,7 +63,13 @@ describe("runExperiment rows and gates", () => {
   test.each([
     ["NaN", NaN],
     ["text", "0.2"],
-    ["an object without a score", { passed: true }],
+    ["N/A", "N/A"],
+    ["running", "running"],
+    ["null", null],
+    ["an object without a score", { reason: "the judge did not answer" }],
+    ["an object without a verdict", { passed: null }],
+    ["a verdict that is none", { passed: "N/A" }],
+    ["a score that is none, with a verdict", { score: NaN, passed: true }],
     ["nothing", undefined],
   ])("an evaluator that returns %s is an evaluator error, not a row left out of the mean", async (_name, result) => {
     const params: RunExperimentParams<number> = {
@@ -75,6 +81,22 @@ describe("runExperiment rows and gates", () => {
     const res = await runExperiment(params);
     expect(res.summary).toMatchObject({ evaluatorErrorRows: 1, meanScore: 1, passed: false });
     expect(res.rows[1]!.evaluatorErrors!.judge).toContain("no finite score");
+  });
+
+  test.each<[unknown, unknown]>([
+    ["Passed", { score: 1, passed: true }],
+    [" pass ", { score: 1, passed: true }],
+    ["Failed", { score: 0, passed: false }],
+    ["FAIL", { score: 0, passed: false }],
+    [{ passed: "Failed", reason: "r" }, { score: 0, passed: false, reason: "r" }],
+    [{ passed: true }, { score: 1, passed: true }],
+    [{ score: 0.7, passed: "Passed" }, { score: 0.7, passed: true }],
+    [{ score: 0.7, passed: "running" }, { score: 0.7 }],
+    [{ score: "Failed" }, { score: 0, passed: false }],
+  ])("the words of the platform are a verdict: %j", async (result, score) => {
+    const res = await runExperiment({ dataset: [{}], task: () => 1, evaluators: { judge: () => result as number }, failUnder: 0.5 });
+    expect(JSON.parse(JSON.stringify(res.rows[0]!.scores.judge))).toEqual(score);
+    expect(res.summary).toMatchObject({ evaluatorErrorRows: 0, passed: (score as { score: number }).score >= 0.5 });
   });
 
   test.each(["concurrency", "failUnder", "maxErrorRate"])("%s that is not a number is refused before any task", async (name) => {

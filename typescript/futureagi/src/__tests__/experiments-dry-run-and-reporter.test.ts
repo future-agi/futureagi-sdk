@@ -453,21 +453,55 @@ describe("TypeScript experiment test reporters (Vitest & Jest)", () => {
       return { ...value, twice: [value, value], self: Object.assign(value, { value }) };
     };
 
-    test("a recorded score that is not a number counts as 0, as in one process", async () => {
+    test("a recorded score without a result is null and not in the means, as in one process", async () => {
       const reporter = createVitestExperimentReporter();
-      const scores = { nan: NaN, infinite: Infinity, nothing: null, inside: { score: NaN, reason: "r" }, good: 0.5 };
+      const scores = {
+        nan: NaN, infinite: Infinity, nothing: null, inside: { score: NaN, reason: "r" }, good: 0.5,
+        silent: { passed: null, reason: "the judge did not answer" }, running: { status: "running" }, skipped: "N/A",
+        failed: "Failed", verdict: { passed: "Failed" }, passed: { passed: true }, unsure: { score: 0.5, passed: "N/A" },
+      };
       recordElsewhere("t", () => ({ scores }));
       reporter.onTestCaseResult({ id: "x", name: "t" });
       const [elsewhere] = (await reporter.onTestRunEnd()).results;
       const here = new ExperimentTestReporter().record({ testId: "t", scores: scores as never });
       expect(elsewhere.scores).toEqual(here.scores);
       expect(elsewhere.scores).toEqual({
-        nan: { score: 0 },
-        infinite: { score: 0 },
-        nothing: { score: 0 },
-        inside: { score: 0, reason: "r" },
+        nan: { score: null },
+        infinite: { score: null },
+        nothing: { score: null },
+        inside: { score: null, reason: "r" },
         good: { score: 0.5 },
+        silent: { score: null, reason: "the judge did not answer" },
+        running: { score: null },
+        skipped: { score: null },
+        failed: { score: 0, passed: false },
+        verdict: { score: 0, passed: false },
+        passed: { score: 1, passed: true },
+        unsure: { score: 0.5 },
       });
+      const { summary } = reporter.getReport();
+      expect(summary.meanScore).toBeCloseTo((0.5 + 0 + 0 + 1 + 0.5) / 5);
+      expect(summary.perEvaluator).toMatchObject({ nothing: { meanScore: null, count: 0 }, failed: { meanScore: 0, count: 1 } });
+    });
+
+    test("a test without a result counts neither as passed nor as failed", async () => {
+      const vitest = createVitestExperimentReporter();
+      const states = ["passed", "pass", "Failed", "fail", undefined, "run", "running", "queued", "pending", "skipped"];
+      states.forEach((state, i) => vitest.onTestCaseResult({ id: `t${i}`, name: `t${i}`, result: () => ({ state }) }));
+      vitest.onTestCaseResult({ id: "none", name: "none" });
+      expect((await vitest.onTestRunEnd()).summary).toMatchObject({ total: 11, passed: 2, failed: 2, skipped: 7, errorRate: 2 / 11 });
+
+      const reporter = new ExperimentTestReporter();
+      const statusOf = (status: unknown) => reporter.record({ testId: "t", status: status as never }).status;
+      expect(["Passed", "N/A", "running", null, "Failed", "error", "broken"].map(statusOf)).toEqual([
+        "passed", "skipped", "skipped", "skipped", "failed", "error", "failed",
+      ]);
+      // Without a status the test was recorded because it ran.
+      expect(statusOf(undefined)).toBe("passed");
+
+      const jestReporter = createJestExperimentReporter({});
+      jestReporter.onTestResult({}, { testFilePath: "a.test.ts", testResults: [{ fullName: "a", title: "a", status: undefined as never }] });
+      expect((await jestReporter.onRunComplete()).summary).toMatchObject({ passed: 0, failed: 0, skipped: 1 });
     });
 
     test("BigInt and circular values are written as text", async () => {
