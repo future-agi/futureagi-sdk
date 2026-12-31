@@ -1478,6 +1478,41 @@ def test_a_run_that_failed_for_some_rows_gives_the_others(listed, table, is_asyn
     assert (summary.pass_rate, summary.per_eval["is_json"]["average_score"]) == (1.0, 0.8)
 
 
+# The table of docs/evaluations.md: the cell, its status, and then the verdict, the score and what it counts as.
+CELLS = {
+    "passed": ("Passed", "pass", True, 1.0, "passed"),
+    "failed": ("Failed", "pass", False, 0.0, "failed"),
+    "a score that passes": ("0.8", "pass", True, 0.8, "passed"),
+    "a score that fails": ("0.2", "pass", False, 0.2, "failed"),
+    "skipped": ("N/A", "pass", None, None, "skipped"),
+    "broken": ("error", "error", None, None, "no_result"),
+    "stopped": ("Evaluation stopped by user", "error", None, None, "no_result"),
+    "stopped, with an old value": ("Passed", "error", None, None, "no_result"),
+    "running, with an old value": ("Passed", "running", None, None, "no_result"),
+    "empty": ("", "pass", None, None, "no_result"),
+    "not there": (None, None, None, None, "no_result"),
+    "a count": ("7", "pass", None, None, "no_result"),
+}
+
+
+@pytest.mark.parametrize("case", list(CELLS))
+def test_what_a_cell_counts_as(case, capsys) -> None:
+    value, status, passed, score, counts_as = CELLS[case]
+    cell = {} if status is None else {"col-json": {"cell_value": value, "status": status}}
+    rows = [{"row_id": "r", **cell}, {"row_id": "good", "col-json": {"cell_value": "Passed", "status": "pass"}}]
+    code, out, _ = _command(rows, "--json", "--fail-under", "0.6", capsys=capsys)
+    payload = json.loads(out)
+    row, summary = payload["rows"][0], payload["summary"]
+    assert (row["passed"]["is_json"], row["scores"]["is_json"]) == (passed, score)
+    assert (row["errors"]["is_json"] is not None) == (counts_as == "no_result")
+    expected = {key: int(key == counts_as) + int(key == "passed") for key in ("passed", "failed", "no_result", "skipped")}
+    for counts in (summary, summary["per_eval"]["is_json"]):
+        assert {key: counts[key] for key in expected} == expected
+        assert counts["pass_rate"] == (0.5 if counts_as == "failed" else 1.0)
+    assert payload["status"] == ("partial" if counts_as == "no_result" else "completed")
+    assert code == (0 if counts_as in ("passed", "skipped") else 1)
+
+
 def test_a_row_with_one_evaluation_without_a_result_makes_the_run_partial(capsys) -> None:
     rows = [{"row_id": "r", "col-json": {"cell_value": "Passed", "status": "pass"}, "col-rel": {"cell_value": "0.9", "status": "running"}}]
     payload = json.loads(_command(rows, "--eval", "relevance", "--json", capsys=capsys)[1])

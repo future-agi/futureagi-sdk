@@ -60,6 +60,18 @@ A run of `client.evals.run` that fails, or does not end in time, has no rows. `e
 
 When an evaluation broke or was stopped for some rows, `status` is `partial`. The result has all rows, and `error` names those without a result. Such a row has not passed and has not failed: `passed` and the score are `None` (`null` in TypeScript).
 
+| Cell of the evaluation on the platform | `passed` | Score | Counts as |
+|---|---|---|---|
+| `Passed`, or a score from the pass threshold on | `True` | 1, or the score | `passed` |
+| `Failed`, or a score below the pass threshold | `False` | 0, or the score | `failed` |
+| `N/A`: the evaluator skipped the row | `None` | `None` | `skipped` |
+| Broken or stopped, also with the value of an earlier run | `None` | `None`, with a text in `errors` | `no_result` |
+| Still running, also with the value of an earlier run | `None` | `None`, with a text in `errors` | `no_result` |
+| Empty or not there | `None` | `None`, with a text in `errors` | `no_result` |
+| A number outside 0 to 1, or another text | `None` | `None`, with a text in `errors`; `results` has the value | `no_result` |
+
+A row with several evaluations failed when one of them failed. Else it has no result when one of them has none.
+
 | In the summary | Rows |
 |---|---|
 | `passed` | Passed every evaluation that judged them |
