@@ -207,15 +207,15 @@ const isUsedMapping = (inputs: EvalInputs, mapping: Record<string, string>): boo
   Object.keys(mapping).some(key => inputs.anyName || inputs.names.includes(key));
 
 /**
- * The inputs that still need a column: all of them without a mapping, else those it may not leave out. When the code can
- * have got inputs after the mapping was saved (`isKept`), also those without a default or with None. Those in `given`
- * have a value already.
+ * The inputs that still need a column: all of them without a mapping, else those it may not leave out. In a mapping that is
+ * saved with the evaluation (`isKept`), an input without a default can only be missing when it is new. One with the default
+ * None can be left out on purpose, so it takes no column. Those in `given` have a value already.
  */
 function openInputs(inputs: EvalInputs, mapping: Record<string, string>, given: ReadonlySet<string>, isKept: boolean): string[] {
   const isMapped = isUsedMapping(inputs, mapping);
-  const mayBeNew = (key: string) => isKept && !inputs.optional.has(key) && !inputs.mayBeNone?.has(key) && !inputs.withDefault?.has(key);
+  const isNew = (key: string) => isKept && inputs.unsure.has(key) && !inputs.mayBeNone?.has(key);
   return inputs.names.filter(key =>
-    !Object.hasOwn(mapping, key) && !given.has(key) && (inputs.required.has(key) || !isMapped || mayBeNew(key)));
+    !Object.hasOwn(mapping, key) && !given.has(key) && (inputs.required.has(key) || !isMapped || isNew(key)));
 }
 
 /**
@@ -587,8 +587,17 @@ export async function runDatasetEvals(
       const read = template.owner === "system" ? { ...inputs, settings: new Map() } : inputs;
       // The row comes as `row_context`, so it is of no use to code that reads only other names.
       const canUseRow = (!code && declaredInputs(template)) || inputs.readsRow || (inputs.anyName && !inputs.areOthersKnown && !inputs.otherNames?.length);
+      const values = valuesOf(settings);
+      const isOpen = [...inputs.names, ...(inputs.otherNames ?? [])].some(key => !Object.hasOwn(mapping, key) && !values.has(key));
+      const known = isOpen ? await columns() : [];
+      const columnMapping = (keys: readonly string[]) => {
+        const added = keys.filter(key => columnIds(known, key).length === 1);
+        if (!added.length) return undefined;
+        const names = Object.entries(mapping).map(([key, id]) => [key, known.find(col => col?.id === id)?.name ?? id]);
+        return { added, full: Object.fromEntries([...names, ...added.map(key => [key, key])]) };
+      };
       const notes = valueWarnings(name, read, {
-        mapping, params: isRecord(settings.params) ? settings.params : {}, asked, given: valuesOf(settings), defaults, isStoredDefault,
+        columnMapping, mapping, params: isRecord(settings.params) ? settings.params : {}, asked, given: values, defaults, isStoredDefault,
         // A built-in evaluator does not get new inputs, so what a kept mapping leaves out was meant.
         isMappedByCall: chosen !== undefined || (template.owner === "system" && Object.keys(mapping).length > 0), isRowGiven: !needsValues && Boolean(canUseRow), areDefaultsFilled: !metric || edited, isOwnCode: code !== undefined,
       });

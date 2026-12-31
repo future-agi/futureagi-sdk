@@ -621,17 +621,33 @@ describe("evals.run", () => {
 
       test.each([
         ["python", python("output, expected, gold")],
-        ["python", python("output, expected, gold=None")],
-        ["python", python("output, expected, gold: Optional[str] = None")],
         ["javascript", javascript("output, expected, gold")],
-        ["javascript", javascript("output, expected, gold = null")],
-      ])("takes the column with its name, with a warning: %s %j", async (language, code) => {
+      ])("without a default takes the column with its name, with a warning: %s %j", async (language, code) => {
         const { run } = server(code, { language, columns, attached: { mapping } });
         expect(await run()).toEqual({ mapping: { ...mapping, gold: "gold-id" } });
         expect(warnings()).toEqual([expect.stringContaining("The mapping of 'quality' had nothing for 'gold', so the columns with these names are used")]);
         // With another call that says it, nothing is guessed.
         warn.mockClear();
         expect(await server(code, { language, columns, attached: { mapping: { ...mapping, gold: "gold-id" } } }).run()).toBeUndefined();
+        expect(warnings()).toEqual([]);
+      });
+
+      test.each([
+        ["python", python("output, expected, gold=None")],
+        ["python", python("output, expected, gold: Optional[str] = None")],
+        ["javascript", javascript("output, expected, gold = null")],
+      ])("with the default None changes nothing, since an earlier mapping may leave it out on purpose: %s %j", async (language, code) => {
+        const advice = "Eval template 'quality' runs without a value for 'gold'. The dataset has a column 'gold': to use it, " +
+          'pass mapping: { output: "output", expected: "expected", gold: "gold" }.';
+        const { run } = server(code, { language, columns, attached: { mapping } });
+        expect(await run()).toBeUndefined();
+        expect(await run({ config: { run_config: { pass_threshold: 0.9 } } })).toEqual({ mapping, run_config: { pass_threshold: 0.9 } });
+        expect(warnings()).toEqual([advice, advice]);
+        warn.mockClear();
+        const full = { ...mapping, gold: "gold-id" };
+        expect(await run({ mapping: { output: "output", expected: "expected", gold: "gold" } })).toEqual({ mapping: full });
+        // A first call takes the column.
+        expect(await server(code, { language, columns }).run()).toEqual({ mapping: full });
         expect(warnings()).toEqual([]);
       });
 
@@ -1092,7 +1108,8 @@ def evaluate(input: Any, output: Any, expected: Any, context: dict, **kwargs):
     for (const columns of [["output"], ["output", "expected"]]) {
       expect(await server(code, { language, columns, attached: { mapping } }).run()).toBeUndefined();
     }
-    expect(warnings()).toEqual(Array(5).fill(expect.stringContaining("runs without a value for 'expected'. Add")));
+    const says = (text: string) => expect.stringContaining(`runs without a value for 'expected'. ${text}`);
+    expect(warnings()).toEqual([...Array(4).fill(says("Add")), says('The dataset has a column \'expected\': to use it, pass mapping: { output: "output", expected: "expected" }.')]);
     // The columns are taken when they are there.
     const columns = ["input", "output", "expected"];
     expect(await server(code, { language, columns }).run()).toEqual({ mapping: { input: "input-id", output: "output-id", expected: "expected-id" } });

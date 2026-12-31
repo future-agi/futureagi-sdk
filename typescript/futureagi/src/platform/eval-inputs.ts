@@ -489,8 +489,8 @@ export const settingsWithSource = (name: string, taken: string[], kept: string[]
 
 const TAKES_ROW = "The function must take row_context or **kwargs.";
 
-export const rowInputs = (name: string, keys: readonly string[]): string =>
-  (keys.length ? `${doubtfulInputs(name, keys)} Its code reads the row too, which` : `The code of eval template '${name}' reads the row, which`) +
+const rowInputs = (name: string, keys: readonly string[], run: InputValues): string =>
+  (keys.length ? `${doubtfulInputs(name, keys, run)} Its code reads the row too, which` : `The code of eval template '${name}' reads the row, which`) +
   ` it gets only with config: { data_injection: { full_row: true } }. ${TAKES_ROW}`;
 
 export const notTaken = (name: string, keys: Iterable<string>): string =>
@@ -506,17 +506,20 @@ export const ownCodeReadsRow = (name: string): string =>
   `The code in config for '${name}' reads the row, which it gets only with config: { run_config: { data_injection: ` +
   `{ full_row: true } } }. ${TAKES_ROW}`;
 
-export const doubtfulInputs = (name: string, keys: Iterable<string>): string =>
-  `Eval template '${name}' runs without a value for ${quoted(keys)}. Add it to mapping if the score needs it.`;
+/** What to do about inputs without a value: the mapping to paste for those that are columns of the dataset. */
+function howToMap(keys: readonly string[], run: InputValues): string {
+  const found = run.columnMapping?.(keys);
+  const hasOthers = keys.length > (found?.added.length ?? 0);
+  return (found ? ` The dataset has a column ${quoted(found.added)}: to use it, pass mapping: ${written(found.full)}.` : "") +
+    (hasOthers ? ` Add ${found ? "the others" : "it"} to mapping if the score needs it.` : "");
+}
+
+const doubtfulInputs = (name: string, keys: readonly string[], run: InputValues): string =>
+  `Eval template '${name}' runs without a value for ${quoted(keys)}.${howToMap(keys, run)}`;
 
 export const newInputs = (name: string, keys: Iterable<string>): string =>
   `The mapping of '${name}' had nothing for ${quoted(keys)}, so the columns with these names are used and saved with it. ` +
   "Pass mapping to choose others.";
-
-const otherInputs = (name: string, keys: readonly string[], listed: readonly string[]): string =>
-  keys.length
-    ? `The code of eval template '${name}' may read ${quoted(keys)}, which has no value. Add it to mapping if the score needs it.`
-    : `The code of eval template '${name}' may read more than ${quoted(listed)}. Pass mapping with all that it needs.`;
 
 const settingsAsNone = (name: string, values: Record<string, unknown>, canPass: boolean): string =>
   `The code of eval template '${name}' runs with None for ${quoted(Object.keys(values))}, and not with the default in the code. ` +
@@ -554,6 +557,8 @@ export interface InputValues {
   isMappedByCall: boolean;
   isRowGiven: boolean;
   isOwnCode?: boolean;
+  /** Which of these names are columns of the dataset, and the mapping of today with them added. */
+  columnMapping?: (keys: readonly string[]) => { added: string[]; full: Record<string, string> } | undefined;
 }
 
 /** The values that a run gives the settings of the code. */
@@ -588,19 +593,21 @@ export function inputWarnings(name: string, inputs: EvalInputs, run: InputValues
       (inputs.isJavaScript || !inputs.withDefault?.has(key));
     const without = inputs.names.filter((key) => !hasValue(key) && !inputs.optional.has(key) && !isMeant(key));
     const lacksRow = inputs.readsRow && !ROW_NAMES.some(hasValue);
-    if (lacksRow && !run.isOwnCode) notes.push(rowInputs(name, without));
-    else if (without.length) notes.push(doubtfulInputs(name, without));
+    if (lacksRow && !run.isOwnCode) notes.push(rowInputs(name, without, run));
+    else if (without.length) notes.push(doubtfulInputs(name, without, run));
     if (lacksRow && run.isOwnCode) notes.push(ownCodeReadsRow(name));
 
     const isListed = (key: string) => inputs.names.includes(key) || inputs.settings.has(key) || NOT_INPUTS.has(key);
     const others = (inputs.otherNames ?? []).filter((key) => !hasValue(key) && !isListed(key));
     if (others.length) {
-      notes.push(otherInputs(name, others, []));
+      notes.push(`The code of eval template '${name}' may read ${quoted(others)}, which has no value.${howToMap(others, run)}`);
     } else if (inputs.anyName && !inputs.areOthersKnown && !run.isMappedByCall) {
       const all = [...Object.keys(mapping), ...given];
       if (!inputs.names.length) {
         if (!all.length) notes.push(unknownInputs(name));
-      } else if (all.every(isListed)) notes.push(otherInputs(name, [], inputs.names));
+      } else if (all.every(isListed)) {
+        notes.push(`The code of eval template '${name}' may read more than ${quoted(inputs.names)}. Pass mapping with all that it needs.`);
+      }
     }
   }
   return notes;
