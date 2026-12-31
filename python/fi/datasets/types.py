@@ -323,6 +323,7 @@ _EMPTY_IS_MISSING = frozenset(
 )
 
 _INT64 = range(-(2**63), 2**63)  # pandas reads no larger integer back from a JSON file
+_PLAIN_INTEGER = re.compile(r"0|-?[1-9][0-9]{0,19}")  # no plus sign and no zero in front
 _CODE = re.compile(r"\+\d+$|[+-]?0\d")  # +1415 and 02134 are codes: a number drops their start
 _DATE = re.compile(r"\d{4}[-/]\d{1,2}[-/]\d{1,2}|(\d{1,2})[-/](\d{1,2})[-/]\d{4}")
 _DATE_WORDS = frozenset({"t", "z", "utc", "gmt", "am", "pm"})
@@ -348,6 +349,17 @@ def _is_number(text: str) -> bool:
     if not math.isfinite(number):
         return stored.is_infinite()
     return abs(stored) < 2**53 or stored in (_decimal.Decimal(repr(number)), _decimal.Decimal(number))
+
+
+def _exact_integers(values: List[Any]) -> Optional[Tuple[str, List[int]]]:
+    """The dtype that pandas has for a column of only integers, and the integers. ``None`` for any other column."""
+    texts = [str(value).strip() for value in values]
+    if not texts or not all(map(_PLAIN_INTEGER.fullmatch, texts)):
+        return None
+    numbers = [int(text) for text in texts]
+    if min(numbers) in _INT64 and max(numbers) in _INT64:
+        return "int64", numbers
+    return ("uint64", numbers) if min(numbers) >= 0 and max(numbers) < 2**64 else None
 
 
 def _exact_float(text: str) -> float:

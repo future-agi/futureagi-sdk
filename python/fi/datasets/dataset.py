@@ -29,6 +29,7 @@ from fi.datasets.types import (
     _EMPTY_IS_MISSING,
     _INT64,
     _date_note,
+    _exact_integers,
     _has_several_zones,
     _in_utc,
     _is_number,
@@ -1299,6 +1300,12 @@ class Dataset(APIKeyAuth):
 
         for column_name, values in text_cells.items():
             if column_name not in frame.columns or len(values) != len(frame):
+                continue
+            exact = _exact_integers(values) if frame[column_name].dtype.kind in "iuf" else None
+            if exact:
+                # read_csv has these numbers too. read_json rounds hashes of 64 bits, and long ids with pandas 2.
+                if exact != (frame[column_name].dtype, frame[column_name].tolist()):
+                    frame[column_name] = pd.Series(exact[1], index=frame.index, dtype=exact[0])
                 continue
             missing = frame[column_name].isna() | pd.isna(pd.Series(values, index=frame.index, dtype=object))
             # read_csv has '' for a missing cell below an integer of more than 64 bits.

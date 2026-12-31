@@ -284,6 +284,32 @@ def test_pandas_download_keeps_integers_as_the_server_has_them(monkeypatch, work
     assert frame["big"].isna().tolist() == [False, True]
 
 
+@pytest.mark.parametrize("kwargs", [{}, {"format": "csv"}, {"format": "json"}, {"format": "jsonl"}], ids=str)
+@pytest.mark.parametrize("data_type", ["integer", "text"])
+@pytest.mark.parametrize("pages", [1, 2])
+def test_hashes_of_64_bits_load_as_unsigned_integers(monkeypatch, workdir, data_type, pages, kwargs):  # noqa: F811
+    """As in 0.9.0, whose JSON way rounded them."""
+
+    def load(*cells):
+        parts = [list(cells)] if pages == 1 else [list(cells[:1]), list(cells[1:])]
+        tables = [{**_table(data_type, part), "metadata": {"total_pages": pages}} for part in parts]
+        return _answer(monkeypatch, _dataset(ID_A, "a"), *tables).download(load_to_pandas=True, **kwargs)["value"]
+
+    for cells in (["12345678901234567890", "42", "9876543210987654321"], ["0", "18446744073709551615"], ["7", "9223372036854775808"]):
+        column = load(*cells)
+        assert column.dtype == "uint64" and column.tolist() == [int(cell) for cell in cells]
+        assert column[column == int(cells[1])].index.tolist() == [1]
+    # The JSON reader of pandas 2 rounds these too.
+    for cells in (["9223372036854775807", "42"], ["1234567890123456789", "-9223372036854775808"]):
+        column = load(*cells)
+        assert column.dtype == "int64" and column.tolist() == [int(cell) for cell in cells]
+    # The whole column is text when a number cannot hold one of the cells, or pandas has no unsigned column for them.
+    for other in ("-1", "042", "+42", "-0", "abc", "18446744073709551617"):
+        assert load("12345678901234567890", other).tolist() == ["12345678901234567890", other]
+    column = load("12345678901234567890", "", "42")
+    assert column.tolist()[::2] == ["12345678901234567890", "42"] and (pd.isna(column[1]) or column[1] == "")
+
+
 @pytest.mark.parametrize("other", ["hello", "5"])
 @pytest.mark.parametrize("kwargs", [{}, {"format": "csv"}, {"format": "json"}], ids=str)
 @pytest.mark.parametrize("data_type", [DataTypeChoices.TEXT, DataTypeChoices.OTHERS])
