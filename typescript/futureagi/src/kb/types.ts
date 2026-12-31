@@ -5,7 +5,9 @@ export enum StatusType {
     PROCESSING = "Processing",
     COMPLETED = "Completed",
     PARTIAL_COMPLETED = "PartialCompleted",
-    FAILED = "Failed"
+    FAILED = "Failed",
+    /** The server did not report a status. */
+    UNKNOWN = "Unknown"
 }
 
 /**

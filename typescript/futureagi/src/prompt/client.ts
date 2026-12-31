@@ -467,7 +467,7 @@ async function lookupTemplateByName(
  */
 export class Prompt extends APIKeyAuth {
   public template?: PromptTemplate;
-  private _pendingLabel?: string;
+  private _pendingLabels = new Set<string>();
 
   // ---------- Static helpers ----------
 
@@ -902,23 +902,33 @@ export class Prompt extends APIKeyAuth {
       SimpleJsonResponseHandler,
     );
 
-    // If a label was queued during draft, assign it now post-commit
-    const labelToAssign = label || this._pendingLabel;
-    let labelFailure: PromptLabelAssignmentFailed | undefined;
-    if (labelToAssign && this.template?.id && this.template.version) {
+    // Assign the labels queued during the draft, and the one given here, now that there is a committed version
+    const labelsToAssign = new Set(this._pendingLabels);
+    if (label) labelsToAssign.add(label);
+    this._pendingLabels.clear();
+    const failures: Array<{ label: string; cause: Error }> = [];
+    for (const labelToAssign of labelsToAssign) {
       try {
         await this.labels().assign(labelToAssign);
       } catch (err: any) {
         // eslint-disable-next-line no-console
         console.error(`Failed to assign label '${labelToAssign}' after commit: ${err.message}`);
-        labelFailure = new PromptLabelAssignmentFailed(labelToAssign, this.template.version, err);
-      } finally {
-        this._pendingLabel = undefined;
+        failures.push({ label: labelToAssign, cause: err });
       }
     }
 
-    // The commit went through; do not report plain success while the label is missing.
-    if (labelFailure) throw labelFailure;
+    // The commit went through; do not report plain success while a label is missing.
+    if (failures.length > 0) {
+      const [first, ...others] = failures;
+      throw new PromptLabelAssignmentFailed(
+        first.label,
+        this.template.version,
+        first.cause,
+        false,
+        undefined,
+        others.map((failure) => failure.label),
+      );
+    }
     return true;
   }
 
@@ -958,10 +968,18 @@ export class Prompt extends APIKeyAuth {
         labelFailure.cause,
         false,
         draftError as Error,
+        labelFailure.labels.slice(1),
       );
     }
     if (labelFailure) {
-      throw new PromptLabelAssignmentFailed(labelFailure.label, labelFailure.version, labelFailure.cause, true);
+      throw new PromptLabelAssignmentFailed(
+        labelFailure.label,
+        labelFailure.version,
+        labelFailure.cause,
+        true,
+        undefined,
+        labelFailure.labels.slice(1),
+      );
     }
     return this;
   }
@@ -1085,9 +1103,10 @@ export class Prompt extends APIKeyAuth {
     }
 
     const substitute = (text: string): string =>
-      text.replace(/\{\{\s*(\w+)\s*\}\}/g, (_m, name: string) =>
-        Object.prototype.hasOwnProperty.call(variables, name) ? String((variables as any)[name]) : `{{${name}}}`,
-      );
+      text.replace(/\{\{([^{}]+)\}\}/g, (written, inner: string) => {
+        const name = inner.trim();
+        return Object.prototype.hasOwnProperty.call(variables, name) ? String((variables as any)[name]) : written;
+      });
 
     const isPlainTextBlock = (part: any): boolean => {
       if (!part || typeof part !== 'object' || Array.isArray(part)) return false;

@@ -10,6 +10,7 @@ import {
     KnowledgeBaseOptions,
     CONTENT_TYPE_MAP,
     SUPPORTED_FILE_TYPES,
+    StatusType,
     SupportedFileType
 } from './types';
 import {
@@ -188,6 +189,25 @@ export class KnowledgeBase extends APIKeyAuth {
     }
 
     /**
+     * How far indexing of the current Knowledge Base has come, as the server reports it now (see `StatusType`); also
+     * kept in `kb.status`. Files are searchable once it is `Completed`.
+     */
+    async getStatus(): Promise<string> {
+        // After createKb the Knowledge Base is there although the constructor did not find its name.
+        if (!this.kb?.id) await this.ready;
+        if (!this.kb?.id) {
+            throw new SDKException('No Knowledge Base is open; use KnowledgeBase.open(name) or createKb first.');
+        }
+        const { status } = await this.request({
+            method: HttpMethod.POST,
+            url: `${this.baseUrl}/${Routes.knowledge_base_files}`,
+            json: { kb_id: this.kb.id, page_number: 0, page_size: 1 }
+        }, KBResponseHandler) as { status?: string };
+        this.kb.status = status || StatusType.UNKNOWN;
+        return this.kb.status;
+    }
+
+    /**
      * Update name of Knowledge Base and/or add files to it
      */
     async updateKb({
@@ -353,7 +373,7 @@ export class KnowledgeBase extends APIKeyAuth {
     } = {}): Promise<KnowledgeBase> {
         if (kbNames || kbIds) {
             await this.ready.catch(() => {});
-        } else {
+        } else if (!this.kb?.id) {
             await this.ready;
         }
         try {

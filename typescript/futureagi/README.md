@@ -203,7 +203,7 @@ console.log(await client.prompts.runStatus(id, { template_version: version }));
 ### 3. Build a knowledge base
 
 Use the platform client for file uploads. Supply an existing file in
-one of the supported formats: PDF, DOCX, TXT or RTF (not Markdown). For this
+one of the supported formats: PDF, DOCX, TXT, RTF or Markdown. For this
 example, create `notes.txt` in your project directory with the text you want to
 upload; paths are relative to the directory where you run the command.
 
@@ -235,8 +235,8 @@ import {
 Constants and error classes are exported both as flat named exports at the
 package root and under the `constants` and `errors` namespaces.
 
-See the full **TypeDoc API reference** at  
-<https://futureagi.com/docs/sdk/typescript>.
+See the [SDK reference](https://github.com/future-agi/futureagi-sdk/tree/main/docs/sdk-reference) for every
+operation of the platform client.
 
 ## Keys over plain http
 

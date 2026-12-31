@@ -113,11 +113,11 @@ export class PromptLabels {
   async assign(name: string, version?: string): Promise<Record<string, any>> {
     // Prevent assignment to drafts
     if (!version && (await (this.prompt as any)._currentVersionIsDraft?.())) {
-      (this.prompt as any)._pendingLabel = name;
+      (this.prompt as any)._pendingLabels.add(name);
       return { detail: 'Label will be assigned after commit', queued: true } as any;
     }
     if (version && version === this.prompt.template?.version && (await (this.prompt as any)._currentVersionIsDraft?.())) {
-      (this.prompt as any)._pendingLabel = name;
+      (this.prompt as any)._pendingLabels.add(name);
       return { detail: 'Label will be assigned after commit', queued: true } as any;
     }
 
