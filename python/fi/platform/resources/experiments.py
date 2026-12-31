@@ -2005,7 +2005,7 @@ class Experiments(ExperimentsResource):
         rows on the platform, pass ``evaluators=[metric_id]`` and call
         `evaluate_external_run` with the ``run_id`` of the result.
         """
-        dataset_id =_normalize_uuid_identifier(dataset_id)
+        dataset_id = _normalize_uuid_identifier(dataset_id)
         experiment_id = _normalize_uuid_identifier(experiment_id)
         run_id = _normalize_uuid_identifier(run_id)
         dataset_version_id = _normalize_uuid_identifier(dataset_version_id)

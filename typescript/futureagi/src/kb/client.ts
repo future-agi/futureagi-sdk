@@ -400,18 +400,20 @@ export class KnowledgeBase extends APIKeyAuth {
      * Delete Knowledge Bases by their exact names or their IDs.
      *
      * Only `deleteKb()`, without an argument, deletes the open Knowledge Base. An argument without a name or an ID,
-     * such as `{}`, `{ kbIds: [] }` or `{ kbIds: undefined }`, is an error, and nothing is deleted.
+     * such as `{}`, `{ kbIds: [] }`, or a variable that is `undefined` or `null`, is an error, and nothing is deleted.
      */
     async deleteKb(target?: {
         kbNames?: string | string[];
         kbIds?: string | string[];
     }): Promise<KnowledgeBase> {
+        // deleteKb(undefined) is a call with an argument: a variable without a value must not delete the open one
+        const hasArgument = arguments.length > 0;
         const names = deleteTargets(target?.kbNames);
         const ids = deleteTargets(target?.kbIds);
-        if (target !== undefined && !names.length && !ids.length) {
+        if (hasArgument && !names.length && !ids.length) {
             throw new SDKException(NO_DELETE_TARGET);
         }
-        if (target !== undefined) {
+        if (hasArgument) {
             await this.ready.catch(() => {});
         } else if (!this.kb?.id) {
             await this.ready;
@@ -445,7 +447,7 @@ export class KnowledgeBase extends APIKeyAuth {
             resolvedIds.push(...ids);
 
             // The open Knowledge Base, only for a call without an argument
-            if (target === undefined && this.kb?.id) {
+            if (!hasArgument && this.kb?.id) {
                 resolvedIds.push(this.kb.id);
             }
 

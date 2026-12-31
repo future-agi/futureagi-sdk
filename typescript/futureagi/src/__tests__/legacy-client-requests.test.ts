@@ -479,7 +479,7 @@ describe('KnowledgeBase that holds an open Knowledge Base', () => {
     }
 
     test.each([
-        [{}], [null], [{ kbIds: undefined }], [{ kbNames: undefined }], [{ kbIds: null }], [{ kb_ids: ['other-id'] }],
+        [undefined], [null], [{}], [{ kbIds: undefined }], [{ kbNames: undefined }], [{ kbIds: null }], [{ kb_ids: ['other-id'] }],
         [{ kbIds: [] }], [{ kbIds: '' }], [{ kbIds: ' ' }], [{ kbIds: [''] }], [{ kbIds: [undefined] }], [{ kbIds: ['other-id', ''] }],
         [{ kbNames: [] }], [{ kbNames: '' }], [{ kbNames: [''] }], [{ kbNames: ['other', ' '] }], [{ kbIds: [], kbNames: [] }],
     ])('deleteKb(%j) names no Knowledge Base and sends nothing', async target => {
