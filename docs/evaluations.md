@@ -37,10 +37,9 @@ A check in CI must not pass because results are missing. This one counts a row w
 ```ts
 const { totalRows, passed, skipped } = result.summary;
 const rows = totalRows - skipped;
-if (rows === 0 || passed / rows < 0.9) {
-  console.error(result.error ?? `${passed} of ${rows} rows passed`);
-  process.exitCode = 1;
-}
+console.log(`${passed} of ${rows} rows passed`);
+if (result.error) console.error(result.error); // names the rows without a result
+if (rows === 0 || passed / rows < 0.9) process.exitCode = 1;
 ```
 
 ## Where a Value Comes From
