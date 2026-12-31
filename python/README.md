@@ -321,6 +321,8 @@ compiled = client.compile(customer_name="Bob", issue_type="refund")
 print(compiled)
 ```
 
+When the server already has a prompt with this name, `Prompt(template)` keeps the messages and model settings in your code and logs a warning; `client.open()` loads the server's prompt in their place. `Prompt(PromptTemplate(name="customer_support"))`, with only a name, loads it at once.
+
 **A/B Testing Example:**
 
 Install the optional provider client with `pip install openai`; the base

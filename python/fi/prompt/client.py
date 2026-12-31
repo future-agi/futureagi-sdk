@@ -831,6 +831,12 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         fi_base_url: Optional[str] = None,
         **kwargs,
     ):
+        """Work with ``template``. One without an ``id`` is looked up by its name.
+
+        When the server has that name, a template with messages or model settings of its own keeps them and takes
+        only the server's ``id`` and ``version``; ``open()`` loads the server's prompt in its place. A template
+        with only a name is replaced by the server's prompt at once.
+        """
         kwargs.setdefault("user_agent", handwritten_user_agent())
         super().__init__(
             fi_api_key=fi_api_key,
@@ -843,10 +849,22 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         self._pending_labels: Dict[str, List[str]] = {}
         self._resolved_label: Optional[str] = None
         self._last_generation_id: Optional[str] = None
+        # The caller's own template that took the id of a stored one; open() still has to load that one.
+        self._own_template: Optional[PromptTemplate] = None
 
         if template and not template.id:
             try:
-                self.template = self._fetch_template_by_name(template.name)
+                stored = self._fetch_template_by_name(template.name)
+                if template.messages or "model_configuration" in template.model_fields_set:
+                    # A copy, so that the caller can use the same template with other keys.
+                    self._own_template = template.model_copy(update={"id": stored.id, "version": stored.version})
+                    logger.warning(
+                        "The server already has the prompt '%s' (version %s). The messages and model settings of your "
+                        "template are kept; call open() to load the server's.",
+                        template.name,
+                        stored.version,
+                    )
+                self.template = self._own_template or stored
             except TemplateNotFound:
                 logger.warning(
                     "Template not found in the backend. Create a new template before running."
@@ -1479,7 +1497,7 @@ class Prompt(APIKeyAuth, LabelManagementMixin):
         has_explicit_lookup = any(
             v is not None for v in (label, version, environment, fallback_selector)
         ) or bool(fallback_chain)
-        if self.template.id and not has_explicit_lookup:
+        if self.template.id and not has_explicit_lookup and self.template is not self._own_template:
             return self
         name = self.template.name
         resolved_default = _may_use_default_version(

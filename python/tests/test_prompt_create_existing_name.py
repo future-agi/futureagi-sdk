@@ -24,7 +24,7 @@ from requests_futures.sessions import FuturesSession
 
 import fi.prompt.client as prompt_client
 from fi.api.auth import HttpClient
-from fi.prompt import Prompt, PromptTemplate
+from fi.prompt import ModelConfig, Prompt, PromptTemplate
 from fi.utils.errors import InvalidAuthError, SDKException, TemplateAlreadyExists
 from fi.utils.routes import Routes
 
@@ -212,6 +212,50 @@ def test_the_constructor_does_not_report_a_failed_lookup_as_not_found(server, mo
 
     assert any("InvalidAuthError" in warning for warning in warnings), warnings
     assert not any("not found" in warning.lower() for warning in warnings), warnings
+
+
+OWN = [{"role": "user", "content": "my text"}]
+OWN_MODEL = ModelConfig(model_name="gpt-4o", temperature=0.1)
+
+
+def _contents(prompt) -> list:
+    return [message["content"] if isinstance(message, dict) else message.content for message in prompt.template.messages]
+
+
+def test_the_text_in_the_code_is_kept_when_the_server_has_the_name(server, monkeypatch):
+    server.answers = {("GET", BY_NAME_PATH): NAME_FOUND, ("GET", LABEL_PATH): NAME_FOUND}
+    warnings: List[str] = []
+    monkeypatch.setattr(prompt_client.logger, "warning", lambda message, *args: warnings.append(message % args))
+    template = PromptTemplate(name=NAME, messages=OWN, model_configuration=OWN_MODEL)
+
+    prompt = Prompt(template, **KEYS)
+
+    assert _contents(prompt) == ["my text"]
+    assert prompt.template.model_configuration == OWN_MODEL
+    assert (str(prompt.template.id), prompt.template.version) == (EXISTING_ID, "v1")
+    assert len(warnings) == 1 and "open()" in warnings[0], warnings
+    assert (template.id, template.version) == (None, None)  # it can be used with other keys
+
+    # What the warning says: open() loads the stored prompt, and only once.
+    assert _contents(prompt.open()) == ["Hello"]
+    sent = len(server.received)
+    assert _contents(prompt.open()) == ["Hello"]
+    assert len(server.received) == sent
+
+
+def test_model_settings_without_messages_are_kept_too(server):
+    server.answers = {("GET", BY_NAME_PATH): NAME_FOUND}
+    prompt = Prompt(PromptTemplate(name=NAME, model_configuration=OWN_MODEL), **KEYS)
+    assert (prompt.template.model_configuration, prompt.template.messages) == (OWN_MODEL, [])
+    assert str(prompt.template.id) == EXISTING_ID
+
+
+def test_a_template_with_only_a_name_loads_the_stored_prompt(server):
+    server.answers = {("GET", BY_NAME_PATH): NAME_FOUND}
+    prompt = Prompt(PromptTemplate(name=NAME), **KEYS)
+    assert _contents(prompt) == ["Hello"]
+    assert prompt.open() is prompt
+    assert len(server.received) == 1
 
 
 def test_a_refused_plain_http_lookup_is_raised_by_create_and_no_create_is_tried(server):
