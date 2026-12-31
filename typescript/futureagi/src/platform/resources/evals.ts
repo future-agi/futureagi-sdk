@@ -21,6 +21,7 @@ import type { RequestOptions } from "../transport";
 import { EvalsResource, ProjectsResource, TracesResource } from "./base";
 import {
   declaredInputs, defaultSettings, evaluatorSettings, getsWholeRow, inputsWithValue, inputWarnings, quoted, settingsWithSource, settingWarnings,
+  spanContexts,
 } from "../eval-inputs";
 import { EvalRunError, type EvalRunParams, type EvalRunResult, runDatasetEvals, templateInputs } from "./dataset-evals";
 
@@ -199,7 +200,11 @@ function sameMapping(stored: unknown, wanted: Record<string, string>): boolean {
 /** Every runtime setting the caller gave has the same value in the stored config (the server may add defaults). */
 function sameConfig(stored: unknown, wanted: Record<string, unknown>): boolean {
   const have = isRecord(stored) ? stored : {};
-  return Object.entries(wanted).every(([key, value]) => JSON.stringify(have[key]) === JSON.stringify(value));
+  const isSame = (one: unknown, other: unknown) => JSON.stringify(one ?? null) === JSON.stringify(other ?? null);
+  const params = paramsOf(stored);
+  return Object.entries(wanted).every(([key, value]) =>
+    // The server adds the defaults of the other settings to params.
+    key === "params" && isRecord(value) ? Object.entries(value).every(([name, asked]) => isSame(params[name], asked)) : isSame(have[key], value));
 }
 
 /** The config `scoreTraces` reuses or creates; `config` and `model` are checked on reuse only when the caller gave them. */
@@ -212,6 +217,8 @@ interface ConfigWant {
   model?: string | null;
   /** The warnings about the settings of the evaluator, for the params `stored` in a config, or for a new config. */
   settingNotes?: (stored?: Record<string, unknown>) => string[];
+  /** The params that a new config has as null, so that the platform does not fill in an old default. */
+  nulls?: readonly string[];
 }
 
 const paramsOf = (config: unknown): Record<string, unknown> => (isRecord(config) && isRecord(config.params) ? config.params : {});
@@ -499,7 +506,7 @@ export class Evals extends EvalsResource {
     { evalTemplate: name, mapping, config }: ScoreTracesParams,
     templateId: string,
     options: RequestOptions | undefined,
-  ): Promise<Pick<ConfigWant, "mapping" | "settingNotes">> {
+  ): Promise<Pick<ConfigWant, "mapping" | "settingNotes" | "nulls">> {
     try {
       const template = (await this.templates.get(templateId, options)) ?? {};
       const inputs = await templateInputs(this._t, templateId, undefined, template, options);
@@ -511,14 +518,26 @@ export class Evals extends EvalsResource {
       const settingNotes = (stored?: Record<string, unknown>) =>
         template.owner === "system" ? [] : settingWarnings(name, inputs, {
           mapping: complete, params: stored ?? paramsOf(config), asked: paramsOf(config), defaults: evaluatorSettings(template),
-          areDefaultsFilled: !stored, isStoredDefault: () => true, isMappedByCall: mapping !== undefined,
+          areDefaultsFilled: !stored, isStoredDefault: () => true, isForSpans: true,
         });
-      if (getsWholeRow(template.config, config)) return { mapping: complete, settingNotes };
+      const defaults = evaluatorSettings(template);
+      const isCode = !declaredInputs(template) && template.owner !== "system";
+      // The platform fills in the default of a setting that is an input now. A null takes it away in a new config.
+      const nulls = isCode ? inputs.names.filter((key) => defaults.get(key) != null && !Object.hasOwn(paramsOf(config), key)) : [];
+      const run = {
+        given, isMappedByCall: mapping !== undefined, isRowGiven: getsWholeRow(template.config, config), isDeclared: declaredInputs(template) !== undefined,
+        isForSpans: true, spanContexts: spanContexts(template.config, config), canPass: (key: string) => isCode && (!defaults.size || defaults.has(key)),
+      };
+      const warnOfInputs = () => {
+        for (const note of inputWarnings(name, inputs, { ...run, mapping: complete })) console.warn(note);
+        return { mapping: complete, settingNotes, nulls };
+      };
+      if (run.isRowGiven) return warnOfInputs();
 
       const settings = defaultSettings(inputs, template, complete, config).filter(isInSpan);
       if (settings.length > 0) {
         const taken = settings.filter((key) => !mapping && inputs.settings.get(key)?.isText);
-        console.warn(settingsWithSource(name, taken, settings.filter((key) => !taken.includes(key)), "span field"));
+        console.warn(settingsWithSource(name, taken, settings.filter((key) => !taken.includes(key)), "span field", inputs));
         complete = { ...complete, ...defaultMapping(name, taken) };
       }
 
@@ -529,9 +548,7 @@ export class Evals extends EvalsResource {
           `eval template "${name}" needs a value for ${quoted(certain)}; add it to mapping, e.g. { ${JSON.stringify(certain[0])}: "output.value" }`,
         );
       }
-      const run = { mapping: complete, given, isMappedByCall: mapping !== undefined, isRowGiven: false };
-      for (const note of inputWarnings(name, { ...inputs, readsRow: false }, run)) console.warn(note);
-      return { mapping: complete, settingNotes };
+      return warnOfInputs();
     } catch (error) {
       if (!mapping || !(error instanceof APIError || error instanceof EvalRunError)) throw error;
       console.warn(`The mapping for '${name}' could not be checked: ${error.message}`);
@@ -569,9 +586,11 @@ export class Evals extends EvalsResource {
     options: RequestOptions | undefined,
   ): Promise<string> {
     let created: models.EvalsConfigsCreateResult;
+    const nulls = Object.fromEntries((want.nulls ?? []).map((key) => [key, null]));
+    const config = want.nulls?.length ? { ...want.config, params: { ...paramsOf(want.config), ...nulls } } : want.config ?? {};
     try {
       created = await this.configs.create(
-        { eval_template: want.templateId, project: want.projectId, name: want.name, mapping: want.mapping, config: want.config ?? {}, model: want.model ?? null },
+        { eval_template: want.templateId, project: want.projectId, name: want.name, mapping: want.mapping, config, model: want.model ?? null },
         options,
       );
     } catch (error) {

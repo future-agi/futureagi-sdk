@@ -117,6 +117,47 @@ function checkedConfig(config: unknown): Record<string, unknown> {
   return config;
 }
 
+/** Names that are often written in the wrong part of `config`, and the part that is read. */
+const PLACES: Record<string, readonly [part: string, name: string]> = {
+  threshold: ["run_config", "pass_threshold"], passThreshold: ["run_config", "pass_threshold"], pass_threshold: ["run_config", "pass_threshold"],
+  data_injection: ["run_config", "data_injection"], dataInjection: ["run_config", "data_injection"],
+  code: ["config", "code"], language: ["config", "language"], params: ["", "params"], mapping: ["", "mapping"], run_config: ["", "run_config"], runConfig: ["", "run_config"],
+};
+const READ: Record<string, readonly string[]> = {
+  "": ["mapping", "params", "run_config", "config", "pass_threshold", "data_injection"],
+  run_config: ["pass_threshold", "data_injection"],
+  config: ["code", "language", "code_language"],
+};
+
+/** A warning about names in `config` that nothing reads there, with the `config` that has them in the right place. */
+function misplacedConfig(name: string, config: Record<string, unknown>, current: Record<string, unknown>, inputs?: EvalInputs): string | undefined {
+  const found: string[] = [];
+  const right: Record<string, Record<string, unknown>> = {};
+  for (const part of ["", "run_config", "config"]) {
+    const given = part ? config[part] : config;
+    const stored = part ? current[part] : current;
+    if (!isRecord(given)) continue;
+    for (const [key, value] of Object.entries(given)) {
+      // What was read from the platform and sent back is no mistake.
+      if (READ[part].includes(key) || value == null || (isRecord(stored) && Object.hasOwn(stored, key))) continue;
+      const isValue = inputs?.settings.has(key) || inputs?.names.includes(key);
+      const place = isValue ? ["params", key] : Object.hasOwn(PLACES, key) ? PLACES[key] : undefined;
+      if (!place) continue;
+      found.push(["config", part, key].filter(Boolean).join("."));
+      if (place[0]) right[place[0]] = { ...right[place[0]], [place[1]]: value };
+      else if (isRecord(value)) right[place[1]] = { ...right[place[1]], ...value };
+    }
+  }
+  if (!found.length) return undefined;
+  const parts = Object.entries(right).map(([part, values]) => {
+    const { code, ...others } = values;
+    const rest = written(others);
+    return `${part}: ${part !== "config" || code === undefined ? rest : rest === "{}" ? "{ code }" : `{ code, ${rest.slice(2)}`}`;
+  });
+  return `Eval template '${name}' runs without ${quoted(found)}, which nothing reads there. ` +
+    (parts.length ? `The right place is config: { ${parts.join(", ")} }.` : "It must be an object.");
+}
+
 async function threshold(
   transport: Transport, metric: Metric, template: EvalTemplateDetailResponseResult,
   override?: number, options?: RequestOptions,
@@ -218,13 +259,28 @@ function openInputs(inputs: EvalInputs, mapping: Record<string, string>, given: 
     !Object.hasOwn(mapping, key) && !given.has(key) && (inputs.required.has(key) || !isMapped || isNew(key)));
 }
 
-/**
- * Maps the `open` inputs to columns of the same name, and refuses when one of `needed` stays without a value. The default
- * of those in `withNone` is None, so a mapping may leave them out. `canPass`: a value can be given in params.
- */
+/** `mapping` with the names of the columns, as a caller writes it. */
+const mappedNames = (columns: Columns, mapping: Record<string, string>): Record<string, string> =>
+  Object.fromEntries(Object.entries(mapping).map(([key, id]) => [key, columns.find(col => col?.id === id)?.name ?? id]));
+
+/** `gold = None`, or `gold = null` in JavaScript. */
+const isNoneByDefault = (inputs: EvalInputs, key: string): boolean =>
+  ![inputs.required, inputs.unsure, inputs.withDefault].some(set => set?.has(key));
+
+interface Ways {
+  /** Without a value for one of these the call is refused. */
+  needed: ReadonlySet<string>;
+  /** The default of these is None, so a mapping may leave them out. */
+  withNone: string[];
+  /** The platform takes a value for this input in params. */
+  canPass: (key: string) => boolean;
+  /** The evaluator can use the row that `data_injection` hands over. */
+  canUseRow: boolean;
+}
+
+/** Maps the `open` inputs to columns of the same name, and refuses when one of `needed` stays without a value. */
 function completeMapping(
-  name: string, columns: Columns, open: string[], mapping: Record<string, string>, needed: ReadonlySet<string>,
-  withNone: string[], canPass: boolean,
+  name: string, columns: Columns, open: string[], mapping: Record<string, string>, { needed, withNone, canPass, canUseRow }: Ways,
 ): Record<string, string> {
   const complete = { ...mapping };
   const missing: string[] = [];
@@ -239,8 +295,9 @@ function completeMapping(
     const params = written(Object.fromEntries(missing.map(key => [key, undefined])));
     throw new EvalRunError([
       `Eval template '${name}' needs a value for ${quoted(missing)}, and the dataset has no single column of that name.`,
-      `Pass mapping, for example { ${JSON.stringify(missing[0])}: "<column>" }, ${canPass ? `or a value for all rows, config: { params: ${params} }, ` : ""}` +
-        "or config: { data_injection: { full_row: true } } when it reads the whole row.",
+      `Pass mapping: ${written({ ...mappedNames(columns, complete), ...Object.fromEntries(missing.map(key => [key, "<column>"])) })}` +
+        `${missing.every(canPass) ? `, or a value for all rows, config: { params: ${params} }` : ""}` +
+        `${canUseRow ? ", or config: { run_config: { data_injection: { full_row: true } } } when it reads the whole row" : ""}.`,
       canLeaveOut.length && `A mapping that leaves out ${quoted(canLeaveOut)} runs with None, the default in the code.`,
       `Columns: ${quoted(names) || "none"}.`,
     ].filter(Boolean).join(" "));
@@ -323,7 +380,7 @@ function ownCodeMapping(name: string, call: OwnCodeCall): { mapping: Record<stri
   if (!missing.length && !Object.keys(wanted).length && !unused.length && !unknown.length && !blank.length) return { mapping, taken };
 
   const reasons = [
-    missing.length && `needs a ${settings.size ? "column" : "column or a value"} for ${quoted(missing)}`,
+    missing.length && `needs a ${settings.size && !missing.every(key => settings.has(key)) ? "column" : "column or a value"} for ${quoted(missing)}`,
     Object.keys(wanted).length && `needs a value for ${quoted(Object.keys(wanted))}, because the platform does not use the default in this code`,
     unused.length && `does not take ${quoted(unused)}: leave it out of params`,
   ].filter(Boolean);
@@ -344,9 +401,11 @@ function ownCodeMapping(name: string, call: OwnCodeCall): { mapping: Record<stri
   const noSettings = unknown.filter(key => !inputs.settings.has(key) && !unused.includes(key));
   // A cell reaches the code as text, so "false" would count as true.
   const areTexts = newSettings.every(key => inputs.settings.get(key)?.isText);
+  const withNone = missing.filter(key => isNoneByDefault(inputs, key));
   throw new EvalRunError([
     `The code in config for '${name}' ${reasons.join("; it ") || "cannot run with these params"}. Nothing was changed.`,
     lines.length && `Pass ${lines.join(", ")}.`,
+    withNone.length && `To run with its default, None, pass config: { config: { code }, params: ${written(Object.fromEntries(withNone.map(key => [key, null])))} }.`,
     newSettings.length && `${notPassed}${quoted(newSettings)}: make a new version of the evaluator with this code and repeat this call, ` +
       `${areTexts ? "map it to a column, " : ""}or write the value into the code.`,
     noSettings.length && `${notPassed}${quoted(noSettings)}: leave it out of params and map it to a column, or write the value into the code.`,
@@ -482,7 +541,7 @@ export async function runDatasetEvals(
     }
     // An attached evaluation keeps what this call does not name: its mapping, version and other settings.
     // A null in its params left out a setting that earlier code did not take. It says nothing about the code of this call.
-    const stored = isRecord(current.params) ? Object.fromEntries(Object.entries(current.params).filter(([, value]) => !code || value !== null)) : undefined;
+    let stored = isRecord(current.params) ? Object.fromEntries(Object.entries(current.params).filter(([, value]) => !code || value !== null)) : undefined;
     let settings = withSettings(stored ? { ...current, params: stored } : current, given);
     const language = code?.language || template.code_language;
     const inputs = code ? codeInputs(code.code, language) : await templateInputs(transport, id, metric?.pinned_version_id, template, options);
@@ -501,24 +560,39 @@ export async function runDatasetEvals(
     const kept = Object.fromEntries(Object.entries(attachedMapping).filter(([key]) => isTaken(key) && asked[key] == null));
     // The server stores the defaults of the evaluator in an evaluation, where they stay when a later version has others.
     const oldDefaults: ReadonlyMap<string, unknown>[] = [defaults];
-    const isOther = ([key, { value }]: [string, { value?: unknown }]) =>
+    const isOther = (key: string, value?: unknown) =>
       stored?.[key] != null && !Object.hasOwn(asked, key) && stored[key] !== value && stored[key] !== defaults.get(key);
-    if (template.owner !== "system" && (template.version_count ?? 0) > 1 && [...(inputs?.settings ?? [])].some(isOther)) {
+    // The inputs of code, which can have been settings in an earlier version of the evaluator.
+    const read = template.owner !== "system" && (code || !declaredInputs(template)) ? inputs : undefined;
+    if (read && (template.version_count ?? 0) > 1 && ([...read.settings].some(([key, { value }]) => isOther(key, value)) || read.names.some(key => isOther(key)))) {
       const versions = await savedVersions(transport, id, options);
       oldDefaults.push(...versions.map(version => evaluatorSettings({ config: version.config_snapshot })));
     }
     const isStoredDefault = (key: string, value: unknown) => oldDefaults.some(old => old.has(key) && old.get(key) === value);
+    // The platform keeps the default of a setting that is an input now, and fills it in. Nobody chose it, and a null takes it away.
+    const isFilledIn = (key: string) =>
+      !Object.hasOwn(asked, key) && (stored?.[key] != null ? isStoredDefault(key, stored[key]) : defaults.get(key) != null);
+    const notChosen = read?.names.filter(isFilledIn) ?? [];
+    if (notChosen.length) {
+      stored = stored && Object.fromEntries(Object.entries(stored).filter(([key]) => !notChosen.includes(key)));
+      const all = { ...(isRecord(settings.params) ? settings.params : {}), ...Object.fromEntries(notChosen.map(key => [key, null])) };
+      settings = { ...settings, params: Object.fromEntries(Object.entries(all).filter(([key]) => !notChosen.includes(key) || defaults.has(key))) };
+    }
     const chosen = requested == null ? undefined : resolveColumns(await columns(), requested);
     const notAccepted = Object.keys(chosen ?? {}).filter(key => !isTaken(key));
     if (notAccepted.length) console.warn(notTaken(name, notAccepted));
     let mapping = chosen ? Object.fromEntries(Object.entries(chosen).filter(([key]) => isTaken(key))) : kept;
     const needsValues = !getsWholeRow(template.config, { ...current, ...settings });
     const isCode = inputs !== undefined && !declaredInputs(template) && inputs.names.length + inputs.settings.size > 0;
+    // Code that reads `context["row"]` finds every mapped name there.
     const isListed = (key: string) =>
-      !isCode || inputs.names.includes(key) || inputs.settings.has(key) || NOT_INPUTS.has(key) || inputs.otherNames?.includes(key) === true;
+      !isCode || inputs.names.includes(key) || inputs.settings.has(key) || NOT_INPUTS.has(key) ||
+      [...(inputs.otherNames ?? []), ...(inputs.rowKeys ?? [])].includes(key) || inputs.rowKeys?.length === 0;
     // A null of this call says that an input is left out on purpose. The code of an input without a default expects a value.
     const meant = isCode && template.owner !== "system" ? Object.keys(asked).filter(key => asked[key] !== null || !inputs.required.has(key)) : [];
     const valuesOf = (config: unknown) => new Set([...inputsWithValue(template, config), ...meant]);
+    // An evaluator with settings takes only their names. One that is an input now stays among them.
+    const canPass = (key: string) => isCode && template.owner !== "system" && (!defaults.size || defaults.has(key));
     if (code && inputs) {
       const own = ownCodeMapping(name, {
         inputs, isWholeRow: !needsValues, columns: await columns(),
@@ -540,12 +614,14 @@ export async function runDatasetEvals(
       if (open.length) {
         // An evaluation that is attached already ran without the declared keys that are only possibly needed.
         const ranBefore = metric !== undefined && !isCode;
-        const mayMiss = ranBefore || inputs.readsRow || isUsedMapping(inputs, mapping);
+        const readsRow = inputs.contexts.has("context") || inputs.contexts.has("row_context");
+        const mayMiss = ranBefore || readsRow || isUsedMapping(inputs, mapping);
         const mayBeMissing = (key: string) => inputs.optional.has(key) || inputs.mayBeNone?.has(key);
         const needed = inputs.names.filter(key => !mayBeMissing(key) && (!mayMiss || inputs.required.has(key)));
-        const withNone = isCode ? inputs.names.filter(key => ![inputs.required, inputs.unsure, inputs.withDefault].some(set => set?.has(key))) : [];
-        const complete = completeMapping(
-          name, await columns(), open, mapping, new Set(needsValues ? needed : []), withNone, isCode && template.owner !== "system" && !defaults.size);
+        const withNone = isCode ? inputs.names.filter(key => isNoneByDefault(inputs, key)) : [];
+        const complete = completeMapping(name, await columns(), open, mapping, {
+          needed: new Set(needsValues ? needed : []), withNone, canPass, canUseRow: !isCode || inputs.contexts.has("row_context"),
+        });
         const added = Object.keys(complete).filter(key => !Object.hasOwn(mapping, key));
         if (chosen === undefined && isMapped && added.length) console.warn(newInputs(name, added));
         mapping = complete;
@@ -555,7 +631,7 @@ export async function runDatasetEvals(
       const withColumn = byDefault.filter(key => columnIds(all, key).length === 1);
       if (withColumn.length) {
         const taken = withColumn.filter(key => !isMapped && inputs.settings.get(key)?.isText);
-        console.warn(settingsWithSource(name, taken, withColumn.filter(key => !taken.includes(key)), "dataset column"));
+        console.warn(settingsWithSource(name, taken, withColumn.filter(key => !taken.includes(key)), "dataset column", inputs));
         mapping = { ...mapping, ...Object.fromEntries(taken.map(key => [key, columnIds(all, key)[0]])) };
       }
       if (template.owner !== "system" && !inputs.isJavaScript) {
@@ -584,22 +660,22 @@ export async function runDatasetEvals(
       (code !== undefined || !sameMapping(attachedMapping, mapping) || JSON.stringify({ ...settings, mapping: 0 }) !== JSON.stringify({ ...current, mapping: 0 }));
     if (inputs) {
       // Mapping and params are final. The settings of a built-in evaluator are not read from its code.
-      const read = template.owner === "system" ? { ...inputs, settings: new Map() } : inputs;
-      // The row comes as `row_context`, so it is of no use to code that reads only other names.
-      const canUseRow = (!code && declaredInputs(template)) || inputs.readsRow || (inputs.anyName && !inputs.areOthersKnown && !inputs.otherNames?.length);
+      const found = template.owner === "system" ? { ...inputs, settings: new Map() } : inputs;
       const values = valuesOf(settings);
-      const isOpen = [...inputs.names, ...(inputs.otherNames ?? [])].some(key => !Object.hasOwn(mapping, key) && !values.has(key));
+      const isOpen = [...inputs.names, ...(inputs.otherNames ?? []), ...inputs.contexts].some(key => !Object.hasOwn(mapping, key) && !values.has(key));
       const known = isOpen ? await columns() : [];
       const columnMapping = (keys: readonly string[]) => {
         const added = keys.filter(key => columnIds(known, key).length === 1);
-        if (!added.length) return undefined;
-        const names = Object.entries(mapping).map(([key, id]) => [key, known.find(col => col?.id === id)?.name ?? id]);
-        return { added, full: Object.fromEntries([...names, ...added.map(key => [key, key])]) };
+        return added.length ? { added, full: { ...mappedNames(known, mapping), ...Object.fromEntries(added.map(key => [key, key])) } } : undefined;
       };
-      const notes = valueWarnings(name, read, {
+      const misplaced = misplacedConfig(name, given, current, read);
+      if (misplaced) console.warn(misplaced);
+      const notes = valueWarnings(name, found, {
         columnMapping, mapping, params: isRecord(settings.params) ? settings.params : {}, asked, given: values, defaults, isStoredDefault,
         // A built-in evaluator does not get new inputs, so what a kept mapping leaves out was meant.
-        isMappedByCall: chosen !== undefined || (template.owner === "system" && Object.keys(mapping).length > 0), isRowGiven: !needsValues && Boolean(canUseRow), areDefaultsFilled: !metric || edited, isOwnCode: code !== undefined,
+        isMappedByCall: chosen !== undefined || (template.owner === "system" && Object.keys(mapping).length > 0),
+        isRowGiven: !needsValues, isDeclared: !code && declaredInputs(template) !== undefined, areDefaultsFilled: !metric || edited,
+        isOwnCode: code !== undefined, canPass, nulls: Object.keys(asked).filter(key => asked[key] === null),
       });
       for (const note of notes) console.warn(note);
     }

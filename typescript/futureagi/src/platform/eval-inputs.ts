@@ -27,9 +27,11 @@ export interface EvalInputs {
   /** The code compares these with None, so it expects that they can be missing. They are in `unsure` too. */
   readonly mayBeNone?: ReadonlySet<string>;
   /** These have a default other than None, which only JavaScript code gets: Python code gets None. */
-  readonly withDefault?: ReadonlySet<string>;
+  readonly withDefault?: ReadonlyMap<string, SettingDefault>;
   /** Other names that the code reads from its `**kwargs` or `...rest`. */
   readonly otherNames?: readonly string[];
+  /** Those of `otherNames` that have a default there, as in `kwargs.get("limit", 5)` and `rest.limit ?? 5`. */
+  readonly othersWithDefault?: ReadonlySet<string>;
   /** `otherNames` has all that the code reads from there. */
   readonly areOthersKnown?: boolean;
   /**
@@ -39,8 +41,13 @@ export interface EvalInputs {
   readonly settings: ReadonlyMap<string, SettingDefault>;
   /** The only names the function can be called with: it fails on any other. Undefined when it takes every name. */
   readonly accepted?: ReadonlySet<string>;
-  /** The code uses the row, which it gets only with `data_injection`, so it may not need an input that has a default. */
-  readonly readsRow?: boolean;
+  /**
+   * The names that the code uses of those that the platform fills: `row_context` only with `data_injection`, and
+   * `context` only for Python code, with the mapped inputs in `context["row"]`.
+   */
+  readonly contexts: ReadonlySet<string>;
+  /** The code reads `context["row"]`, and these are the names that it may read from there. */
+  readonly rowKeys?: readonly string[];
   /** The code may read inputs under names that are not listed here. */
   readonly anyName: boolean;
   /** Nothing could be read from the code. */
@@ -51,15 +58,16 @@ export interface EvalInputs {
 
 const NONE: ReadonlySet<string> = new Set();
 const UNREADABLE: EvalInputs = {
-  names: [], required: NONE, unsure: NONE, optional: NONE, settings: new Map(), anyName: true, isUnreadable: true,
+  names: [], required: NONE, unsure: NONE, optional: NONE, settings: new Map(), contexts: NONE, anyName: true, isUnreadable: true,
 };
 
 const STANDARD_INPUTS = new Set(["input", "output", "expected"]);
 // Parameters that the runner fills by itself.
-export const NOT_INPUTS: ReadonlySet<string> = new Set([
-  "self", "cls", "context", "row_context", "span_context", "trace_context", "session_context", "call_context",
-]);
-const ROW_NAMES: readonly string[] = ["context", "row_context"];
+const CONTEXTS: readonly string[] = ["context", "row_context", "span_context", "trace_context", "session_context", "call_context"];
+export const NOT_INPUTS: ReadonlySet<string> = new Set(["self", "cls", ...CONTEXTS]);
+// These also come in `**kwargs` and `...rest`, and `context` does not.
+const isInjected = (name: string): boolean => name !== "context" && CONTEXTS.includes(name);
+const SPAN_CONTEXTS: readonly string[] = ["span_context", "trace_context", "session_context"];
 const ROW_FLAGS = [
   "full_row", "fullRow", "dataset_row", "datasetRow", "span_context", "spanContext", "trace_context", "traceContext",
   "session_context", "sessionContext", "call_context", "callContext",
@@ -252,8 +260,18 @@ function pythonFunction(code: string, name: string): { parameters: Parameter[]; 
   const decorated = /^@.*$/.test(code.slice(0, last.index).trimEnd().split("\n").pop() ?? "");
   if (decorated || bindsOtherwise(code, name)) return undefined;
   const rest = code.slice(signature.end);
-  const next = rest.search(/\n(?=[^\s)])/);
-  return { parameters: signature.parameters, body: next < 0 ? rest : rest.slice(0, next) };
+  return { parameters: signature.parameters, body: rest.slice(0, pythonBodyEnd(rest)) };
+}
+
+/** Where the body of a function ends: at a line without a margin, but not in brackets or after a backslash. */
+function pythonBodyEnd(rest: string): number {
+  let depth = 0;
+  for (let i = 0; i < rest.length; i++) {
+    if ("([{".includes(rest[i])) depth++;
+    else if (")]}".includes(rest[i])) depth--;
+    else if (rest[i] === "\n" && depth <= 0 && rest[i - 1] !== "\\" && /\S/.test(rest[i + 1] ?? "")) return i;
+  }
+  return rest.length;
 }
 
 function pythonInputs(source: string): EvalInputs {
@@ -266,23 +284,27 @@ function pythonInputs(source: string): EvalInputs {
   const required = new Set<string>();
   const optional = new Set<string>();
   const mayBeNone = new Set<string>();
-  const withDefault = new Set<string>();
+  const withDefault = new Map<string, SettingDefault>();
   const settings = new Map<string, SettingDefault>();
   const accepted = new Set<string>();
+  const contexts = new Set<string>();
   let takesAll = false;
-  let isRowUsed = false;
   let others: OtherNames | undefined;
   for (const { name, default: value } of entry.parameters) {
     if (name.startsWith("**")) {
       takesAll = true;
       const word = `(?<![\\w.])${name.slice(2).trim()}(?!\\w)`;
-      others = otherNames(entry.body, new RegExp(`${word}(?:\\s*(?:\\.\\s*(?:get|pop)\\s*\\(|\\[)\\s*"(\\d+)")?`, "g"), (index) => texts[Number(index)]);
+      const get = `\\s*\\.\\s*(?:get|pop)\\s*\\(\\s*"(?<name>\\d+)"(?<fallback>\\s*,(?!\\s*None\\b))?`;
+      const item = `\\s*\\[\\s*"(?<key>\\d+)"\\s*\\]`;
+      others = otherNames(entry.body, new RegExp(`${word}(?:${get}|${item})?`, "g"), (index) => texts[Number(index)]);
     } else if (name !== "/" && !name.startsWith("*")) {
       if (!PYTHON_NAME.test(name)) return UNREADABLE;
       accepted.add(name);
-      if (ROW_NAMES.includes(name)) isRowUsed ||= new RegExp(`(?<![\\w.])${name}(?!\\w)`).test(entry.body);
+      if (CONTEXTS.includes(name) && new RegExp(`(?<![\\w.])${name}(?!\\w)`).test(entry.body)) contexts.add(name);
       if (NOT_INPUTS.has(name)) continue;
-      if (value !== undefined && value !== "None") withDefault.add(name);
+      if (value !== undefined && value !== "None") {
+        withDefault.set(name, PYTHON_SETTING.test(value) ? pythonDefault(value, texts) : { isText: false, value: jsonIn(value, texts) });
+      }
       if (value !== undefined && !STANDARD_INPUTS.has(name) && PYTHON_SETTING.test(value)) {
         settings.set(name, pythonDefault(value, texts));
         continue;
@@ -296,20 +318,44 @@ function pythonInputs(source: string): EvalInputs {
       else if (value === undefined) required.add(name);
     }
   }
-  const readsRow = isRowUsed || (others?.anyName === true && (texts.includes("row_context") || others.otherNames.includes("context")));
+  // A helper may read them from all of `**kwargs`.
+  if (others?.anyName && !others.areOthersKnown) texts.filter(isInjected).forEach((name) => contexts.add(name));
+  const rowKeys = contexts.has("context") && texts.includes("row")
+    ? [...entry.body.matchAll(/(?:\.\s*(?:get|pop)\s*\(|(?<=[\w)\]])\[)\s*"(\d+)"/g)].map(([, index]) => texts[Number(index)])
+    : undefined;
+  if (rowKeys?.includes("row_context")) contexts.add("row_context");
   return {
-    names, required, unsure: mayBeNone, mayBeNone, optional, withDefault, settings, accepted: takesAll ? undefined : accepted, readsRow,
-    ...(others ?? { anyName: false }),
+    names, required, unsure: mayBeNone, mayBeNone, optional, withDefault, settings, accepted: takesAll ? undefined : accepted,
+    ...withContexts(others, contexts),
+    rowKeys: rowKeys && [...new Set(rowKeys)].filter((key) => key !== "row" && !CONTEXTS.includes(key)),
   };
 }
 
-type OtherNames = Required<Pick<EvalInputs, "anyName" | "otherNames" | "areOthersKnown">>;
+/** A default such as ["a", 1], when it is written the same way in JSON. */
+function jsonIn(source: string, texts: readonly string[]): unknown {
+  try {
+    return JSON.parse(source.replace(/"(\d+)"/g, (_, index) => JSON.stringify(unescaped(texts[Number(index)]))));
+  } catch {
+    return undefined;
+  }
+}
+
+type OtherNames = Required<Pick<EvalInputs, "anyName" | "otherNames" | "othersWithDefault" | "areOthersKnown">>;
 
 /** What `body` reads from `**kwargs` or `...rest`. `use` finds each use of it, with the name when it has one. */
 function otherNames(body: string, use: RegExp, nameOf: (found: string) => string): OtherNames {
-  const uses = [...body.matchAll(use)].map((match) => match.slice(1).find((found) => found !== undefined));
-  const names = uses.filter((found): found is string => found !== undefined).map(nameOf);
-  return { anyName: uses.length > 0, otherNames: [...new Set(names)], areOthersKnown: names.length === uses.length };
+  const uses = [...body.matchAll(use)].map(({ groups = {} }) => ({ name: groups.name ?? groups.key, hasDefault: groups.fallback !== undefined }));
+  const known = uses.filter(({ name }) => name !== undefined).map(({ name, hasDefault }) => ({ name: nameOf(name), hasDefault }));
+  const names = [...new Set(known.map(({ name }) => name))];
+  const isOptional = (key: string) => known.every(({ name, hasDefault }) => name !== key || hasDefault);
+  return { anyName: uses.length > 0, otherNames: names, othersWithDefault: new Set(names.filter(isOptional)), areOthersKnown: known.length === uses.length };
+}
+
+/** The fields for `others` and `contexts`, where a context that is read from `**kwargs` or `...rest` is no other name. */
+function withContexts(others: OtherNames | undefined, contexts: ReadonlySet<string>): Partial<OtherNames> & Pick<EvalInputs, "anyName" | "contexts"> {
+  if (!others) return { anyName: false, contexts };
+  const injected = others.otherNames.filter(isInjected);
+  return { ...others, otherNames: others.otherNames.filter((name) => !isInjected(name)), contexts: new Set([...contexts, ...injected]) };
 }
 
 /** JavaScript code without comments. `//` in a text or a regular expression is none, as in "https://...". */
@@ -363,20 +409,22 @@ function javascriptInputs(source: string): EvalInputs {
   const unsure = new Set<string>();
   const optional = new Set<string>();
   const mayBeNone = new Set<string>();
-  const withDefault = new Set<string>();
+  const withDefault = new Map<string, SettingDefault>();
   const settings = new Map<string, SettingDefault>();
-  let isRowUsed = false;
+  const contexts = new Set<string>();
   let others: OtherNames | undefined;
   for (const part of (entry[1] ?? "").split(",").map((text) => text.trim())) {
     if (part.startsWith("...")) {
       const word = `(?<![\\w$.])${part.slice(3).trim().replace(/\$/g, "\\$&")}(?![\\w$])`;
-      const property = `\\s*\\??\\.\\s*([A-Za-z_$][\\w$]*)(?![\\w$]|\\s*\\()`;
-      others = otherNames(body, new RegExp(`${word}(?:${property}|\\s*(?:\\?\\.)?\\s*\\[\\s*["']([^"'\\\\]*)["']\\s*\\])?`, "g"), (name) => name);
+      const property = `\\s*\\??\\.\\s*(?<name>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*\\()`;
+      const element = `\\s*(?:\\?\\.)?\\s*\\[\\s*["'](?<key>[^"'\\\\]*)["']\\s*\\]`;
+      others = otherNames(body, new RegExp(`${word}(?:(?:${property}|${element})(?<fallback>\\s*(?:\\?\\?|\\|\\|))?)?`, "g"), (name) => name);
+      if (others.anyName && !others.areOthersKnown) CONTEXTS.filter((name) => isInjected(name) && new RegExp(`\\b${name}\\b`).test(body)).forEach((name) => contexts.add(name));
     } else if (part) {
       const parameter = JS_PARAMETER.exec(part);
       if (!parameter) return UNREADABLE;
       const [, name, value] = parameter;
-      if (ROW_NAMES.includes(name)) isRowUsed ||= new RegExp(`(?<![\\w$.])${name}(?![\\w$])`).test(body);
+      if (CONTEXTS.includes(name) && new RegExp(`(?<![\\w$.])${name}(?![\\w$])`).test(body)) contexts.add(name);
       if (NOT_INPUTS.has(name)) continue;
       const hasDefault = value !== undefined && value !== "null" && value !== "undefined";
       if (hasDefault && !STANDARD_INPUTS.has(name)) {
@@ -384,7 +432,7 @@ function javascriptInputs(source: string): EvalInputs {
         continue;
       }
       names.push(name);
-      if (hasDefault) withDefault.add(name);
+      if (hasDefault) withDefault.set(name, javascriptDefault(value));
       const isStandard = STANDARD_INPUTS.has(name);
       if (isStandard && [...code.matchAll(new RegExp(`\\b${name}\\b`, "g"))].length === 1) {
         optional.add(name);
@@ -395,11 +443,11 @@ function javascriptInputs(source: string): EvalInputs {
       if (value === undefined || mayBeNone.has(name)) unsure.add(name);
     }
   }
-  const readsRow = isRowUsed || (others !== undefined && (/["'`.]row_context\b/.test(body) || others.otherNames.includes("context")));
   return {
-    names, required: NONE, unsure, mayBeNone, optional, withDefault, settings, readsRow, isJavaScript: true,
+    names, required: NONE, unsure, mayBeNone, optional, withDefault, settings, isJavaScript: true, ...withContexts(others, contexts),
+    rowKeys: contexts.has("context") && /\brow\b/.test(body) ? [] : undefined,
     // Own code needs a mapping then also when it does not use the rest.
-    ...(others ? { ...others, anyName: true } : { anyName: false }),
+    anyName: others !== undefined,
   };
 }
 
@@ -428,20 +476,27 @@ export function declaredInputs(template: EvalTemplateDetailResponseResult): Eval
   // The variables in the prompt of a user's own evaluator count as required keys, but the prompt may handle a missing
   // one ("{% if context %}"), and the server runs it without them.
   const isSystem = template.owner === "system";
-  return { names, required: isSystem ? needed : NONE, unsure: isSystem ? NONE : needed, optional, settings: new Map(), anyName: false };
+  return { names, required: isSystem ? needed : NONE, unsure: isSystem ? NONE : needed, optional, settings: new Map(), contexts: NONE, anyName: false };
 }
 
-/** Whether the run hands the evaluator the row itself (`data_injection`), so it needs no mapping. */
-export function getsWholeRow(templateConfig: unknown, bindingConfig: unknown): boolean {
+/** The `data_injection` flags that a run has. */
+function injectionFlags(templateConfig: unknown, bindingConfig: unknown): string[] {
   const binding = isRecord(bindingConfig) ? bindingConfig : {};
   for (const config of [binding.run_config, binding, templateConfig]) {
     const chosen = isRecord(config) ? config.data_injection : undefined;
-    if (chosen !== undefined && chosen !== null) {
-      return isRecord(chosen) && ROW_FLAGS.some((flag) => Boolean(chosen[flag]));
-    }
+    if (chosen !== undefined && chosen !== null) return isRecord(chosen) ? ROW_FLAGS.filter((flag) => Boolean(chosen[flag])) : [];
   }
-  return false;
+  return [];
 }
+
+/** Whether the run hands the evaluator the row itself (`data_injection`), so it needs no mapping. */
+export const getsWholeRow = (templateConfig: unknown, bindingConfig: unknown): boolean => injectionFlags(templateConfig, bindingConfig).length > 0;
+
+/** The contexts that a run hands over when it scores spans. */
+export const spanContexts = (templateConfig: unknown, bindingConfig: unknown): string[] => {
+  const flags = injectionFlags(templateConfig, bindingConfig).map((flag) => flag.replace("Context", "_context"));
+  return SPAN_CONTEXTS.filter((key) => flags.includes(key));
+};
 
 /** The settings of an evaluator with their defaults: the server fills these in, also when other code runs. */
 export function evaluatorSettings(template: EvalTemplateDetailResponseResult): ReadonlyMap<string, unknown> {
@@ -477,21 +532,77 @@ export function defaultSettings(
 
 export const quoted = (names: Iterable<string>): string => [...names].map((name) => `'${name}'`).join(", ");
 
-export const unknownInputs = (name: string): string =>
-  `The inputs of eval template '${name}' cannot be read from its code, so it runs without any value. ` +
-  "Pass mapping, or mapping: {} if it needs none.";
+/** Code whose inputs are not all known, since it hands on `**kwargs` or cannot be read. */
+const unseenInputs = (name: string, mapping: Record<string, string>): string =>
+  `The code of eval template '${name}' may read inputs that cannot be seen in it. It runs with ${quoted(Object.keys(mapping)) || "no input"}. ` +
+  `Pass mapping with all that it needs${Object.keys(mapping).length ? "" : ", or mapping: {} if it needs none"}.`;
 
-/** For settings that have the name of a `source`: those that take its value, and those that keep their default. */
-export const settingsWithSource = (name: string, taken: string[], kept: string[], source: string): string =>
-  `Eval template '${name}' has parameters with a default and the name of a ${source}.` +
-  (taken.length ? ` It takes the ${source} for ${quoted(taken)}; set config.params to use a value instead.` : "") +
-  (kept.length ? ` It keeps the default for ${quoted(kept)}; add it to mapping to use the ${source}, as text.` : "");
+/** For settings with the name of a `source`: those that take its value, and those that keep their default. */
+export const settingsWithSource = (name: string, taken: string[], kept: string[], source: string, inputs: EvalInputs): string => {
+  const [texts, others] = [true, false].map((isText) => kept.filter((key) => Boolean(inputs.settings.get(key)?.isText) === isText));
+  const values = Object.fromEntries(others.map((key) => [key, inputs.settings.get(key)?.value]));
+  return `Eval template '${name}' has parameters with a default and the name of a ${source}.` +
+    (taken.length ? ` It takes the ${source} for ${quoted(taken)}; set config.params to use a value instead.` : "") +
+    (texts.length ? ` It keeps the default for ${quoted(texts)}; add it to mapping to use the ${source}.` : "") +
+    (others.length
+      ? ` It keeps the default for ${quoted(others)}, since a ${source} is a text, and the text "false" counts as true. ` +
+        `For another value, pass config: { params: ${written(values)} } with it.`
+      : "");
+};
 
-const TAKES_ROW = "The function must take row_context or **kwargs.";
+const ROW = "run_config: { data_injection: { full_row: true } }";
+const rowConfig = (run: InputValues): string => `config: { ${run.isOwnCode ? "config: { code }, " : ""}${ROW} }`;
 
-const rowInputs = (name: string, keys: readonly string[], run: InputValues): string =>
-  (keys.length ? `${doubtfulInputs(name, keys, run)} Its code reads the row too, which` : `The code of eval template '${name}' reads the row, which`) +
-  ` it gets only with config: { data_injection: { full_row: true } }. ${TAKES_ROW}`;
+/** What the code reads from the names that the platform fills, and does not get. */
+function contextWarnings(name: string, inputs: EvalInputs, run: InputValues): string[] {
+  const { contexts, rowKeys, accepted } = inputs;
+  const hasValue = (key: string) => Object.hasOwn(run.mapping, key) || run.given.has(key);
+  const open = [...contexts].filter((key) => !hasValue(key));
+  const notes: string[] = [];
+  const code = `The code of eval template '${name}'`;
+  const needsAll = accepted ? " Add **kwargs to the function, since it fails on a name that it does not list." : "";
+
+  if (open.includes("context")) {
+    const ownColumn = run.columnMapping?.(["context"]);
+    const lacking = (rowKeys ?? []).filter((key) => !hasValue(key));
+    const columns = run.columnMapping?.(lacking);
+    // All that it reads is mapped, or the call has a mapping and nothing tells that a column is missing in it.
+    const isCovered = rowKeys !== undefined && !columns && (run.isMappedByCall || (rowKeys.length > 0 && !lacking.length));
+    const isInRow = run.isRowGiven && contexts.has("row_context");
+    if (inputs.isJavaScript) {
+      notes.push(`${code} reads context, which JavaScript code never gets.` + (ownColumn && !rowKeys
+        ? ` The dataset has a column 'context': to use it, pass mapping: ${written(ownColumn.full)}.`
+        : run.isForSpans ? "" : ` Read row_context in its place, which has the row, and pass ${rowConfig(run)}.`));
+    } else if (rowKeys && !isCovered && !isInRow) {
+      notes.push(`${code} reads context["row"], which has only the mapped inputs.` + (columns
+        ? ` The dataset has a column ${quoted(columns.added)}: to use it, pass mapping: ${written(columns.full)}.`
+        : " Pass mapping with each value that it reads, under the name that it reads.") + needsAll);
+    } else if (!rowKeys) {
+      notes.push(`${code} reads context, which has only the mapped inputs, as { row: { ... } }.` + (ownColumn
+        ? ` The dataset has a column 'context': to use it, pass mapping: ${written(ownColumn.full)}.`
+        : " If it is an input, add it to mapping."));
+    }
+  }
+  const others = open.filter((key) => key !== "context");
+  const failing = (key: string) => `The run fails, since data_injection hands ${key} to the function of eval template '${name}'. Add ${key} or **kwargs to it.`;
+  if (run.isForSpans) {
+    const given = run.spanContexts ?? [];
+    const flagged = others.filter((key) => SPAN_CONTEXTS.includes(key) && !given.includes(key));
+    const flags = written(Object.fromEntries([...given, ...flagged].map((key) => [key, true])));
+    if (flagged.length) {
+      notes.push(`${code} reads ${quoted(flagged)}, which it gets only with config: { run_config: { data_injection: ${flags} } }. ` +
+        "It can lack the input and output of the span, so read those from inputs in mapping.");
+    }
+    const elsewhere = others.filter((key) => !SPAN_CONTEXTS.includes(key));
+    if (elsewhere.length) notes.push(`${code} reads ${quoted(elsewhere)}, and scoreTraces hands over only mapped values. Read them from inputs, and add these to mapping.`);
+    return [...notes, ...given.filter((key) => accepted && !accepted.has(key)).map(failing)];
+  }
+  if (others.includes("row_context") && !run.isRowGiven) notes.push(`${code} reads row_context, which it gets only with ${rowConfig(run)}.`);
+  const elsewhere = others.filter((key) => key !== "row_context");
+  if (elsewhere.length) notes.push(`${code} reads ${quoted(elsewhere)}, which a dataset does not have.`);
+  if (run.isRowGiven && accepted && !accepted.has("row_context")) notes.push(failing("row_context"));
+  return notes;
+}
 
 export const notTaken = (name: string, keys: Iterable<string>): string =>
   `The code of eval template '${name}' does not take ${quoted(keys)}, so it is left out of the mapping. Check the name.`;
@@ -501,10 +612,6 @@ export const notListed = (name: string, keys: Iterable<string>): string =>
 
 export const ownCodeTakes = (name: string, keys: Iterable<string>): string =>
   `The code in config for '${name}' takes the columns with the names of its inputs: ${quoted(keys)}. Pass mapping to choose others.`;
-
-export const ownCodeReadsRow = (name: string): string =>
-  `The code in config for '${name}' reads the row, which it gets only with config: { run_config: { data_injection: ` +
-  `{ full_row: true } } }. ${TAKES_ROW}`;
 
 /** What to do about inputs without a value: the mapping to paste for those that are columns of the dataset. */
 function howToMap(keys: readonly string[], run: InputValues): string {
@@ -517,26 +624,38 @@ function howToMap(keys: readonly string[], run: InputValues): string {
 const doubtfulInputs = (name: string, keys: readonly string[], run: InputValues): string =>
   `Eval template '${name}' runs without a value for ${quoted(keys)}.${howToMap(keys, run)}`;
 
+/** Python code gets None for an input without a value, also when its default is another one. A cell is a text, so it can be no list. */
+function lostDefaults(name: string, inputs: EvalInputs, keys: readonly string[], run: InputValues): string {
+  const defaults = keys.map((key): [string, SettingDefault] => [key, inputs.withDefault!.get(key)!]);
+  const ways = [
+    defaults.every(([, { isText }]) => isText) && "add it to mapping",
+    keys.every(run.canPass) ? `pass config: { params: ${written(Object.fromEntries(defaults.map(([key, { value }]) => [key, value])))} }` : "write the value into the code",
+  ];
+  return `The code of eval template '${name}' runs with None for ${quoted(keys)}, and not with the default in the code. ` +
+    `If the score needs it, ${ways.filter(Boolean).join(", or ")}.`;
+}
+
 export const newInputs = (name: string, keys: Iterable<string>): string =>
   `The mapping of '${name}' had nothing for ${quoted(keys)}, so the columns with these names are used and saved with it. ` +
   "Pass mapping to choose others.";
 
 const settingsAsNone = (name: string, values: Record<string, unknown>, canPass: boolean): string =>
   `The code of eval template '${name}' runs with None for ${quoted(Object.keys(values))}, and not with the default in the code. ` +
-  (canPass ? `Pass config: { params: ${written(values)} }.` : "The platform takes no value for it: make a new version of the evaluator.");
+  (canPass ? `Pass config: { params: ${written(values)} }.` : "The platform takes no value for it. Write the value into the code, and pass config: { config: { code } }.");
 
 export const settingsInPlaceOfNull = (name: string, values: Record<string, unknown>): string =>
   `Eval template '${name}' had null for ${quoted(Object.keys(values))} from an earlier call. It runs with the default in its code, ` +
   `which is saved: ${written(values)}. To run with None, pass null in config.params.`;
 
-const settingsStored =(name: string, stored: Record<string, unknown>, values: Record<string, unknown>): string =>
+const settingsStored = (name: string, stored: Record<string, unknown>, values: Record<string, unknown>): string =>
   `Eval template '${name}' runs with ${written(stored)}, which was stored earlier, and not with the default in the code. ` +
   `To use the default, pass config: { params: ${written(values)} }.`;
 
-const settingsAsText = (name: string, keys: Iterable<string>): string =>
-  `The code of eval template '${name}' gets the mapped value of ${quoted(keys)} as text: "false" counts as true, and "5" is no number.`;
+const settingsAsText = (name: string, values: Record<string, unknown>, canPass: boolean): string =>
+  `The code of eval template '${name}' gets the mapped value of ${quoted(Object.keys(values))} as text: "false" counts as true, "5" is no number, ` +
+  `and "[1]" is no list.${canPass ? ` For one value in all rows, take it out of mapping and pass config: { params: ${written(values)} }.` : ""}`;
 
-const settingsBlank =(name: string, values: Record<string, unknown>): string =>
+const settingsBlank = (name: string, values: Record<string, unknown>): string =>
   `For an empty text in params, the platform uses the default of eval template '${name}': ${written(values)}.`;
 
 /** An object as it is written in code, with "<value>" for one that is not known. */
@@ -555,8 +674,18 @@ export interface InputValues {
   given: ReadonlySet<string>;
   /** The call gave the mapping, so an input with the default None was left out on purpose. */
   isMappedByCall: boolean;
+  /** The run hands over `row_context`. */
   isRowGiven: boolean;
+  /** The evaluator lists its inputs itself, and does not need them when it gets the row. */
+  isDeclared: boolean;
   isOwnCode?: boolean;
+  /** Spans are scored, and not the rows of a dataset. */
+  isForSpans?: boolean;
+  spanContexts?: readonly string[];
+  /** The platform takes a value for this input in params. */
+  canPass: (key: string) => boolean;
+  /** The params of the call that are null. */
+  nulls?: readonly string[];
   /** Which of these names are columns of the dataset, and the mapping of today with them added. */
   columnMapping?: (keys: readonly string[]) => { added: string[]; full: Record<string, string> } | undefined;
 }
@@ -567,8 +696,8 @@ export interface SettingValues {
   params: Record<string, unknown>;
   /** The params that this call names, so also a null in it is meant. */
   asked: Record<string, unknown>;
-  /** The call gave the mapping. */
-  isMappedByCall: boolean;
+  /** Spans are scored, and not the rows of a dataset, whose cells are texts. */
+  isForSpans?: boolean;
   /** The settings of the evaluator with their defaults. */
   defaults: ReadonlyMap<string, unknown>;
   /** The server fills in these defaults, as it does when an evaluation is attached. */
@@ -588,29 +717,30 @@ export function inputWarnings(name: string, inputs: EvalInputs, run: InputValues
   const { mapping, given } = run;
   const notes: string[] = [];
   const hasValue = (key: string) => Object.hasOwn(mapping, key) || given.has(key);
-  if (!run.isRowGiven) {
-    const isMeant = (key: string) => run.isMappedByCall && !inputs.required.has(key) && !inputs.unsure.has(key) &&
-      (inputs.isJavaScript || !inputs.withDefault?.has(key));
-    const without = inputs.names.filter((key) => !hasValue(key) && !inputs.optional.has(key) && !isMeant(key));
-    const lacksRow = inputs.readsRow && !ROW_NAMES.some(hasValue);
-    if (lacksRow && !run.isOwnCode) notes.push(rowInputs(name, without, run));
-    else if (without.length) notes.push(doubtfulInputs(name, without, run));
-    if (lacksRow && run.isOwnCode) notes.push(ownCodeReadsRow(name));
+  if (run.isRowGiven && run.isDeclared) return notes;
 
-    const isListed = (key: string) => inputs.names.includes(key) || inputs.settings.has(key) || NOT_INPUTS.has(key);
-    const others = (inputs.otherNames ?? []).filter((key) => !hasValue(key) && !isListed(key));
-    if (others.length) {
-      notes.push(`The code of eval template '${name}' may read ${quoted(others)}, which has no value.${howToMap(others, run)}`);
-    } else if (inputs.anyName && !inputs.areOthersKnown && !run.isMappedByCall) {
-      const all = [...Object.keys(mapping), ...given];
-      if (!inputs.names.length) {
-        if (!all.length) notes.push(unknownInputs(name));
-      } else if (all.every(isListed)) {
-        notes.push(`The code of eval template '${name}' may read more than ${quoted(inputs.names)}. Pass mapping with all that it needs.`);
-      }
-    }
+  const isLost = (key: string) => !inputs.isJavaScript && inputs.withDefault?.has(key) === true;
+  const isMeant = (key: string) => run.isMappedByCall && !inputs.required.has(key) && !inputs.unsure.has(key) && !isLost(key);
+  const without = inputs.names.filter((key) => !hasValue(key) && !inputs.optional.has(key) && !isMeant(key));
+  const doubtful = without.filter((key) => !isLost(key));
+  const lost = without.filter(isLost);
+  if (doubtful.length) notes.push(doubtfulInputs(name, doubtful, run));
+  if (lost.length) notes.push(lostDefaults(name, inputs, lost, run));
+  // A missing input is undefined in JavaScript.
+  const undefinedOnes = (run.nulls ?? []).filter((key) =>
+    inputs.isJavaScript && inputs.unsure.has(key) && !inputs.mayBeNone?.has(key) && !Object.hasOwn(mapping, key));
+  if (undefinedOnes.length) notes.push(`JavaScript code gets undefined for ${quoted(undefinedOnes)}, and not null, so === null is false in eval template '${name}'.`);
+
+  const isKnown = (key: string) => hasValue(key) || inputs.names.includes(key) || inputs.settings.has(key);
+  // One with a default is only doubtful when the dataset has a column for it.
+  const isFine = (key: string) => inputs.othersWithDefault?.has(key) === true && (run.isMappedByCall || !run.columnMapping?.([key]));
+  const others = (inputs.otherNames ?? []).filter((key) => !isKnown(key) && !isFine(key));
+  if (others.length) {
+    notes.push(`The code of eval template '${name}' may read ${quoted(others)}, which has no value.${howToMap(others, run)}`);
+  } else if (inputs.anyName && !inputs.areOthersKnown && !run.isMappedByCall && !(run.isRowGiven && inputs.contexts.size)) {
+    notes.push(unseenInputs(name, mapping));
   }
-  return notes;
+  return [...notes, ...contextWarnings(name, inputs, run)];
 }
 
 export function settingWarnings(name: string, inputs: EvalInputs, run: SettingValues): string[] {
@@ -619,8 +749,9 @@ export function settingWarnings(name: string, inputs: EvalInputs, run: SettingVa
   const none: Record<string, unknown> = {};
   const stored: Record<string, unknown> = {};
   const blank: Record<string, unknown> = {};
-  const asText = [...inputs.settings].filter(([key, { isText }]) => !isText && Object.hasOwn(mapping, key)).map(([key]) => key);
-  if (run.isMappedByCall && asText.length) notes.push(settingsAsText(name, asText));
+  const asText = [...inputs.settings, ...(inputs.withDefault ?? [])].filter(([key, { isText }]) => !isText && Object.hasOwn(mapping, key));
+  const canPass = (key: string) => !defaults.size || defaults.has(key);
+  if (asText.length && !run.isForSpans) notes.push(settingsAsText(name, Object.fromEntries(asText.map(([key, { value }]) => [key, value])), asText.every(([key]) => canPass(key))));
   for (const [key, { value }] of inputs.settings) {
     if (Object.hasOwn(mapping, key)) continue;
     const runs = Object.hasOwn(params, key) ? params[key] : run.areDefaultsFilled ? defaults.get(key) : undefined;
@@ -630,8 +761,13 @@ export function settingWarnings(name: string, inputs: EvalInputs, run: SettingVa
       if (!inputs.isJavaScript) none[key] = value;
     } else if (value !== undefined && runs !== value && run.isStoredDefault(key, runs)) stored[key] = runs;
   }
+  // An input of today can have the default of the setting that it was. For a dataset such a value is taken away before.
+  const old = Object.fromEntries(inputs.names.filter((key) => !Object.hasOwn(mapping, key) && !Object.hasOwn(asked, key) && params[key] != null)
+    .map((key) => [key, params[key]]));
+  if (run.isForSpans && Object.keys(old).length) {
+    notes.push(`Eval template '${name}' runs with ${written(old)}, which was stored earlier. Now it is an input: add it to mapping, or give its value in config.params.`);
+  }
   const chosen = (keys: Record<string, unknown>) => Object.fromEntries(Object.keys(keys).map((key) => [key, inputs.settings.get(key)?.value]));
-  const canPass = (key: string) => !defaults.size || defaults.has(key);
   const [passable, others] = [true, false].map((can) => Object.fromEntries(Object.entries(none).filter(([key]) => canPass(key) === can)));
   if (Object.keys(passable).length) notes.push(settingsAsNone(name, passable, true));
   if (Object.keys(others).length) notes.push(settingsAsNone(name, others, false));

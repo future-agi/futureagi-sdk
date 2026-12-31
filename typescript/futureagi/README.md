@@ -238,6 +238,10 @@ package root and under the `constants` and `errors` namespaces.
 See the full **TypeDoc API reference** at  
 <https://futureagi.com/docs/sdk/typescript>.
 
+[Scoring with code evaluators](https://github.com/future-agi/futureagi-sdk/blob/main/docs/evaluations.md)
+says where `client.evals.run` and `client.evals.scoreTraces` take each value from, what their
+warnings mean, and what the known limits are.
+
 ## Keys over plain http
 
 A request that carries your key (`X-Api-Key`, `X-Secret-Key`, `Authorization` and the other credential headers) is
