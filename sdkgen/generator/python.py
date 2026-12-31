@@ -256,8 +256,6 @@ def emit_operations(ops: list[Op]) -> str:
             spec["multipart"] = True
         if op.decode != "json":
             spec["decode"] = op.decode
-        if op.surfaces["sdk"].get("reads_only"):
-            spec["reads_only"] = True
         out.append(f"{op_constant(op)} = Operation(**{spec!r})\n")
     return "".join(out)
 

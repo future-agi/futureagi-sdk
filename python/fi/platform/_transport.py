@@ -40,12 +40,22 @@ logger = logging.getLogger(__name__)
 # nothing happened either: the server may answer it after work (and billing) started, and
 # most endpoints ignore Idempotency-Key. So a 429 is retried for the same methods, plus a
 # POST or PATCH whose Idempotency-Key the generated code set for an operation the server
-# dedupes (see _mark_replay_safe); a caller's own key does not count. A POST that only
-# reads (Operation.reads_only) counts as a read here.
+# dedupes (see _mark_replay_safe); a caller's own key does not count. READS_WITH_POST
+# count as reads here.
 RETRY_RATE_LIMITED = {429}
 RETRY_IDEMPOTENT = {408, 500, 502, 503, 504}
 IDEMPOTENT_METHODS = {"GET", "HEAD", "OPTIONS", "PUT", "DELETE"}
 BODY_METHODS = frozenset({"POST", "PATCH"})
+# Operations that the server answers without a write. `sql.run` starts a job that runs read-only,
+# and the server gives its 429 before it creates the job.
+READS_WITH_POST = frozenset({
+    "dashboards.query",
+    "dashboards.widgets.query",
+    "evals.templates.list",
+    "simulation.environments.actors.validate",
+    "simulation.environments.readiness.get_for_scenarios",
+    "sql.run",
+})
 REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 MAX_REDIRECTS = 5
 
@@ -123,8 +133,6 @@ class Operation:
     # True: NaN, Infinity and -Infinity (which Python's json reads but JSON does not allow)
     # make the body a non-JSON response, as JavaScript's JSON.parse does.
     strict_json: bool = False
-    # A POST that only reads (`sdk.reads_only` in the catalog): a 429 is retried, as for a GET.
-    reads_only: bool = False
 
 
 def _header_token(value: str, name: str) -> str:
@@ -627,7 +635,7 @@ class SyncTransport:
         url, method = self.config.base_url + _url(op, path), op.method
         payload = _payload(op, body, files)
         headers, timeout, retries = self.config.headers(options), self.config.timeout_for(options), self.config.retries_for(options)
-        replay_safe = op.reads_only or _replay_safe(options, headers)  # judged on the headers every attempt sends
+        replay_safe = op.id in READS_WITH_POST or _replay_safe(options, headers)  # judged on the headers every attempt sends
         attempt = redirects = 0
         while True:
             self.config.validate_http_client(self._http)
@@ -711,7 +719,7 @@ class AsyncTransport:
         url, method = self.config.base_url + _url(op, path), op.method
         payload = _payload(op, body, files)
         headers, timeout, retries = self.config.headers(options), self.config.timeout_for(options), self.config.retries_for(options)
-        replay_safe = op.reads_only or _replay_safe(options, headers)  # judged on the headers every attempt sends
+        replay_safe = op.id in READS_WITH_POST or _replay_safe(options, headers)  # judged on the headers every attempt sends
         attempt = redirects = 0
         while True:
             self.config.validate_http_client(self._http)
