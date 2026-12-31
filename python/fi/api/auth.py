@@ -552,6 +552,8 @@ def _judge_prepared(
     mode = _guard.requires_direct(prepared.url, keyed, allow_insecure_http, ValueError)
     if mode is not None and type(session.get_adapter(prepared.url)) is not HTTPAdapter:
         raise _guard.refuse(ValueError, "API keys are not sent over http:// through a custom adapter. Use an https:// base URL.")
+    if not keyed:
+        _guard.warn_other_token(prepared.url, prepared.headers, allow_insecure_http)
     return keyed, mode
 
 
@@ -777,6 +779,7 @@ def _unprepared_kwargs(url: str, headers: Dict[str, str], allow_insecure_http: O
     """Extra arguments for a session object that is not a ``requests`` session: judged on ``headers`` alone."""
     keyed = _guard.carries_key(headers)
     if not keyed:
+        _guard.warn_other_token(url, headers, allow_insecure_http)
         return {}
     kwargs: Dict = {"hooks": {"response": _guard.requests_redirect_check(keyed, allow_insecure_http)}}
     if _guard.requires_direct(url, keyed, allow_insecure_http, ValueError):

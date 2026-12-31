@@ -411,8 +411,11 @@ class BaseClient(ABC):
 
         if not self._owns_client and _guard.in_process_transport(client, url):
             return
-        if _guard.requires_direct(url, _guard.carries_key(headers), self._allow_insecure_http, AgentCCError) and not self._owns_client:
+        keyed = _guard.carries_key(headers)
+        if _guard.requires_direct(url, keyed, self._allow_insecure_http, AgentCCError) and not self._owns_client:
             _guard.refuse_proxied_client(client, url, AgentCCError)
+        if not keyed:
+            _guard.warn_other_token(url, headers, self._allow_insecure_http)
 
     def _build_url(self, path: str) -> str:
         """Join base_url and path, handling slashes correctly."""

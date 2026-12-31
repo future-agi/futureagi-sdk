@@ -1,10 +1,11 @@
 """Which requests that carry API keys may be sent over plain ``http://``.
 
 A request carries a key when its final headers (client defaults merged with per-call headers, after
-authentication hooks and cookies ran) hold ``X-Api-Key``, ``X-Secret-Key`` or any non-empty
-``Authorization`` header.
+authentication hooks and cookies ran) hold ``X-Api-Key``, ``X-Secret-Key`` or an ``Authorization``
+header with a Bearer, Basic or Context value.
 
-* ``https://`` and requests without a key are left as they are.
+* ``https://`` and requests without a key are left as they are. An ``Authorization`` header with
+  another kind of token, sent over plain ``http://``, gives one warning for each host.
 * Plain ``http://`` to a loopback host is sent directly, through no proxy.
 * Plain ``http://`` to any other host is refused before a connection is made, unless
   ``FI_ALLOW_INSECURE_HTTP=1`` or ``allow_insecure_http=True`` is set. With the opt-in the request is
@@ -15,6 +16,7 @@ from __future__ import annotations
 
 import importlib
 import ipaddress
+import logging
 import os
 import re
 from typing import Any, Callable, Dict, Optional, Tuple
@@ -25,6 +27,10 @@ INSECURE_HTTP_ENV = "FI_ALLOW_INSECURE_HTTP"
 ERROR_CODE = "insecure_http_origin"
 
 _KEY_HEADERS = frozenset({"x-api-key", "x-secret-key"})
+_KEY_KIND = re.compile(r"(bearer|basic|context)\b", re.IGNORECASE)  # Context: the credential of fi.platform.ContextAuth
+_GATEWAY_KEY = "sk-agentcc-"
+_KEY_VARIABLES = ("FI_API_KEY", "FI_SECRET_KEY", "AGENTCC_API_KEY")
+_TOKEN_PARTS = re.compile(r"[\s,;=\"']+")
 _SCHEME = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*):")
 _CONTROL = re.compile(r"[\x00-\x20\x7f]")
 
@@ -46,8 +52,12 @@ def _items(headers: Any):
 
 
 def _authorization_holds_key(value: str) -> bool:
-    """Any non-empty ``Authorization`` value counts as a key, matching the TypeScript SDK."""
-    return bool(value.strip())
+    """Whether ``value`` is a Bearer, Basic or Context value, or holds one of our keys in another form. A token of
+    another kind is one that the caller's own server asks for: it is sent, with a warning (:func:`warn_other_token`)."""
+    if _KEY_KIND.match(value) or _GATEWAY_KEY in value:
+        return True
+    own_keys = {os.environ.get(name) for name in _KEY_VARIABLES} - {None, ""}
+    return not own_keys.isdisjoint(_TOKEN_PARTS.split(value))
 
 
 def carries_key(headers: Any) -> bool:
@@ -178,6 +188,23 @@ def requires_direct(
         f"{INSECURE_HTTP_ENV}=1 (or pass allow_insecure_http=True where the client accepts it) to send over http:// "
         "without a proxy.",
     )
+
+
+_other_token_hosts: set = set()
+
+
+def warn_other_token(url: Any, headers: Any, allow_insecure_http: Any = None) -> None:
+    """Warn, once for each host in a process, when a request without a key of ours sends an ``Authorization`` header
+    over plain ``http://``. Loopback and the opt-in give no warning."""
+    plain, host = _target(url)
+    if not plain or host in _other_token_hosts or (host and is_loopback_host(host)) or insecure_http_allowed(allow_insecure_http):
+        return
+    if any(header_name(name) == "authorization" and _text(value).strip() for name, value in _items(headers)):
+        _other_token_hosts.add(host)
+        logging.getLogger("fi").warning(
+            "The Authorization header is sent to %s over plain http://, where others can read it. Use https:// where "
+            "you can, or set %s=1 to stop this warning.", host or "this host", INSECURE_HTTP_ENV,
+        )
 
 
 # --- redirects of ``requests`` calls ------------------------------------------------------------
