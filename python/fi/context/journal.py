@@ -49,14 +49,25 @@ class SafeProject:
                 7,
             )
         self.path = Path(os.path.abspath(project))
+        # An ancestor is only entered, never listed, and a shared /home often allows
+        # just that. O_PATH asks for no read permission; systems without it still do.
+        enter = getattr(os, "O_PATH", os.O_RDONLY)
+        parts = self.path.parts[1:]
         self.fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
         try:
-            for part in self.path.parts[1:]:
+            for position, part in enumerate(parts, start=1):
+                access = os.O_RDONLY if position == len(parts) else enter
                 fd = os.open(
-                    part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=self.fd
+                    part, access | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=self.fd
                 )
                 os.close(self.fd)
                 self.fd = fd
+        except PermissionError as exc:
+            os.close(self.fd)
+            raise InstallationError(
+                "destination_forbidden",
+                "No permission to read the project or to enter a directory above it.",
+            ) from exc
         except OSError as exc:
             os.close(self.fd)
             raise InstallationError(
