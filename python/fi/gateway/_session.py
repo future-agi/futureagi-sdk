@@ -52,6 +52,9 @@ class Session:
         If the current path is ``/research``, calling ``step("summarize")``
         makes it ``/research/summarize``.
         """
+        from fi.gateway._header_contract import enum_value
+
+        name = enum_value(name)
         self._steps.append(name)
         if self.path == "/":
             self.path = f"/{name}"

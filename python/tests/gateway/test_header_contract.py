@@ -21,6 +21,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Iterator
+from enum import Enum
 from typing import Any
 
 import httpx
@@ -416,6 +417,45 @@ def test_spaces_around_a_label_are_not_sent(caplog: pytest.LogCaptureFixture) ->
     assert "request_id is not sent" in message
 
 
+class Label(str, Enum):
+    PROD = "prod"
+    TIER = "tier"
+
+
+class Plan(Enum):
+    GOLD = "gold"
+    LEVEL = 3
+
+
+def test_an_enum_is_sent_as_its_value(caplog: pytest.LogCaptureFixture) -> None:
+    """``request_metadata`` holds ``prod`` for ``Label.PROD``, and a key's rules may allow only that."""
+    caplog.set_level(logging.WARNING, logger="agentcc")
+    properties: Any = {"env": Label.PROD, Label.TIER: Plan.GOLD, "level": Plan.LEVEL}
+    with respx.mock:
+        route = respx.post(CHAT).mock(return_value=httpx.Response(200, json=COMPLETION))
+        client = AgentCC(api_key=KEY, base_url=BASE)
+        with client.session(session_id="s", name=Label.PROD) as session:
+            session.step(Label.PROD)
+            session.step("search")
+            client.chat.completions.create(model="m", messages=MSG, properties=properties, request_id=Label.PROD)
+        sent = route.calls.last.request.headers
+    labels = {
+        "x-agentcc-property-env": "prod",
+        "x-agentcc-property-tier": "gold",
+        "x-agentcc-request-id": "prod",
+        "x-agentcc-session-name": "prod",
+        "x-agentcc-session-path": "/prod/search",
+    }
+    assert {name: value for name, value in sent.items() if name.startswith("x-agentcc-")} == {"x-agentcc-session-id": "s", **labels}
+    assert session.path == "/prod/search"
+    (message,) = _warnings(caplog)  # a number is not sent, also as the value of an Enum
+    assert "properties['level'] is not sent" in message
+    headers = create_headers(
+        properties=properties, request_id=Label.PROD, session_name=Label.PROD, session_path="/prod/search"
+    )
+    assert headers == labels and {type(value) for value in headers.values()} == {str}
+
+
 @pytest.mark.parametrize(
     ("properties", "sent", "warnings"),
     [
@@ -509,6 +549,7 @@ def test_a_later_call_names_only_what_is_new(caplog: pytest.LogCaptureFixture) -
         ({}, {"request_metadata": {"tier": 3}}),
         ({"metadata": {"tier": 3}}, {}),
         ({}, {"metadata": {"tier": 3}}),
+        ({}, {"metadata": {Label.TIER: 3}}),
         ({}, {"extra_headers": {"x-agentcc-config": '{"metadata":{"tier":3}}'}}),
         ({}, {"extra_headers": {b"X-AgentCC-Metadata": b'{"tier":3}'}}),
         ({}, {"extra_headers": {b"X-AgentCC-Property-Tier": b"own"}}),
@@ -525,6 +566,16 @@ def test_a_value_the_caller_gives_in_the_metadata_or_a_header_is_kept(
     assert request.headers["x-agentcc-property-team"] == "a"
     (message,) = _warnings(caplog)
     assert message.startswith("fi.gateway: not sent: properties['tier']. The metadata")
+
+
+def test_a_value_in_the_metadata_of_a_speech_call_is_kept() -> None:
+    """The gateway checks it against the rules of a key, as it does for the calls above."""
+    with respx.mock:
+        route = respx.post(f"{BASE}/v1/audio/speech").mock(return_value=httpx.Response(200, content=b"ID3"))
+        AgentCC(api_key=KEY, base_url=BASE).audio.speech.create(
+            model="m", input="q", voice="v", extra_body={"metadata": {"tier": 3}}, properties={"tier": "vip", "team": "a"}
+        )
+    assert _labels_sent(route.calls.last.request) == ["property-team"]
 
 
 def test_a_property_goes_between_a_default_header_and_an_extra_header() -> None:

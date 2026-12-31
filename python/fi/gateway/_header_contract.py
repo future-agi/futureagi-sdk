@@ -34,6 +34,7 @@ import re
 import threading
 from collections.abc import Iterable as IterableABC
 from collections.abc import Mapping
+from enum import Enum
 from numbers import Number
 from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 
@@ -77,6 +78,14 @@ def warn_not_sent(param: str, header: str, hint: str = "") -> None:
     warn_once(param, message)
 
 
+def enum_value(value: Any) -> Any:
+    """The value of an Enum member, as JSON metadata holds it: ``str()`` gives its name in Python
+    (``Env.PROD``). Anything else as it is."""
+    if not isinstance(value, Enum):
+        return value
+    return str.__str__(value) if isinstance(value, str) else enum_value(value.value)
+
+
 def tracking_headers(
     *,
     request_id: Optional[str] = None,
@@ -93,6 +102,7 @@ def tracking_headers(
     headers: Dict[str, str] = {}
 
     def add(param: str, header: str, value: Any, limit: int) -> None:
+        value = enum_value(value)
         if value is None or not str(value):
             return
         text = str(value).strip()
@@ -109,7 +119,7 @@ def tracking_headers(
     add("session name", "x-agentcc-session-name", session_name, 255)
     add("session path", "x-agentcc-session-path", session_path, 1024)
     try:
-        labels = {str(name): value for name, value in dict(properties or {}).items()}
+        labels = {str(enum_value(name)): enum_value(value) for name, value in dict(properties or {}).items()}
     except (TypeError, ValueError):
         labels = {}
         warn_once("properties", "fi.gateway: properties is not sent: it takes a dict of names and values.")
@@ -148,7 +158,14 @@ _LABELS = {
     "x-agentcc-session-path": (2, "session_path", "session path"),
     "x-agentcc-request-id": (3, "client_request_id", "request_id"),
 }
-_BODY_METADATA_PATHS = ("/v1/chat/completions", "/v1/completions", "/v1/responses", "/v1/embeddings")
+# Of a speech call the gateway checks the metadata of the body against the rules of a key; it does not record it.
+_BODY_METADATA_PATHS = (
+    "/v1/chat/completions",
+    "/v1/completions",
+    "/v1/responses",
+    "/v1/embeddings",
+    "/v1/audio/speech",
+)
 
 
 class Label(str):
@@ -208,7 +225,7 @@ def leave_out_surplus_labels(headers: Dict[str, str], path: str = "", body: Any 
     names = {label[1] for label in map(_label, config) if label}
     names.update(_json_object(others.get("x-agentcc-metadata", config.get("x-agentcc-metadata"))))
     if path.endswith(_BODY_METADATA_PATHS):
-        names.update(map(str, _json_object((body or {}).get("metadata"))))
+        names.update(str(enum_value(name)) for name in _json_object((body or {}).get("metadata")))
 
     size = sum(len(header) + len(str(value)) + 4 for header, value in others.items())
     added = 0
