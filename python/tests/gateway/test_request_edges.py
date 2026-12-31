@@ -275,7 +275,7 @@ def test_a_connection_closed_by_the_server_is_a_lost_connection(closing_server, 
 def test_a_key_that_cannot_be_a_header_is_not_in_the_error(closing_server, cls, call) -> None:
     url = f"http://127.0.0.1:{closing_server.server_address[1]}"
     with pytest.raises(AgentCCError, match="not valid HTTP") as caught:
-        _call(cls, call, api_key=f"{KEY}\n", base_url=url)
+        _call(cls, call, api_key=KEY, base_url=url, default_headers={"Authorization": f"Bearer {KEY} "})
     assert isinstance(caught.value, httpx.LocalProtocolError)
     assert KEY not in "".join(traceback.format_exception(type(caught.value), caught.value, None))
     assert closing_server.received in ([], [b""])

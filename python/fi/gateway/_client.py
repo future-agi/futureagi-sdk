@@ -16,7 +16,7 @@ from fi.gateway._constants import (
     HEADER_SESSION_ID,
     NOT_GIVEN,
 )
-from fi.gateway._env import clean_base_url, env_api_key, env_base_url
+from fi.gateway._env import clean_api_key, clean_base_url, env_api_key, env_base_url
 
 
 def _timeout_of_a_copy(timeout: Any, client_timeout: Any) -> Any:
@@ -76,7 +76,7 @@ class AgentCC:
     ) -> None:
         from fi.gateway._exceptions import AgentCCError
 
-        self._api_key = api_key or env_api_key()
+        self._api_key = clean_api_key(api_key or env_api_key())
         if not self._api_key:
             raise AgentCCError(
                 "api_key is required. Pass it as a parameter or set the FI_GATEWAY_API_KEY "
@@ -458,7 +458,7 @@ class AsyncAgentCC:
     ) -> None:
         from fi.gateway._exceptions import AgentCCError
 
-        self._api_key = api_key or env_api_key()
+        self._api_key = clean_api_key(api_key or env_api_key())
         if not self._api_key:
             raise AgentCCError(
                 "api_key is required. Pass it as a parameter or set the FI_GATEWAY_API_KEY "

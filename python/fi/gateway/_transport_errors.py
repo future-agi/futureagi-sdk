@@ -91,6 +91,40 @@ class AnswerDecodingError(AgentCCError, httpx.DecodingError):
     pass
 
 
+class _UnicodeEncodeError(UnicodeEncodeError):
+    """``UnicodeEncodeError``, made from a text alone."""
+
+    def __init__(self, message: str) -> None:
+        UnicodeEncodeError.__init__(self, "ascii", "", 0, 1, "ordinal not in range(128)")
+        self.args = (message,)
+
+
+class NotASCIIError(AgentCCError, _UnicodeEncodeError):
+    """A header with a character that is not ASCII. ``object`` is not the header, which can be a key: every character
+    up to the place ``end`` is a ``?``."""
+
+    def __reduce__(self) -> Any:
+        make, args, state = super().__reduce__()
+        return make, args, {**state, **{name: getattr(self, name) for name in ("encoding", "object", "start", "end", "reason")}}
+
+
+def not_ascii_error(problem: str, position: int) -> NotASCIIError:
+    """``position`` counts from 1."""
+    error = NotASCIIError(f"{problem}: character {position} is a character that is not ASCII.")
+    error.object, error.start, error.end = "?" * position, position - 1, position
+    return error
+
+
+class NoAttemptError(AgentCCError, RuntimeError):
+    pass
+
+
+def no_attempt_error(retries: int, retry_policy: Any) -> NoAttemptError:
+    """For a request that was not sent because its number of retries is below 0."""
+    name = "max_retries" if retry_policy is None else "The highest number of retries in retry_policy"
+    return NoAttemptError(f"{name} must be 0 or more, got {retries}")
+
+
 _LOST = "Connection lost"
 _TIMEOUT = "Request timed out"
 _NOT_SENT = "Connection error"
