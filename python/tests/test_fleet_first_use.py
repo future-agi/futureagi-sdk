@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, List
+from unittest import mock
 
 import httpx
 import pytest
 
-from fi import AsyncClient, Client
-from fi.fleet import AsyncFleetClient, FleetAuthError, FleetClient, FleetError, FleetNotFoundError, FleetValidationError
+from fi import AsyncClient, AsyncFutureAGIClient, Client, FutureAGIClient
+from fi.fleet import AsyncFleetClient, FleetAuthError, FleetClient, FleetError, FleetNotFoundError
 from tests._fleet_calls import on_both
 
 CLOSED = 403, {"error": {"code": "unauthenticated", "message": "Explicit workspace authority is required for Workforce."}}
@@ -129,11 +131,56 @@ def use(fleet: Any) -> Any:
 def test_the_platform_client_needs_the_address_of_a_console(client_class: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OMEGA_API_KEY", "console-key")
     monkeypatch.setenv("OMEGA_CONSOLE_URL", "  ")
-    with Recorder() as platform:
+    with Recorder() as platform, Recorder() as console:
         client = client_class(base_url=platform.url)
-        with pytest.raises(FleetValidationError, match="Set OMEGA_CONSOLE_URL and OMEGA_API_KEY to the address"):
-            client.fleet
-    assert platform.requests == []
+        fleet = client.fleet
+        assert client.fleet is fleet
+        errors = use(fleet)
+        assert [error.code for error in errors] == ["missing_address"] * 3
+        assert "Set OMEGA_CONSOLE_URL and OMEGA_API_KEY to the address" in errors[0].message
+        assert platform.requests == []
+        monkeypatch.setenv("OMEGA_CONSOLE_URL", console.url)
+        use(client.fleet)
+        assert {r.get("authorization") for r in console.requests} == {"Bearer console-key"}
+
+
+# Neither a console nor a key, or settings that no request can be made with.
+SETTINGS: Any = [
+    {},
+    {"OMEGA_CONSOLE_URL": "localhost:4100"},
+    {"OMEGA_CONSOLE_URL": "http://[::1"},
+    {"OMEGA_CONSOLE_URL": "http://127.0.0.1:4100", "OMEGA_API_KEY": "a\nb", "OMEGA_ORG_ID": "a\nb"},
+]
+
+
+@pytest.mark.parametrize("settings", SETTINGS)
+@pytest.mark.parametrize("client_class", [Client, AsyncClient, FutureAGIClient, AsyncFutureAGIClient])
+def test_tools_that_read_every_attribute_of_a_client_work(
+    client_class: Any, settings: Dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name, value in settings.items():
+        monkeypatch.setenv(name, value)
+    client = client_class()
+    inspect.getmembers(client)
+    mock.create_autospec(client)
+    mock.MagicMock(spec=client)
+    assert hasattr(client, "fleet")
+    with pytest.raises((FleetError, httpx.InvalidURL)):
+        found = client.fleet.approve("a")
+        asyncio.run(found) if inspect.iscoroutine(found) else found
+
+
+def test_an_address_is_read_without_blanks_and_named_without_a_protocol(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name, value in {"OMEGA_CONSOLE_URL": " \t", "OMEGA_SERVER_URL": "http://127.0.0.1:4242/ \n"}.items():
+        monkeypatch.setenv(name, value)
+    for client_class in (FleetClient, AsyncFleetClient):
+        assert client_class().url == client_class("  ").url == "http://127.0.0.1:4242"
+        for address in ("console.local", "console.local:4100", "me:hidden@console.local:4100", "ftp://console.local"):
+            errors = use(client_class(address, "k", mode="console", max_retries=0))
+            text = f"The address {address.rpartition('@')[2]!r} does not begin with http:// or https://."
+            assert [error.message for error in errors] == [text] * 3
+    monkeypatch.setenv("OMEGA_SERVER_URL", " ")
+    assert FleetClient().url == AsyncFleetClient(" ").url == "http://127.0.0.1:4100"
 
 
 @pytest.mark.parametrize("fleet_client", [FleetClient, AsyncFleetClient, lambda: Client().fleet, lambda: AsyncClient().fleet])
@@ -151,10 +198,15 @@ def test_a_console_gets_its_own_key_or_none(fleet_client: Any, monkeypatch: pyte
 
 
 @pytest.mark.parametrize("client_class", [FleetClient, AsyncFleetClient])
+@pytest.mark.parametrize("own_http_client", [False, True])
 @pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
-def test_a_redirect_is_not_followed(client_class: Any, status: int) -> None:
+def test_a_redirect_is_not_followed(client_class: Any, own_http_client: bool, status: int) -> None:
+    options: Dict[str, Any] = {}
+    if own_http_client:
+        http_class = httpx.Client if client_class is FleetClient else httpx.AsyncClient
+        options = {"http_client": http_class(follow_redirects=True), "mode": "console"}
     with Recorder() as other, Recorder(status, Location=f"http://localhost:{other.port}/os/agents") as console:
-        errors = use(client_class(console.url, "console-key"))
+        errors = use(client_class(console.url, "console-key", **options))
     assert ["a redirect" in error.message for error in errors] == [True, True, True]
     assert (len(console.requests) >= 3, other.requests) == (True, [])
 

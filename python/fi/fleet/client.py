@@ -76,6 +76,8 @@ _TRIGGER_PROTOCOL = "signed-webhook-v1"
 def _judge_send(client: "FleetClient | AsyncFleetClient", url: str, headers: Mapping[str, str]) -> None:
     """Refuse to send a key over plain http to a public host. `stream` sends its events request to the URL its first
     request was judged for."""
+    if client._refused is not None:
+        raise client._refused.with_traceback(None)
     if client._uses_placeholder_url:
         return
 
@@ -117,11 +119,7 @@ def _header_value(name: str, value: Any) -> str:
 
 
 def _resolve_url(url: Optional[str], transport: Any = None) -> str:
-    resolved = (
-        url
-        or os.environ.get("OMEGA_CONSOLE_URL")
-        or os.environ.get("OMEGA_SERVER_URL")
-    )
+    resolved = (url or "").strip() or _address_set()
     if not resolved:
         resolved = _TRANSPORT_URL if transport is not None else _DEFAULT_FLEET_URL
     return resolved.rstrip("/")
@@ -133,27 +131,52 @@ def _resolve_api_key(api_key: Optional[str]) -> Optional[str]:
     return (os.environ.get("OMEGA_API_KEY") or "").strip() or None
 
 
-def console_url() -> str:
-    """The address for ``Client().fleet``. The platform has another address and another key, so there is no default."""
-    for name in ("OMEGA_CONSOLE_URL", "OMEGA_SERVER_URL"):
-        found = (os.environ.get(name) or "").strip()
-        if found:
-            return found
-    raise FleetValidationError(
-        400,
-        "missing_address",
-        f"The address of the Future AGI platform does not work with `fi.fleet` yet. {SET_BOTH}",
-    )
+def _address_set() -> str:
+    """The address in the environment, or an empty text."""
+    found = (os.environ.get(name, "").strip() for name in ("OMEGA_CONSOLE_URL", "OMEGA_SERVER_URL"))
+    return next(filter(None, found), "")
+
+
+def fleet_of(client: Any, fleet_class: Any) -> Any:
+    """``Client().fleet``. Tools read every attribute of a client, also for people who do not use Fleet, so what is
+    wrong with the settings is raised by the first call and not here. The platform has another address and another key,
+    so there is no default."""
+    fleet = client._fleet_client
+    if fleet is None or fleet._refused is not None:
+        cfg = client._transport.config
+        options = dict(timeout=cfg.timeout, max_retries=cfg.max_retries, allow_insecure_http=cfg.allow_insecure_http)
+        try:
+            if not _address_set():
+                raise FleetValidationError(
+                    400,
+                    "missing_address",
+                    f"The address of the Future AGI platform does not work with `fi.fleet` yet. {SET_BOTH}",
+                )
+            fleet = fleet_class(**options)
+        except (FleetError, httpx.InvalidURL) as error:
+            # One that sends nothing. It is replaced when the settings are right.
+            fleet = fleet or fleet_class("http://missing.invalid", "", org_id="-", workspace_id="-", **options)
+            fleet._refused = error
+        client._fleet_client = fleet
+    return fleet
+
+
+def _no_protocol(url: str, exc: Exception) -> str:
+    """The sentence for an address that httpx cannot use and does not name, or an empty text."""
+    if not isinstance(exc, httpx.UnsupportedProtocol):
+        return ""
+    return f"The address {url.rpartition('@')[2]!r} does not begin with http:// or https://."
 
 
 def _connection_error(url: str, exc: Exception, secrets: Iterable[str]) -> FleetError:
     parts = httpx.URL(url)
     where = f"{parts.scheme}://{parts.netloc.decode('ascii')}"  # without a user name and password
     hint = f" {SET_BOTH}" if url == _DEFAULT_FLEET_URL else ""
+    text = _no_protocol(url, exc) or f"{where}: {str(exc) or 'HTTP connection failed'}.{hint}"
     return FleetError(
         status_code=None,
         code="connection_error",
-        message=mask_secrets(f"{where}: {str(exc) or 'HTTP connection failed'}.{hint}", secrets),
+        message=mask_secrets(text, secrets),
         secrets=secrets,
     )
 
@@ -843,7 +866,7 @@ def _cut_stream(run_id: str, last_event_id: Optional[str | int]) -> FleetError:
 
 
 def _stream_failure(
-    exc: httpx.HTTPError, decoder: _SSEDecoder, resumed_from: Optional[str | int], secrets: Iterable[str]
+    url: str, exc: httpx.HTTPError, decoder: _SSEDecoder, resumed_from: Optional[str | int], secrets: Iterable[str]
 ) -> FleetError:
     """A connection that broke while events were read, or, as ``stream_error``, one that was never made."""
     last_event_id = decoder.last_id or resumed_from
@@ -853,7 +876,7 @@ def _stream_failure(
         return _cut_stream(decoder.run_id, last_event_id)
     return FleetError(
         code="stream_error",
-        message=mask_secrets(str(exc) or "SSE stream failed", secrets),
+        message=mask_secrets(_no_protocol(url, exc) or str(exc) or "SSE stream failed", secrets),
         details={"runId": decoder.run_id, "lastEventId": last_event_id},
         secrets=secrets,
     )
@@ -1828,6 +1851,7 @@ class FleetClient:
         return self._resolved_mode or self.mode
 
     _no_agent_server = False  # what a look at the server said
+    _refused: Optional[Exception] = None  # why the client of the platform has no Fleet server to call
 
     def _is_agent_server(self) -> bool:
         """Whether an agent server answers. With ``mode="auto"`` this asks it once, when nothing told it before."""
@@ -1905,6 +1929,7 @@ class FleetClient:
                 kwargs: Dict[str, Any] = {
                     "headers": req_headers,
                     "timeout": req_timeout,
+                    "follow_redirects": False,  # a client passed in may follow them
                 }
                 if params:
                     kwargs["params"] = {
@@ -2307,7 +2332,7 @@ class FleetClient:
 
         try:
             with self._http.stream(
-                "GET", url, headers=sse_headers, timeout=self.timeout
+                "GET", url, headers=sse_headers, timeout=self.timeout, follow_redirects=False
             ) as response:
                 if is_error_answer(response):
                     response.read()
@@ -2319,7 +2344,7 @@ class FleetClient:
                             return
             self._require_ended(url, decoder, last_event_id)
         except httpx.HTTPError as exc:
-            raise _stream_failure(exc, decoder, last_event_id, secrets) from exc
+            raise _stream_failure(self.url, exc, decoder, last_event_id, secrets) from exc
 
     def stream(
         self,
@@ -2359,7 +2384,7 @@ class FleetClient:
 
         try:
             with self._http.stream(
-                "GET", url, headers=sse_headers, timeout=self.timeout
+                "GET", url, headers=sse_headers, timeout=self.timeout, follow_redirects=False
             ) as response:
                 if is_error_answer(response):
                     response.read()
@@ -2371,7 +2396,7 @@ class FleetClient:
                             return
             self._require_ended(url, decoder, last_event_id)
         except httpx.HTTPError as exc:
-            raise _stream_failure(exc, decoder, last_event_id, secrets) from exc
+            raise _stream_failure(self.url, exc, decoder, last_event_id, secrets) from exc
 
     @_knows_server
     def runs(
@@ -2869,6 +2894,7 @@ class AsyncFleetClient:
         return self._resolved_mode or self.mode
 
     _no_agent_server = False  # what a look at the server said
+    _refused: Optional[Exception] = None  # why the client of the platform has no Fleet server to call
 
     async def _is_agent_server(self) -> bool:
         """See :meth:`FleetClient._is_agent_server`."""
@@ -2945,6 +2971,7 @@ class AsyncFleetClient:
                 kwargs: Dict[str, Any] = {
                     "headers": req_headers,
                     "timeout": req_timeout,
+                    "follow_redirects": False,  # a client passed in may follow them
                 }
                 if params:
                     kwargs["params"] = {
@@ -3354,7 +3381,7 @@ class AsyncFleetClient:
 
         try:
             async with self._http.stream(
-                "GET", url, headers=sse_headers, timeout=self.timeout
+                "GET", url, headers=sse_headers, timeout=self.timeout, follow_redirects=False
             ) as response:
                 if is_error_answer(response):
                     await response.aread()
@@ -3366,7 +3393,7 @@ class AsyncFleetClient:
                             return
             await self._require_ended(url, decoder, last_event_id)
         except httpx.HTTPError as exc:
-            raise _stream_failure(exc, decoder, last_event_id, secrets) from exc
+            raise _stream_failure(self.url, exc, decoder, last_event_id, secrets) from exc
 
     async def stream(
         self,
@@ -3406,7 +3433,7 @@ class AsyncFleetClient:
 
         try:
             async with self._http.stream(
-                "GET", url, headers=sse_headers, timeout=self.timeout
+                "GET", url, headers=sse_headers, timeout=self.timeout, follow_redirects=False
             ) as response:
                 if is_error_answer(response):
                     await response.aread()
@@ -3418,7 +3445,7 @@ class AsyncFleetClient:
                             return
             await self._require_ended(url, decoder, last_event_id)
         except httpx.HTTPError as exc:
-            raise _stream_failure(exc, decoder, last_event_id, secrets) from exc
+            raise _stream_failure(self.url, exc, decoder, last_event_id, secrets) from exc
 
     @_knows_server_async
     async def runs(

@@ -172,19 +172,11 @@ class Client(_SyncClientBase):
         """Lazy Fleet client (`fi.fleet.FleetClient`) bound to Omega Console / Agent Server.
 
         Its address, key and workspace are `OMEGA_CONSOLE_URL`, `OMEGA_API_KEY` and `OMEGA_WORKSPACE_ID`, not those of
-        this client."""
-        if self._fleet_client is None:
-            from fi.fleet import FleetClient
-            from fi.fleet.client import console_url
+        this client. Without an address its first call raises `FleetValidationError`."""
+        from fi.fleet import FleetClient
+        from fi.fleet.client import fleet_of
 
-            cfg = self._transport.config
-            self._fleet_client = FleetClient(
-                url=console_url(),
-                timeout=cfg.timeout,
-                max_retries=cfg.max_retries,
-                allow_insecure_http=cfg.allow_insecure_http,
-            )
-        return self._fleet_client
+        return fleet_of(self, FleetClient)
 
     def request(
         self,
@@ -271,19 +263,11 @@ class AsyncClient(_AsyncClientBase):
         """Lazy async Fleet client (`fi.fleet.AsyncFleetClient`) bound to Omega Console / Agent Server.
 
         Its address, key and workspace are `OMEGA_CONSOLE_URL`, `OMEGA_API_KEY` and `OMEGA_WORKSPACE_ID`, not those of
-        this client."""
-        if self._fleet_client is None:
-            from fi.fleet import AsyncFleetClient
-            from fi.fleet.client import console_url
+        this client. Without an address its first call raises `FleetValidationError`."""
+        from fi.fleet import AsyncFleetClient
+        from fi.fleet.client import fleet_of
 
-            cfg = self._transport.config
-            self._fleet_client = AsyncFleetClient(
-                url=console_url(),
-                timeout=cfg.timeout,
-                max_retries=cfg.max_retries,
-                allow_insecure_http=cfg.allow_insecure_http,
-            )
-        return self._fleet_client
+        return fleet_of(self, AsyncFleetClient)
 
     async def request(
         self,
