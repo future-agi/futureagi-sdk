@@ -169,7 +169,7 @@ def _code_evaluator(code: str) -> Dict[str, Any]:
     ("def evaluate(output, **kwargs): return score(kwargs)", {}, OUTPUT, "can read inputs that it does not list"),
     ("def evaluate(output, **kwargs): return score(kwargs)", {"mapping": OUTPUT}, OUTPUT, None),
     ("def evaluate(output, word='a'): return word", {"config": {"params": {"word": ""}}}, OUTPUT, "runs with word='a'"),
-    ("def main(output, limit=5): return limit", {}, OUTPUT, "no value for it. Give the value in config={\"params\": {...}}, with another config_name"),
+    ("def main(output, limit=5): return limit", {}, OUTPUT, "no value for it. Give the value in config={\"params\": {...}}. Config 'is_json' exists now"),
     ("def main(output, limit=5): return limit", {"config": {"params": {"limit": 5}}}, OUTPUT, None),
     ("def evaluate(output, **kwargs): return output", {"mapping": OUTPUT, "config": {"params": {"limt": 5}}}, OUTPUT, "The call names 'limt'"),
     ("def evaluate(output, reference=None): ...", {}, OUTPUT, "without a value for 'reference'"),
@@ -258,6 +258,9 @@ def test_score_traces_keeps_a_mapping_that_cannot_be_checked() -> None:
     ("def evaluate(output, limit=None): ...", {}, {"limit": 5}, "Eval template 'is_json' runs with limit=5, which does not come"),
     ("def evaluate(output, limit=5): ...", {}, {"limit": 9}, "limit=9, which does not come from this call"),
     ("def evaluate(output, limit=5): ...", {"config": {"params": {"limit": 9}}}, {"limit": 9}, None),
+    # The same call again: the platform has filled in the other setting.
+    ("def evaluate(output, limit=5, strict=True): ...", {"config": {"params": {"limit": 9}}}, {"limit": 9, "strict": True}, None),
+    ("def evaluate(output, limit=0.5): ...", {"config": {"params": {"limit": 7}}}, {"limit": 7.0}, None),
     ("def evaluate(output, limit=5): ...", {"mapping": {**OUTPUT, "limit": "limit"}}, None, None),
     ("def evaluate(output): ...", {}, None, None),
 ])

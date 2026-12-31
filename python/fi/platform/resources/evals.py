@@ -706,6 +706,16 @@ class _ConfigWant:
     has_mapping: bool = False
     whole_span: bool = False
 
+    def as_asked(self, stored: Any) -> Any:
+        """The ``stored`` config without the ``params`` that the server filled in next to those of the call. It also
+        stores a 7 as 7.0 when the setting is no integer."""
+        asked, params = _as_dict((self.config or {}).get("params")), _as_dict(_as_dict(stored).get("params"))
+        if not asked or not params:
+            return stored
+        kept = {key: asked[key] if key in asked and same_value(value, asked[key]) else value for key, value in params.items()
+                if key in asked or value is not None and not same_value(value, self.evaluator_settings.get(key))}
+        return {**_as_dict(stored), "params": kept}
+
     def new_config(self) -> Dict[str, Any]:
         """The config to create. The server would fill in the old default of a setting that is an input now."""
         config = dict(self.config or {})
@@ -720,10 +730,10 @@ class _ConfigWant:
             asked = _as_dict((self.config or {}).get("params"))
             params = {**self.evaluator_settings, **_as_dict(self.new_config().get("params"))}
             # An evaluator with settings takes no other name in params.
-            advice = None if self.evaluator_settings else 'Give the value in config={"params": {...}}, with another config_name.'
+            advice = None if self.evaluator_settings else 'Give the value in config={"params": {...}}.'
             if found is not None:
                 params = _as_dict(_as_dict(found.get("config")).get("params"))
-                advice = f"Config {self.name!r} has the settings of the time when it was made. Pass config_name to make another config."
+                advice = f"Config {self.name!r} has the settings of the time when it was made."
             notes += _value_notes(
                 name, inputs, self.mapping, params, asked, self.evaluator_settings, None, self.has_mapping, self.whole_span)
             old = {key: params[key] for key in inputs.names if params.get(key) is not None and key not in {*self.mapping, *asked}}
@@ -731,6 +741,8 @@ class _ConfigWant:
                 notes.append(f"Eval template {name!r} runs with {_settings_text(old)}, which does not come from this call. {advice}")
             notes += _setting_notes(name, inputs, self.mapping, params, asked, advice, found is not None)
         if notes:
+            # A call with another mapping or config is refused for the name of a config that exists.
+            notes.append(f"Config {self.name!r} exists now and is not changed: with another mapping or config, pass a new config_name.")
             warnings.warn(" ".join(notes), UserWarning, stacklevel=4)
 
 
@@ -1892,7 +1904,7 @@ class Evals(EvalsResource):
                 differs = "mapping"
             elif want.model is not NOT_GIVEN and (rd.get("model") or None) != want.model:
                 differs = "model"
-            elif want.config is not None and not _same_config(rd.get("config"), want.config):
+            elif want.config is not None and not _same_config(want.as_asked(rd.get("config")), want.config):
                 differs = "config"
             if differs is not None:
                 raise ScoreTracesError(
@@ -2153,7 +2165,7 @@ class AsyncEvals(AsyncEvalsResource):
                 differs = "mapping"
             elif want.model is not NOT_GIVEN and (rd.get("model") or None) != want.model:
                 differs = "model"
-            elif want.config is not None and not _same_config(rd.get("config"), want.config):
+            elif want.config is not None and not _same_config(want.as_asked(rd.get("config")), want.config):
                 differs = "config"
             if differs is not None:
                 raise ScoreTracesError(
