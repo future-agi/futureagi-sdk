@@ -41,6 +41,7 @@ export interface AgentSourceInput {
   readonly name?: string;
 }
 
+/** Inline messages source for tts, stt, and image experiments; llm uses promptSource. */
 export interface InlineMessagesSourceInput {
   readonly kind?: "messages";
   readonly messages: ReadonlyArray<Record<string, unknown>>;
@@ -195,6 +196,41 @@ export function agentSource(input: AgentSourceInput): AgentSourceInput {
 
 export function inlineMessagesSource(input: InlineMessagesSourceInput): InlineMessagesSourceInput {
   return { ...input, kind: "messages" };
+}
+
+function rejectInlineScores(items: ReadonlyArray<Record<string, unknown>>): void {
+  const scoreKeys = ["score", "scores", "passed"] as const;
+  items.forEach((item, index) => {
+    const present = scoreKeys.filter((key) => key in item);
+    if (present.length > 0) {
+      throw new Error(
+        `uploadResults does not accept inline ${present.join(", ")} fields (row ${index + 1}); ` +
+          "use score_refs or evaluateExternalRun() to score uploaded results.",
+      );
+    }
+  });
+}
+
+function validateExternalEvaluationScope(
+  evaluatorVersionId: string | undefined,
+  itemIds: ReadonlyArray<string> | undefined,
+  mapping: Record<string, string> | undefined,
+): { versionId: string; itemIds?: string[]; mapping?: Record<string, string> } {
+  const versionId = String(evaluatorVersionId ?? "").trim();
+  const normalizedItemIds = itemIds === undefined ? undefined : asList(itemIds);
+  const normalizedMapping = mapping === undefined ? undefined : { ...mapping };
+  if (
+    !versionId &&
+    (!normalizedItemIds ||
+      normalizedItemIds.length === 0 ||
+      !normalizedMapping ||
+      Object.keys(normalizedMapping).length === 0)
+  ) {
+    throw new Error(
+      "evaluatorVersionId is required unless both non-empty itemIds and mapping are provided.",
+    );
+  }
+  return { versionId, itemIds: normalizedItemIds, mapping: normalizedMapping };
 }
 
 export function httpSource(input: HttpSourceInput): HttpSourceInput {
@@ -1410,11 +1446,18 @@ export class Experiments extends ExperimentsResource {
     if (evaluations.length === 0) {
       throw new Error("At least one evaluation metric is required.");
     }
+    const experimentType = params.experimentType ?? "llm";
+    const promptConfig = sources.map(serializeSource);
+    if (experimentType === "llm" && promptConfig.some((source) => "messages" in source)) {
+      throw new Error(
+        "inlineMessagesSource is not supported for llm experiments; use promptSource with promptId and promptVersion instead.",
+      );
+    }
     const body: Record<string, unknown> = {
       name: params.name,
       dataset_id: params.datasetId,
-      experiment_type: params.experimentType ?? "llm",
-      prompt_config: sources.map(serializeSource),
+      experiment_type: experimentType,
+      prompt_config: promptConfig,
       user_eval_metrics: evaluations.map(serializeEval),
     };
     if (params.description !== undefined) body.description = params.description;
@@ -1443,7 +1486,7 @@ export class Experiments extends ExperimentsResource {
         status: "PREVIEW",
         datasetId: params.datasetId,
         snapshotDatasetId: null,
-        experimentType: params.experimentType ?? "llm",
+        experimentType,
         workflowId: null,
         message: "Dry-run preview: no experiment was created or uploaded.",
         raw: {
@@ -2162,13 +2205,18 @@ export class Experiments extends ExperimentsResource {
     },
     options?: RequestOptions,
   ): Promise<Record<string, unknown>> {
+    const scope = validateExternalEvaluationScope(
+      params.evaluatorVersionId,
+      params.itemIds,
+      params.mapping,
+    );
     const body: Record<string, unknown> = {
       run_id: params.evalRunId ?? randomUuid(),
       evaluator_metric_id: params.evaluatorMetricId,
     };
-    if (params.evaluatorVersionId !== undefined) body.evaluator_version_id = params.evaluatorVersionId;
-    if (params.itemIds !== undefined) body.item_ids = asList(params.itemIds);
-    if (params.mapping !== undefined) body.mapping = { ...params.mapping };
+    if (scope.versionId) body.evaluator_version_id = scope.versionId;
+    if (scope.itemIds !== undefined) body.item_ids = scope.itemIds;
+    if (scope.mapping !== undefined) body.mapping = scope.mapping;
     const res = await this._raw(
       "POST",
       `/model-hub/experiment-runs/${encodeURIComponent(runId)}/evaluate/`,
@@ -2245,6 +2293,7 @@ export class Experiments extends ExperimentsResource {
       throw new Error("batchSize must be an integer between 1 and 100");
     }
     const results = asList(items);
+    rejectInlineScores(results);
     const explicitRunId = (params.runId ?? "").trim();
     const shouldCreate =
       params.create !== undefined

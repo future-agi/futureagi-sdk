@@ -104,7 +104,12 @@ class AgentSource:
 
 @dataclass(frozen=True)
 class InlineMessagesSource:
-    """Inline prompt messages source (supports llm, tts, stt, and image experiments)."""
+    """Inline messages source for ``tts``, ``stt``, and ``image`` experiments.
+
+    LLM experiments must use :class:`PromptSource` with ``prompt_id`` and
+    ``prompt_version`` because the backend does not accept inline messages for
+    that experiment type.
+    """
 
     messages: List[Dict[str, Any]]
     model: Union[str, Dict[str, Any]]
@@ -396,6 +401,43 @@ def _serialize_source(source: ExperimentSource) -> Dict[str, Any]:
             payload["messages"] = [payload["messages"]]
         return payload
     raise TypeError(f"Unsupported experiment source type: {type(source).__name__}")
+
+
+def _normalize_uuid_identifier(value: Any) -> Any:
+    return str(value) if isinstance(value, uuid.UUID) else value
+
+
+def _normalize_uuid_identifiers(values: Optional[Sequence[Any]]) -> Optional[List[Any]]:
+    if values is None:
+        return None
+    return [_normalize_uuid_identifier(value) for value in values]
+
+
+def _reject_inline_scores(items: Sequence[Mapping[str, Any]]) -> None:
+    score_keys = ("score", "scores", "passed")
+    for index, item in enumerate(items, start=1):
+        present = [key for key in score_keys if key in item]
+        if present:
+            fields = ", ".join(present)
+            raise ValueError(
+                f"upload_results does not accept inline {fields} fields (row {index}); "
+                "use score_refs or evaluate_external_run() to score uploaded results."
+            )
+
+
+def _validate_external_evaluation_scope(
+    evaluator_version_id: Optional[str],
+    item_ids: Optional[Sequence[str]],
+    mapping: Optional[Mapping[str, str]],
+) -> tuple[str, Optional[List[str]], Optional[Dict[str, str]]]:
+    version_id = str(evaluator_version_id or "").strip()
+    normalized_item_ids = as_list(item_ids) if item_ids is not None else None
+    normalized_mapping = dict(mapping) if mapping is not None else None
+    if not version_id and (not normalized_item_ids or not normalized_mapping):
+        raise ValueError(
+            "evaluator_version_id is required unless both non-empty item_ids and mapping are provided."
+        )
+    return version_id, normalized_item_ids, normalized_mapping
 
 
 def _serialize_eval(metric: ExperimentEvalInput) -> Dict[str, Any]:
@@ -1254,11 +1296,17 @@ def _build_create_body(
         raise ValueError("At least one experiment source is required.")
     if not evaluations:
         raise ValueError("At least one evaluation metric is required.")
+    serialized_sources = [_serialize_source(s) for s in as_list(sources)]
+    if experiment_type == "llm" and any("messages" in source for source in serialized_sources):
+        raise ValueError(
+            "InlineMessagesSource is not supported for llm experiments; use PromptSource "
+            "with prompt_id and prompt_version instead."
+        )
     body: Dict[str, Any] = {
         "name": name,
         "dataset_id": dataset_id,
         "experiment_type": experiment_type,
-        "prompt_config": [_serialize_source(s) for s in as_list(sources)],
+        "prompt_config": serialized_sources,
         "user_eval_metrics": [_serialize_eval(e) for e in as_list(evaluations)],
     }
     if description is not None:
@@ -1853,6 +1901,13 @@ class Experiments(ExperimentsResource):
         options: Optional[RequestOptions] = None,
     ) -> ExperimentRun:
         """Start a V2 dataset experiment with typed sources and return an `ExperimentRun` handle."""
+        dataset_id = _normalize_uuid_identifier(dataset_id)
+        column_id = _normalize_uuid_identifier(column_id)
+        row_ids = _normalize_uuid_identifiers(row_ids)
+        split_ids = _normalize_uuid_identifiers(split_ids)
+        start_from_experiment_id = _normalize_uuid_identifier(start_from_experiment_id)
+        carry_over_from_experiment_id = _normalize_uuid_identifier(carry_over_from_experiment_id)
+        dataset_version_id = _normalize_uuid_identifier(dataset_version_id)
         body = _build_create_body(
             name=name,
             dataset_id=dataset_id,
@@ -1940,6 +1995,10 @@ class Experiments(ExperimentsResource):
         related result fields.  Rows are fetched in bounded pages and retain their
         source ``row_id`` when uploaded.
         """
+        dataset_id = _normalize_uuid_identifier(dataset_id)
+        experiment_id = _normalize_uuid_identifier(experiment_id)
+        run_id = _normalize_uuid_identifier(run_id)
+        dataset_version_id = _normalize_uuid_identifier(dataset_version_id)
         if limit is not None and (
             isinstance(limit, bool) or not isinstance(limit, int) or limit < 1
         ):
@@ -2011,7 +2070,14 @@ class Experiments(ExperimentsResource):
         if evaluators is not None:
             upload_kwargs["evaluator_metric_ids"] = as_list(evaluators)
         return self.upload_results(
-            result_items,
+            [
+                {
+                    key: value
+                    for key, value in item.items()
+                    if key not in {"score", "scores", "passed"}
+                }
+                for item in result_items
+            ],
             dataset_id=dataset_id,
             experiment_id=experiment_id,
             run_id=run_id,
@@ -2705,16 +2771,19 @@ class Experiments(ExperimentsResource):
         options: Optional[RequestOptions] = None,
     ) -> Dict[str, Any]:
         """Score an external experiment run with an evaluator metric (W7)."""
+        version_id, normalized_item_ids, normalized_mapping = _validate_external_evaluation_scope(
+            evaluator_version_id, item_ids, mapping
+        )
         body: Dict[str, Any] = {
             "run_id": eval_run_id or str(uuid.uuid4()),
             "evaluator_metric_id": evaluator_metric_id,
         }
-        if evaluator_version_id is not None:
-            body["evaluator_version_id"] = evaluator_version_id
-        if item_ids is not None:
-            body["item_ids"] = as_list(item_ids)
-        if mapping is not None:
-            body["mapping"] = dict(mapping)
+        if version_id:
+            body["evaluator_version_id"] = version_id
+        if normalized_item_ids is not None:
+            body["item_ids"] = normalized_item_ids
+        if normalized_mapping is not None:
+            body["mapping"] = normalized_mapping
         res = self._t.raw(
             "POST",
             f"/model-hub/experiment-runs/{quote(run_id, safe='')}/evaluate/",
@@ -2795,6 +2864,7 @@ class Experiments(ExperimentsResource):
         if not (1 <= batch_size <= 100):
             raise ValueError("batch_size must be between 1 and 100")
         rows = [dict(r) for r in as_list(items)]
+        _reject_inline_scores(rows)
         explicit_run_id = (run_id or "").strip()
         should_create = (
             bool(create)
@@ -3195,6 +3265,13 @@ class AsyncExperiments(AsyncExperimentsResource):
         on_poll: Optional[Callable[[AsyncExperimentRun], None]] = None,
         options: Optional[RequestOptions] = None,
     ) -> AsyncExperimentRun:
+        dataset_id = _normalize_uuid_identifier(dataset_id)
+        column_id = _normalize_uuid_identifier(column_id)
+        row_ids = _normalize_uuid_identifiers(row_ids)
+        split_ids = _normalize_uuid_identifiers(split_ids)
+        start_from_experiment_id = _normalize_uuid_identifier(start_from_experiment_id)
+        carry_over_from_experiment_id = _normalize_uuid_identifier(carry_over_from_experiment_id)
+        dataset_version_id = _normalize_uuid_identifier(dataset_version_id)
         body = _build_create_body(
             name=name,
             dataset_id=dataset_id,
@@ -3918,16 +3995,19 @@ class AsyncExperiments(AsyncExperimentsResource):
         mapping: Optional[Mapping[str, str]] = None,
         options: Optional[RequestOptions] = None,
     ) -> Dict[str, Any]:
+        version_id, normalized_item_ids, normalized_mapping = _validate_external_evaluation_scope(
+            evaluator_version_id, item_ids, mapping
+        )
         body: Dict[str, Any] = {
             "run_id": eval_run_id or str(uuid.uuid4()),
             "evaluator_metric_id": evaluator_metric_id,
         }
-        if evaluator_version_id is not None:
-            body["evaluator_version_id"] = evaluator_version_id
-        if item_ids is not None:
-            body["item_ids"] = as_list(item_ids)
-        if mapping is not None:
-            body["mapping"] = dict(mapping)
+        if version_id:
+            body["evaluator_version_id"] = version_id
+        if normalized_item_ids is not None:
+            body["item_ids"] = normalized_item_ids
+        if normalized_mapping is not None:
+            body["mapping"] = normalized_mapping
         res = await self._t.raw(
             "POST",
             f"/model-hub/experiment-runs/{quote(run_id, safe='')}/evaluate/",
@@ -4007,6 +4087,7 @@ class AsyncExperiments(AsyncExperimentsResource):
         if not (1 <= batch_size <= 100):
             raise ValueError("batch_size must be between 1 and 100")
         rows = [dict(r) for r in as_list(items)]
+        _reject_inline_scores(rows)
         explicit_run_id = (run_id or "").strip()
         should_create = (
             bool(create)

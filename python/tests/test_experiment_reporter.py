@@ -123,6 +123,7 @@ def test_experiment_test_reporter_preserves_identity_io_scores_and_provenance(
     assert uploaded[0]["items"][0]["metadata"]["inputs"] == {
         "question": "Capital of Japan?"
     }
+    assert "scores" not in uploaded[0]["items"][0]
 
     persisted = json.loads(out_file.read_text(encoding="utf-8"))
     assert persisted["run_id"] == "run-py-1"

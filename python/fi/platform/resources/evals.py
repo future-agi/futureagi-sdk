@@ -11,6 +11,7 @@ import json
 import math
 import re
 import time
+import uuid
 import warnings
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
@@ -170,6 +171,10 @@ class TraceScore:
 
 def _non_empty(value: Any) -> bool:
     return isinstance(value, str) and value.strip() != ""
+
+
+def _normalize_uuid_identifier(value: Any) -> Any:
+    return str(value) if isinstance(value, uuid.UUID) else value
 
 
 def _trace_uuid(trace_id: Any) -> str:
@@ -1952,6 +1957,7 @@ class Evals(EvalsResource):
 
         ``docs/evaluations.md`` in the repository says what the warnings mean, and lists the known limits.
         """
+        dataset = _normalize_uuid_identifier(dataset)
         if not _non_empty(dataset):
             raise EvalRunError("dataset must be a dataset id or name")
         templates = _normalize_eval_templates(eval_templates)
@@ -2199,6 +2205,7 @@ class AsyncEvals(AsyncEvalsResource):
         options: Optional[RequestOptions] = None,
     ) -> EvalRunResult:
         """Async mirror of `Evals.run`: run eval templates over a dataset, poll, and return per-row scores + summary."""
+        dataset = _normalize_uuid_identifier(dataset)
         if not _non_empty(dataset):
             raise EvalRunError("dataset must be a dataset id or name")
         templates = _normalize_eval_templates(eval_templates)

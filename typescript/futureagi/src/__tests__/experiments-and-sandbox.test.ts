@@ -96,6 +96,7 @@ describe("ExperimentRun and dataset native run options", () => {
     const run = await experiments.run({
       name: "ts-eval",
       datasetId: "ds-1",
+      experimentType: "tts",
       sources: [
         promptSource({ promptId: "p-1", promptVersion: "pv-1", model: "gpt-4o-mini" }),
         agentSource({ agentId: "ag-1", agentVersion: "agv-1" }),

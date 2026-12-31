@@ -1,0 +1,169 @@
+from __future__ import annotations
+
+import asyncio
+import uuid
+from typing import Any
+
+import pytest
+
+import fi.platform.resources.evals as evals_module
+from fi.platform.resources.evals import AsyncEvals, Evals
+from fi.platform.resources.experiments import (
+    AsyncExperiments,
+    EvalMetric,
+    Experiments,
+    InlineMessagesSource,
+    PromptSource,
+)
+
+
+class _SyncTransport:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, dict[str, Any] | None, Any]] = []
+
+    def raw(self, method: str, path: str, *, query=None, body=None, unwrap=None, options=None):
+        self.calls.append((method, path, query, body))
+        return {"result": {"experiment_id": "exp-1", "run_id": "run-1", "status": "started"}}
+
+
+class _AsyncTransport:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, dict[str, Any] | None, Any]] = []
+
+    async def raw(self, method: str, path: str, *, query=None, body=None, unwrap=None, options=None):
+        self.calls.append((method, path, query, body))
+        return {"result": {"experiment_id": "exp-1", "run_id": "run-1", "status": "started"}}
+
+
+@pytest.mark.parametrize("field", ["score", "scores", "passed"])
+def test_upload_results_rejects_inline_scores_before_network(field: str) -> None:
+    transport = _SyncTransport()
+    with pytest.raises(ValueError, match="does not accept inline"):
+        Experiments(transport).upload_results(
+            [{"example_id": "row-1", field: False}], create=False
+        )
+    assert transport.calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["score", "scores", "passed"])
+async def test_async_upload_results_rejects_inline_scores_before_network(field: str) -> None:
+    transport = _AsyncTransport()
+    with pytest.raises(ValueError, match="does not accept inline"):
+        await AsyncExperiments(transport).upload_results(
+            [{"example_id": "row-1", field: False}], create=False
+        )
+    assert transport.calls == []
+
+
+def test_experiments_run_normalizes_uuid_dataset_and_rejects_llm_inline_messages() -> None:
+    dataset_id = uuid.uuid4()
+    transport = _SyncTransport()
+    run = Experiments(transport).run(
+        name="uuid-run",
+        dataset_id=dataset_id,  # type: ignore[arg-type]
+        sources=[PromptSource(prompt_id="p-1", prompt_version="v-1", model="m")],
+        evaluations=[EvalMetric(template_id="t-1", name="quality")],
+    )
+    assert run.experiment_id == "exp-1"
+    assert transport.calls[0][3]["dataset_id"] == str(dataset_id)
+
+    with pytest.raises(ValueError, match="InlineMessagesSource.*llm"):
+        Experiments(_SyncTransport()).run(
+            name="bad-inline",
+            dataset_id="ds-1",
+            sources=[InlineMessagesSource(messages=[{"role": "user", "content": "hi"}], model="m")],
+            evaluations=[EvalMetric(template_id="t-1", name="quality")],
+        )
+
+
+@pytest.mark.asyncio
+async def test_async_experiments_run_normalizes_uuid_dataset() -> None:
+    dataset_id = uuid.uuid4()
+    transport = _AsyncTransport()
+    run = await AsyncExperiments(transport).run(
+        name="uuid-run",
+        dataset_id=dataset_id,  # type: ignore[arg-type]
+        sources=[PromptSource(prompt_id="p-1", prompt_version="v-1", model="m")],
+        evaluations=[EvalMetric(template_id="t-1", name="quality")],
+    )
+    assert run.experiment_id == "exp-1"
+    assert transport.calls[0][3]["dataset_id"] == str(dataset_id)
+
+
+@pytest.mark.asyncio
+async def test_async_experiments_run_rejects_llm_inline_messages() -> None:
+    with pytest.raises(ValueError, match="InlineMessagesSource.*llm"):
+        await AsyncExperiments(_AsyncTransport()).run(
+            name="bad-inline",
+            dataset_id="ds-1",
+            sources=[InlineMessagesSource(messages=[{"role": "user", "content": "hi"}], model="m")],
+            evaluations=[EvalMetric(template_id="t-1", name="quality")],
+        )
+
+
+@pytest.mark.parametrize("async_mode", [False, True])
+def test_evals_run_normalizes_uuid_dataset(monkeypatch: pytest.MonkeyPatch, async_mode: bool) -> None:
+    dataset_id = uuid.uuid4()
+    captured: dict[str, Any] = {}
+
+    def fake_dataset_run(*args: Any) -> None:
+        captured["dataset_id"] = args[3]
+        return None
+
+    monkeypatch.setattr(evals_module, "_dataset_run", fake_dataset_run)
+    if async_mode:
+        async def fake_adrive(steps: Any) -> Any:
+            return steps
+
+        monkeypatch.setattr(evals_module, "_adrive", fake_adrive)
+        result = asyncio.run(
+            AsyncEvals(_AsyncTransport()).run(
+                dataset=dataset_id,  # type: ignore[arg-type]
+                eval_templates="template-1",
+                wait=False,
+            )
+        )
+    else:
+        monkeypatch.setattr(evals_module, "_drive", lambda steps: steps)
+        result = Evals(_SyncTransport()).run(
+            dataset=dataset_id,  # type: ignore[arg-type]
+            eval_templates="template-1",
+            wait=False,
+        )
+    assert result is None
+    assert captured["dataset_id"] == str(dataset_id)
+
+
+def test_evaluate_external_run_requires_scope_without_version() -> None:
+    transport = _SyncTransport()
+    exps = Experiments(transport)
+    with pytest.raises(ValueError, match="evaluator_version_id.*item_ids.*mapping"):
+        exps.evaluate_external_run("run-1", evaluator_metric_id="metric-1")
+    assert transport.calls == []
+
+    result = exps.evaluate_external_run(
+        "run-1",
+        evaluator_metric_id="metric-1",
+        item_ids=["row-1"],
+        mapping={"output": "output"},
+    )
+    assert result["experiment_id"] == "exp-1"
+    assert transport.calls[-1][3]["item_ids"] == ["row-1"]
+    assert transport.calls[-1][3]["mapping"] == {"output": "output"}
+
+
+@pytest.mark.asyncio
+async def test_async_evaluate_external_run_requires_scope_without_version() -> None:
+    transport = _AsyncTransport()
+    exps = AsyncExperiments(transport)
+    with pytest.raises(ValueError, match="evaluator_version_id.*item_ids.*mapping"):
+        await exps.evaluate_external_run("run-1", evaluator_metric_id="metric-1")
+    assert transport.calls == []
+    await exps.evaluate_external_run(
+        "run-1",
+        evaluator_metric_id="metric-1",
+        item_ids=["row-1"],
+        mapping={"output": "output"},
+    )
+    assert transport.calls[-1][3]["mapping"] == {"output": "output"}

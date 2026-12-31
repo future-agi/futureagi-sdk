@@ -97,7 +97,9 @@ ONE_VALUE = {
     "set_schedule notification_emails": (
         lambda c, x: c.experiments.set_schedule(U, frequency="daily", notification_emails=x), "a@b.test"),
     "evaluate_external_run item_ids": (
-        lambda c, x: c.experiments.evaluate_external_run(U, evaluator_metric_id=U, eval_run_id=U, item_ids=x), V),
+        lambda c, x: c.experiments.evaluate_external_run(
+            U, evaluator_metric_id=U, eval_run_id=U, item_ids=x, mapping={"output": "output"}
+        ), V),
     "upload_results items": (lambda c, x: c.experiments.upload_results(x, run_id=U), {"example_id": V}),
     "upload_results expected_items": (lambda c, x: _upload(c, expected_items=x), {"example_id": "planned"}),
     "upload_results evaluator_metric_ids": (lambda c, x: _upload(c, evaluator_metric_ids=x), "metric"),
