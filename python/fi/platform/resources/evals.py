@@ -12,7 +12,6 @@ import math
 import re
 import time
 import warnings
-from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from typing import (
@@ -63,7 +62,10 @@ _HEX32_RE = re.compile(r"^[0-9a-f]{32}$", re.IGNORECASE)
 _OUTPUT_KEYS = frozenset({"text", "output", "response", "answer", "actual_output"})
 _INPUT_KEYS = frozenset({"input", "query", "question", "prompt"})
 _READBACK_LAG = frozenset({400, 404, 503})
-_BUSY_ROW = frozenset({"pending", "running"})
+_TASK_VALUES = "/tracer/eval-task/get_usage/"
+_TASK_LOG = "/tracer/eval-task/get_eval_task_logs/"
+_LOG_PAGES = 100  # the server has no more pages than this
+_NO_VALUE = "the evaluation succeeded, but its task does not give the value: read it from the trace with client.traces.get"
 _DATE_MARGIN = timedelta(seconds=60)
 _PROJECT_PAGE_SIZE = 100
 _PROJECT_PAGES = 50
@@ -339,21 +341,6 @@ def _root_span(detail: Any) -> Optional[Dict[str, Any]]:
     return spans[0] if spans else None
 
 
-def _find_node(nodes: Any, span_id: str) -> Optional[Dict[str, Any]]:
-    if not isinstance(nodes, list):
-        return None
-    for node in nodes:
-        d = _as_dict(node)
-        if not d:
-            continue
-        if _span_of(d).get("id") == span_id:
-            return d
-        child = _find_node(d.get("children"), span_id)
-        if child is not None:
-            return child
-    return None
-
-
 def _parse_instant(value: Any) -> Optional[datetime]:
     if not isinstance(value, str) or not value:
         return None
@@ -377,123 +364,6 @@ def _date_range(start_times: Sequence[Any]) -> Optional[List[str]]:
         earliest.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
         latest.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
     ]
-
-
-def _verdict(result: Any) -> Optional[bool]:
-    if isinstance(result, bool):
-        return result
-    if not isinstance(result, str):
-        return None
-    word = result.strip().lower()
-    if word in ("pass", "passed"):
-        return True
-    if word in ("fail", "failed"):
-        return False
-    return None
-
-
-def _config_rows(detail: Any, span_id: str, config_id: str) -> List[Dict[str, Any]]:
-    d = _as_dict(detail)
-    node = _find_node(d.get("observation_spans"), span_id)
-    rows = node.get("eval_scores") if isinstance(node, Mapping) else None
-    if not isinstance(rows, list):
-        return []
-    out: List[Dict[str, Any]] = []
-    for row in rows:
-        rd = _as_dict(row)
-        if rd.get("eval_config_id") == config_id or rd.get("custom_eval_config_id") == config_id:
-            out.append(rd)
-    return out
-
-
-def _row_key(row: Mapping[str, Any]) -> str:
-    return json.dumps(
-        [
-            row.get("status"),
-            row.get("result"),
-            row.get("score"),
-            row.get("explanation"),
-            row.get("error"),
-            row.get("skipped"),
-            row.get("skipped_reason"),
-        ],
-        sort_keys=True,
-    )
-
-
-def _new_rows(rows: Sequence[Dict[str, Any]], before: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    earlier = Counter(_row_key(r) for r in before)
-    out: List[Dict[str, Any]] = []
-    for row in rows:
-        k = _row_key(row)
-        if earlier[k] > 0:
-            earlier[k] -= 1
-        else:
-            out.append(row)
-    return out
-
-
-def _from_row(base: TraceScore, row: Optional[Mapping[str, Any]]) -> TraceScore:
-    if not row:
-        return base
-    eval_name = row["eval_name"] if _non_empty(row.get("eval_name")) else base.eval_name
-    status_str = str(row.get("status") or "")
-    if status_str in _BUSY_ROW:
-        return TraceScore(
-            trace_id=base.trace_id,
-            span_id=base.span_id,
-            eval_name=eval_name,
-            config_id=base.config_id,
-            task_id=base.task_id,
-            status="pending",
-            result=None,
-            score=None,
-            passed=None,
-            error=None,
-        )
-    if row.get("error") is True or status_str == "errored":
-        err = row["explanation"] if _non_empty(row.get("explanation")) else "evaluation errored"
-        return TraceScore(
-            trace_id=base.trace_id,
-            span_id=base.span_id,
-            eval_name=eval_name,
-            config_id=base.config_id,
-            task_id=base.task_id,
-            status="failed",
-            result=None,
-            score=None,
-            passed=None,
-            error=err,
-        )
-    if row.get("skipped") is True or status_str == "skipped":
-        reason = f"skipped: {row['skipped_reason']}" if _non_empty(row.get("skipped_reason")) else "skipped"
-        return TraceScore(
-            trace_id=base.trace_id,
-            span_id=base.span_id,
-            eval_name=eval_name,
-            config_id=base.config_id,
-            task_id=base.task_id,
-            status="failed",
-            result=None,
-            score=None,
-            passed=None,
-            error=reason,
-        )
-    result = row.get("result")
-    raw_score = row.get("score")
-    score = float(raw_score) if isinstance(raw_score, (int, float)) and not isinstance(raw_score, bool) else None
-    return TraceScore(
-        trace_id=base.trace_id,
-        span_id=base.span_id,
-        eval_name=eval_name,
-        config_id=base.config_id,
-        task_id=base.task_id,
-        status="completed",
-        result=result,
-        score=score,
-        passed=_verdict(result),
-        error=None,
-    )
 
 
 def _merge_extra_query(options: Optional[RequestOptions], extra: Dict[str, Any]) -> RequestOptions:
@@ -520,14 +390,17 @@ class _ConfigWant:
     model: Union[str, None, NotGiven]
 
 
-class ScoreTracesTask:
-    """Handle returned by `client.evals.score_traces(..., wait=False)`."""
+class _TaskScores:
+    """The scores of one eval task, read from the task itself.
+
+    The page of a trace shows only its latest score, some seconds late, and does not say which
+    task wrote it. The task has the value of each of its own evaluations as soon as it is there.
+    """
 
     def __init__(
         self,
         *,
-        evals: "Evals",
-        traces: TracesResource,
+        evals: Any,
         task_id: str,
         config_id: str,
         template_id: str,
@@ -535,12 +408,10 @@ class ScoreTracesTask:
         eval_name: str,
         trace_ids: List[str],
         span_ids: List[str],
-        before: List[List[Dict[str, Any]]],
         default_timeout_s: float,
         default_poll_interval_s: float,
     ) -> None:
         self._evals = evals
-        self._traces = traces
         self.task_id = task_id
         self.config_id = config_id
         self.template_id = template_id
@@ -548,58 +419,192 @@ class ScoreTracesTask:
         self.eval_name = eval_name
         self.trace_ids = list(trace_ids)
         self.span_ids = list(span_ids)
-        self._before = before
         self._default_timeout_s = default_timeout_s
         self._default_poll_interval_s = default_poll_interval_s
 
-    def _read_trace(self, index: int, options: Optional[RequestOptions]) -> TraceScore:
-        trace_id = self.trace_ids[index]
-        span_id = self.span_ids[index]
-        base = TraceScore(
-            trace_id=trace_id,
-            span_id=span_id,
-            eval_name=self.eval_name,
-            config_id=self.config_id,
-            task_id=self.task_id,
-            status="pending",
-            result=None,
-            score=None,
-            passed=None,
-            error=None,
-        )
+    def _read(self, path: str, query: Dict[str, Any], options: Optional[RequestOptions]) -> Any:
+        """The answer to a GET request, or None when the server cannot give it yet."""
+        raise NotImplementedError
+
+    def _values_query(self) -> Dict[str, Any]:
+        return {"eval_task_id": self.task_id, "eval_id": self.config_id, "span_aggregation": "true"}
+
+    def _scores(self, values: Any) -> List[TraceScore]:
+        """One score per trace; ``pending`` for a trace without a successful evaluation so far."""
+        by_span = _as_dict(_as_dict(values).get("span_aggregation"))
+        scores = []
+        for trace_id, span_id in zip(self.trace_ids, self.span_ids):
+            found = [e for e in map(_as_dict, _as_dict(by_span.get(span_id)).values()) if e.get("id") == self.config_id]
+            score = TraceScore(
+                trace_id=trace_id,
+                span_id=span_id,
+                eval_name=self.eval_name,
+                config_id=self.config_id,
+                task_id=self.task_id,
+                status="completed" if found else "pending",
+                result=None,
+                score=None,
+                passed=None,
+                error=None,
+            )
+            scores.append(_valued(score, found[0].get("value")) if found else score)
+        return scores
+
+    def _steps(self, options: Optional[RequestOptions]) -> Any:
+        """The steps of ``results``: each request is yielded, and its answer sent back."""
+        # The status comes first: the values of a completed task do not change any more.
+        status = _as_dict((yield self._evals.tasks.get(self.task_id, options=options))).get("status")
+        values = yield self._read(_TASK_VALUES, self._values_query(), options)
+        scores = self._scores(values)
+        if values is None:
+            return scores
+        if status == "failed":
+            scores = _failed(scores, "eval task failed")
+        elif status == "completed" and any(score.status == "pending" for score in scores):
+            scores = self._finished(scores, (yield self._read(_TASK_LOG, {"eval_task_id": self.task_id}, options)))
+        if any(map(_without_value, scores)):
+            scores = yield from self._logged(scores, options)
+        return scores
+
+    def _logged(self, scores: List[TraceScore], options: Optional[RequestOptions]) -> Any:
+        """``scores`` with the values that the task gives only in its log.
+
+        The server reads the value for the output type that the evaluator declares. A composite evaluator, or
+        one made with the form for custom evaluators, declares none, and then the value is null.
+        """
+        missing = {score.span_id for score in scores if _without_value(score)}
+        query = {"eval_task_id": self.task_id, "eval_id": self.config_id, "include_summary": "false",
+                 "period": "365d", "page_size": 100}
+        later = [replace(score, status="pending") if _without_value(score) else score for score in scores]
+        rows: Dict[Any, Dict[str, Any]] = {}
+        for page in range(1, _LOG_PAGES + 1):
+            answer = yield self._read(_TASK_VALUES, {**query, "page": page}, options)
+            if answer is None:  # the server cannot give it now
+                return later
+            log = _as_dict(_as_dict(answer).get("logs"))
+            for row in map(_as_dict, log.get("results") or []):  # the newest first
+                rows.setdefault(row.get("span_id"), row)
+            if missing <= rows.keys() or not log.get("has_more"):
+                break
+
+        found = {span_id: _logged_value(_as_dict(rows.get(span_id, {}).get("detail"))) for span_id in missing}
+        template: Any = {}
+        if any(isinstance(value, str) for value in found.values()):
+            template = yield self._read(f"/model-hub/eval-templates/{self.template_id}/detail/", {}, options)
+            if template is None:  # a text can be a choice or not
+                return later
+        return [
+            _with_logged(score, found[score.span_id], rows.get(score.span_id, {}).get("reason"), _as_dict(template))
+            if _without_value(score) else score
+            for score in scores
+        ]
+
+    def _finished(self, scores: List[TraceScore], log: Any) -> List[TraceScore]:
+        """``scores`` of a completed task. A trace that has none failed, when all successful ones are there."""
+        counts = _as_dict(log)
+        successful = counts.get("success_count")
+        if not isinstance(successful, int) or successful > sum(score.status == "completed" for score in scores):
+            return scores
+        reasons = [str(_as_dict(group).get("sample")) for group in counts.get("error_groups") or [] if _as_dict(group).get("sample")]
+        if counts.get("skipped_count"):
+            reasons.append("skipped, for example because the span has no value for an input")
+        reason = " or ".join(dict.fromkeys(reasons)) or "the task has no evaluation of this trace"
+        return _failed(scores, reason)
+
+
+def _failed(scores: List[TraceScore], reason: str) -> List[TraceScore]:
+    return [replace(score, status="failed", error=reason) if score.status == "pending" else score for score in scores]
+
+
+def _valued(score: TraceScore, value: Any) -> TraceScore:
+    """``score`` with a stored value, in the form of the page of the trace."""
+    if isinstance(value, bool):
+        return replace(score, result=value, score=100.0 if value else 0.0, passed=value)
+    if isinstance(value, (int, float)):
+        return replace(score, score=round(value * 100, 2))  # a percentage
+    return replace(score, result=value or None)
+
+
+def _without_value(score: TraceScore) -> bool:
+    return score.status == "completed" and score.score is None and score.result is None
+
+
+def _with_logged(score: TraceScore, value: Any, reason: Any, template: Dict[str, Any]) -> TraceScore:
+    """``score`` with the value of its log row, whose evaluator has the details ``template``."""
+    is_choice = template.get("output_type") == "deterministic"
+    if value == "None" and not (is_choice and "None" in (template.get("choices") or [])):
+        # The text of an evaluation without a result, such as a composite evaluator whose parts all failed.
+        return replace(score, status="failed", error="the evaluation gave no result" + (f": {reason}" if reason else ""))
+    if is_choice and isinstance(value, str):
+        value = _labels(value)
+    return replace(score, error=_NO_VALUE) if value is None else _valued(score, value)
+
+
+def _logged_value(detail: Dict[str, Any]) -> Any:
+    for key in ("output_bool", "output_float"):
+        if detail.get(key) is not None:
+            return detail[key]
+    return detail.get("output_str") or _several_choices(detail.get("results_explanation"))
+
+
+def _several_choices(explanation: Any) -> Optional[List[Any]]:
+    """The choices of an evaluator from the form for custom evaluators that allows several.
+
+    They are in ``data`` when an agent chose them, the default of the form, and else in ``data.result``.
+    """
+    if isinstance(explanation, str):  # the server cuts a long one, for example after a long reason
+        start = re.match(r'\{"data":\s*(?:\{"result":\s*)?(?=\[)', explanation)
         try:
-            detail = self._traces.get(trace_id, project_id=self.project_id, options=options)
+            found = json.JSONDecoder().raw_decode(explanation, start.end())[0] if start else None
+        except ValueError:
+            return None
+    else:
+        found = _as_dict(explanation).get("data")
+        if isinstance(found, dict):
+            found = found.get("result")
+    return found if isinstance(found, list) and found else None
+
+
+def _labels(text: str) -> Optional[List[Any]]:
+    """The choices in the stored text of a choices evaluator: one label, or JSON with one entry per item."""
+    if text.endswith(" [truncated]"):
+        return None
+    try:
+        stored = json.loads(text)
+    except ValueError:
+        return [text]
+    items = stored if isinstance(stored, list) else [stored]
+    if not any(isinstance(item, dict) for item in items):
+        return [text]  # a label such as "2"
+    labels: List[Any] = []
+    for item in items:
+        choice = item.get("choice") if isinstance(item, dict) else item
+        choices = [choice] if isinstance(choice, str) else _as_dict(item).get("choices")
+        for label in choices if isinstance(choices, list) else []:
+            if label not in labels:
+                labels.append(label)
+    return labels or None
+
+
+class ScoreTracesTask(_TaskScores):
+    """Handle returned by `client.evals.score_traces(..., wait=False)`."""
+
+    def _read(self, path: str, query: Dict[str, Any], options: Optional[RequestOptions]) -> Any:
+        try:
+            return self._evals._t.raw("GET", path, query=query, options=options)
         except APIError as exc:
             if exc.status_code in _READBACK_LAG:
-                return base
+                return None
             raise
-        mine = _new_rows(_config_rows(detail, span_id, self.config_id), self._before[index])
-        settled = next((r for r in mine if str(r.get("status") or "") not in _BUSY_ROW), None)
-        return _from_row(base, settled if settled is not None else (mine[0] if mine else None))
 
     def results(self, *, options: Optional[RequestOptions] = None) -> List[TraceScore]:
-        scores = [self._read_trace(i, options) for i in range(len(self.trace_ids))]
-        if any(s.status == "pending" for s in scores):
-            task = self._evals.tasks.get(self.task_id, options=options)
-            if _as_dict(task).get("status") == "failed":
-                return [
-                    TraceScore(
-                        trace_id=s.trace_id,
-                        span_id=s.span_id,
-                        eval_name=s.eval_name,
-                        config_id=s.config_id,
-                        task_id=s.task_id,
-                        status="failed",
-                        result=None,
-                        score=None,
-                        passed=None,
-                        error="eval task failed",
-                    )
-                    if s.status == "pending"
-                    else s
-                    for s in scores
-                ]
-        return scores
+        steps = self._steps(options)
+        answer = None
+        try:
+            while True:
+                answer = steps.send(answer)
+        except StopIteration as done:
+            return done.value
 
     def wait(
         self,
@@ -619,86 +624,25 @@ class ScoreTracesTask:
             time.sleep(interval)
 
 
-class AsyncScoreTracesTask:
+class AsyncScoreTracesTask(_TaskScores):
     """Async handle returned by `await client.evals.score_traces(..., wait=False)`."""
 
-    def __init__(
-        self,
-        *,
-        evals: "AsyncEvals",
-        traces: AsyncTracesResource,
-        task_id: str,
-        config_id: str,
-        template_id: str,
-        project_id: str,
-        eval_name: str,
-        trace_ids: List[str],
-        span_ids: List[str],
-        before: List[List[Dict[str, Any]]],
-        default_timeout_s: float,
-        default_poll_interval_s: float,
-    ) -> None:
-        self._evals = evals
-        self._traces = traces
-        self.task_id = task_id
-        self.config_id = config_id
-        self.template_id = template_id
-        self.project_id = project_id
-        self.eval_name = eval_name
-        self.trace_ids = list(trace_ids)
-        self.span_ids = list(span_ids)
-        self._before = before
-        self._default_timeout_s = default_timeout_s
-        self._default_poll_interval_s = default_poll_interval_s
-
-    async def _read_trace(self, index: int, options: Optional[RequestOptions]) -> TraceScore:
-        trace_id = self.trace_ids[index]
-        span_id = self.span_ids[index]
-        base = TraceScore(
-            trace_id=trace_id,
-            span_id=span_id,
-            eval_name=self.eval_name,
-            config_id=self.config_id,
-            task_id=self.task_id,
-            status="pending",
-            result=None,
-            score=None,
-            passed=None,
-            error=None,
-        )
+    async def _read(self, path: str, query: Dict[str, Any], options: Optional[RequestOptions]) -> Any:
         try:
-            detail = await self._traces.get(trace_id, project_id=self.project_id, options=options)
+            return await self._evals._t.raw("GET", path, query=query, options=options)
         except APIError as exc:
             if exc.status_code in _READBACK_LAG:
-                return base
+                return None
             raise
-        mine = _new_rows(_config_rows(detail, span_id, self.config_id), self._before[index])
-        settled = next((r for r in mine if str(r.get("status") or "") not in _BUSY_ROW), None)
-        return _from_row(base, settled if settled is not None else (mine[0] if mine else None))
 
     async def results(self, *, options: Optional[RequestOptions] = None) -> List[TraceScore]:
-        scores = [await self._read_trace(i, options) for i in range(len(self.trace_ids))]
-        if any(s.status == "pending" for s in scores):
-            task = await self._evals.tasks.get(self.task_id, options=options)
-            if _as_dict(task).get("status") == "failed":
-                return [
-                    TraceScore(
-                        trace_id=s.trace_id,
-                        span_id=s.span_id,
-                        eval_name=s.eval_name,
-                        config_id=s.config_id,
-                        task_id=s.task_id,
-                        status="failed",
-                        result=None,
-                        score=None,
-                        passed=None,
-                        error="eval task failed",
-                    )
-                    if s.status == "pending"
-                    else s
-                    for s in scores
-                ]
-        return scores
+        steps = self._steps(options)
+        answer = None
+        try:
+            while True:
+                answer = await steps.send(answer)
+        except StopIteration as done:
+            return done.value
 
     async def wait(
         self,
@@ -1257,13 +1201,10 @@ class Evals(EvalsResource):
 
         span_ids: List[str] = []
         start_times: List[Any] = []
-        before: List[List[Dict[str, Any]]] = []
         for tid in deduped:
-            root, detail = self._scoring_root(traces, tid, project_id, options)
-            sid = str(root["id"])
-            span_ids.append(sid)
+            root = self._scoring_root(traces, tid, project_id, options)
+            span_ids.append(str(root["id"]))
             start_times.append(root.get("start_time"))
-            before.append(_config_rows(detail, sid, config_id))
 
         filters: Dict[str, Any] = {"trace_id": deduped, "span_id": span_ids}
         dr = _date_range(start_times)
@@ -1286,7 +1227,6 @@ class Evals(EvalsResource):
 
         task = ScoreTracesTask(
             evals=self,
-            traces=traces,
             task_id=str(task_id),
             config_id=config_id,
             template_id=template_id,
@@ -1294,7 +1234,6 @@ class Evals(EvalsResource):
             eval_name=eval_name,
             trace_ids=deduped,
             span_ids=span_ids,
-            before=before,
             default_timeout_s=float(timeout_s),
             default_poll_interval_s=float(poll_interval_s),
         )
@@ -1393,7 +1332,7 @@ class Evals(EvalsResource):
 
     def _scoring_root(
         self, traces: TracesResource, trace_id: str, project_id: str, options: Optional[RequestOptions]
-    ) -> Tuple[Dict[str, Any], Any]:
+    ) -> Dict[str, Any]:
         missing = ScoreTracesError(
             f"trace {trace_id} not found in project {project_id}; traces can take a few seconds to appear after export"
         )
@@ -1406,7 +1345,7 @@ class Evals(EvalsResource):
         root = _root_span(detail)
         if root is None:
             raise missing
-        return root, detail
+        return root
 
     def run(
         self,
@@ -1516,13 +1455,10 @@ class AsyncEvals(AsyncEvalsResource):
 
         span_ids: List[str] = []
         start_times: List[Any] = []
-        before: List[List[Dict[str, Any]]] = []
         for tid in deduped:
-            root, detail = await self._scoring_root(traces, tid, project_id, options)
-            sid = str(root["id"])
-            span_ids.append(sid)
+            root = await self._scoring_root(traces, tid, project_id, options)
+            span_ids.append(str(root["id"]))
             start_times.append(root.get("start_time"))
-            before.append(_config_rows(detail, sid, config_id))
 
         filters: Dict[str, Any] = {"trace_id": deduped, "span_id": span_ids}
         dr = _date_range(start_times)
@@ -1545,7 +1481,6 @@ class AsyncEvals(AsyncEvalsResource):
 
         task = AsyncScoreTracesTask(
             evals=self,
-            traces=traces,
             task_id=str(task_id),
             config_id=config_id,
             template_id=template_id,
@@ -1553,7 +1488,6 @@ class AsyncEvals(AsyncEvalsResource):
             eval_name=eval_name,
             trace_ids=deduped,
             span_ids=span_ids,
-            before=before,
             default_timeout_s=float(timeout_s),
             default_poll_interval_s=float(poll_interval_s),
         )
@@ -1652,7 +1586,7 @@ class AsyncEvals(AsyncEvalsResource):
 
     async def _scoring_root(
         self, traces: AsyncTracesResource, trace_id: str, project_id: str, options: Optional[RequestOptions]
-    ) -> Tuple[Dict[str, Any], Any]:
+    ) -> Dict[str, Any]:
         missing = ScoreTracesError(
             f"trace {trace_id} not found in project {project_id}; traces can take a few seconds to appear after export"
         )
@@ -1665,7 +1599,7 @@ class AsyncEvals(AsyncEvalsResource):
         root = _root_span(detail)
         if root is None:
             raise missing
-        return root, detail
+        return root
 
     async def run(
         self,
