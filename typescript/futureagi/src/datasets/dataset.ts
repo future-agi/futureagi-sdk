@@ -660,7 +660,7 @@ export class Dataset extends APIKeyAuth {
             static _handleError(response: AxiosResponse): never {
                 const reason = responseReason(response);
                 if (response.status === 401) {
-                    throw new DatasetAuthError("Authentication failed while fetching evaluation info.");
+                    throw new DatasetAuthError(`Authentication failed while fetching evaluation info${reason ? `: ${reason}` : '.'}`);
                 }
                 if (response.status === 403) {
                     throw new DatasetAuthError(`Access denied while fetching evaluation info: ${reason || response.statusText}`);

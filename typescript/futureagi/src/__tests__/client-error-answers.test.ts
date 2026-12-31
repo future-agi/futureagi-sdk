@@ -203,15 +203,93 @@ test.each([400, 403])("a %i does not repeat the credentials that the server echo
   );
 });
 
-test("a 401 keeps its fixed text about the keys", async () => {
+const ADVICE = "Invalid FI Client Authentication, please check your API key and secret key.";
+const WITH_ADVICE = ["prompt list", "prompt by name", "knowledge base", "queue", "annotation labels"];
+
+test.each(CALLS)("a 401 of %s says why the key is refused", async (name, call) => {
   await withServer(
-    () => ({ status: 401, body: { message: "some other text" } }),
-    async (options) => {
-      const error = await failure(Prompt.listTemplates(options));
-      expect(error).toBeInstanceOf(InvalidAuthError);
-      expect(error.message).toContain("check your API key");
+    () => ({ status: 401, body: { status: false, message: "API key has expired" } }),
+    async (options, sent) => {
+      const error = await failure(call(options));
+      expect(error).toBeInstanceOf(SDKException);
+      expect(error.message).toContain("API key has expired");
+      expect(sent).toHaveLength(1);
+      if (WITH_ADVICE.includes(name)) {
+        expect(error).toBeInstanceOf(InvalidAuthError);
+        expect(error.message).toBe(`API key has expired. ${ADVICE}`);
+        expect(error.getMessage()).toBe(error.message);
+      }
     },
   );
+});
+
+test.each([401, 403])("a %i without a reason keeps the general advice", async (status) => {
+  for (const body of ["", {}, "<html><h1>No</h1></html>"]) {
+    await withServer(
+      () => ({ status, body, ...(typeof body === "string" ? { type: "text/html" } : {}) }),
+      async (options) => expect((await failure(Prompt.listTemplates(options))).message).toBe(ADVICE),
+    );
+  }
+});
+
+test("a fallback chain that is refused says why", async () => {
+  await withServer(
+    () => ({ status: 403, body: { message: "Access denied to this workspace." } }),
+    async (options) => {
+      const error = await failure(Prompt.getTemplateByName("p", { ...options, version: "v1", fallbackChain: [{ label: "staging" }] }));
+      expect(error).toBeInstanceOf(InvalidAuthError);
+      expect(error.message).toContain("The last refusal was: Access denied to this workspace. Verify");
+    },
+  );
+});
+
+test.each([400, 401, 403, 500])("a CSV export that ends with a %i has the reason, not the JSON text", async (status) => {
+  await withServer(
+    () => ({ status, body: { status: false, message: "The queue is empty" } }),
+    async (options) => {
+      const error = await failure(new AnnotationQueue({ ...options, retryAttempts: 1 }).export("q", { format: "csv" }));
+      expect(error.message).toContain("The queue is empty");
+      expect(error.message).not.toContain("{");
+    },
+  );
+});
+
+describe("the reason of the server", () => {
+  const reasonFor = async (message: string, defaultHeaders: Record<string, string> = {}) =>
+    withServer(
+      () => ({ status: 403, body: { message } }),
+      async (options) => (await failure(Prompt.listTemplates({ ...options, defaultHeaders }))).message as string,
+    );
+
+  test.each([
+    ["This route expects a bearer token issued by the workspace", {}],
+    ["Access denied to this workspace", { "X-Auth-Mode": "workspace" }],
+    ["The session type is read-only access", { "X-Session-Type": "read-only access" }],
+    ["Tokens of this kind are standard", { "X-Token-Kind": "standard" }],
+  ])("keeps its ordinary words: %s", async (message, headers) => {
+    expect(await reasonFor(message, headers)).toBe(message);
+  });
+
+  test.each([
+    ["X-Password", "swordfish"],
+    ["X-Auth", "opensesame"],
+    ["X-Session-Id", "abcdefghij"],
+    ["X-Auth-Mode", "k3yk3yk3y"],
+    ["X-Secret-Key", "correct-horse-battery"],
+    ["Cookie", "theme=dark; sid=s3ssions3ssion"],
+    ["Authorization", "Bearer lettersonlytoken"],
+    ["Authorization", "Basic dXNlcjpwYXNzd29yZA=="],
+  ])("has no credential of the header %s, whole or in parts", async (name, value) => {
+    const parts = [value, ...value.split(/[\s;,=]+/)].filter((part) => part.length >= 8);
+    const text = await reasonFor(`no access for ${parts.join(" or ")} here`, { [name]: value });
+    expect(text).toContain("no access for");
+    for (const part of parts) expect(text).not.toContain(part);
+  });
+
+  test("has no token after Bearer that this request did not carry", async () => {
+    const text = await reasonFor("Bearer tok_5544 and bearer eyJhbGciOiJIUzIabcdefg and Bearer abcdefghijklmnopqrst");
+    expect(text).toBe("Bearer [REDACTED] and bearer [REDACTED] and Bearer [REDACTED]");
+  });
 });
 
 test("creating a prompt asks for its name once on each route before the create", async () => {
