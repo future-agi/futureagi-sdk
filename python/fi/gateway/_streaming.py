@@ -246,6 +246,44 @@ def _is_terminal(chunk: Any) -> bool:
     return isinstance(chunk, ResponseStreamEvent) and chunk.type in _TERMINAL_EVENT_TYPES
 
 
+class _FinishHold:
+    """Puts the usage and cost of the gateway's final chunk on the last chunk with choices.
+
+    Asked for metadata, the gateway ends a chat or completions stream with one more chunk, with
+    `choices: []`. The client asks for it on its own account, so the caller does not get it: a
+    chunk that carries `finish_reason` waits for it and takes over its `usage` and
+    `agentcc_metadata`. No other chunk waits. When none is waiting, `record` gets the final chunk.
+    This is also how the gateway itself sends the usage to a client that did not ask for metadata.
+    """
+
+    def __init__(self, on: bool, record: Callable[[Any], None]) -> None:
+        self._on = on
+        self._record = record
+        self._held: Any = None
+
+    def take(self, chunk: Any) -> Any:
+        """The chunk to hand out now that `chunk` has arrived, or `None`."""
+        if not self._on:
+            return chunk
+        if not chunk.choices and getattr(chunk, "agentcc_metadata", None) is not None:
+            held = self.release()
+            if held is None:
+                self._record(chunk)
+            else:
+                held.usage = chunk.usage or held.usage
+                held.agentcc_metadata = chunk.agentcc_metadata
+            return held
+        if any(choice.finish_reason for choice in chunk.choices):
+            held, self._held = self._held, chunk
+            return held
+        return chunk
+
+    def release(self) -> Any:
+        """The chunk still held, or `None`: nothing more will arrive for it."""
+        held, self._held = self._held, None
+        return held
+
+
 # ---------------------------------------------------------------------------
 # Stream (sync)
 # ---------------------------------------------------------------------------
@@ -265,6 +303,9 @@ class Stream:
     closed before its end (closed early, a loop that stopped, cancellation, KeyboardInterrupt)
     passes a `StreamError`, so it is not reported as a finished request. The client uses them
     for callbacks and session accounting; `usage` and `chunk_count` are what was seen by then.
+
+    `fold_final_chunk` hides the gateway's final chunk without choices: the chunk before it gets
+    the usage and `agentcc_metadata`, so every chunk has a choice.
     """
 
     def __init__(
@@ -274,9 +315,11 @@ class Stream:
         *,
         on_chunk: Callable[[Any], None] | None = None,
         on_finish: Callable[[Stream, Exception | None], None] | None = None,
+        fold_final_chunk: bool = False,
     ) -> None:
         self._response = response
         self._chunk_cls = chunk_cls
+        self._hold = _FinishHold(fold_final_chunk, self._record)
         self._agentcc = AgentCCMetadata.from_headers(dict(response.headers), http_response=response)
         self._is_cache_hit = False
         self._closed = False
@@ -322,6 +365,12 @@ class Stream:
     def __next__(self) -> ChatCompletionChunk:
         return next(self._iterator)
 
+    def __enter__(self) -> Stream:
+        return self
+
+    def __exit__(self, *args: Any) -> None:
+        self.close()
+
     @property
     def completion(self) -> ChatCompletion | None:
         """The chat completion the chunks seen so far add up to (chat streams only)."""
@@ -330,15 +379,18 @@ class Stream:
     def _note(self, chunk: Any) -> Any:
         """Record a chunk (usage, count, accumulation) and hand it to the chunk callback."""
         self.chunk_count += 1
+        self._record(chunk)
+        if self._on_chunk is not None:
+            self._on_chunk(chunk)
+        return chunk
+
+    def _record(self, chunk: Any) -> None:
         _note_cost(chunk, self._agentcc)
         usage = _usage_of(chunk)
         if usage is not None:
             self.usage = usage
         if self._accumulator is not None:
             self._accumulator.add(chunk)
-        if self._on_chunk is not None:
-            self._on_chunk(chunk)
-        return chunk
 
     def _iterate_chunks(self, parser: SSEParser) -> Iterator[Any]:
         try:
@@ -356,23 +408,32 @@ class Stream:
 
                     raise StreamError(f"Stream error: {data['error']}")
 
-                chunk = self._note(self._chunk_cls.model_validate(data))
+                chunk = self._hold.take(self._chunk_cls.model_validate(data))
+                if chunk is None:
+                    continue
+                self._note(chunk)
                 if _is_terminal(chunk):
                     self._completed = True  # set before the yield: the caller may stop right after it
                 yield chunk
             _refuse_page(self._response, self._page, self.chunk_count)
             # `[DONE]` or the end of the body: only now is the request finished.
+            if (held := self._hold.release()) is not None:
+                yield self._note(held)
             self._completed = True
         except (StreamError, APIStatusError) as e:
             # After `response.completed` the request is finished: a later error is still raised
             # to the caller but is not reported as a failed request.
             if not self._completed:
                 self._error = e
+            if (held := self._hold.release()) is not None:
+                yield self._note(held)
             raise
         except Exception as e:
             error = StreamError(f"Stream interrupted: {e}")
             if not self._completed:
                 self._error = error
+            if (held := self._hold.release()) is not None:
+                yield self._note(held)
             raise error from e
         finally:
             # Normal completion, an error, or the caller stopping early: the connection goes
@@ -466,9 +527,11 @@ class AsyncStream:
         *,
         on_chunk: Callable[[Any], None] | None = None,
         on_finish: Callable[[AsyncStream, Exception | None], None] | None = None,
+        fold_final_chunk: bool = False,
     ) -> None:
         self._response = response
         self._chunk_cls = chunk_cls
+        self._hold = _FinishHold(fold_final_chunk, self._record)
         self._agentcc = AgentCCMetadata.from_headers(dict(response.headers), http_response=response)
         self._is_cache_hit = False
         self._on_chunk = on_chunk
@@ -499,6 +562,12 @@ class AsyncStream:
     async def __anext__(self) -> Any:
         return await self._iterator.__anext__()
 
+    async def __aenter__(self) -> AsyncStream:
+        return self
+
+    async def __aexit__(self, *args: Any) -> None:
+        await self.aclose()
+
     @property
     def completion(self) -> ChatCompletion | None:
         """The chat completion the chunks seen so far add up to (chat streams only)."""
@@ -506,15 +575,18 @@ class AsyncStream:
 
     def _note(self, chunk: Any) -> Any:
         self.chunk_count += 1
+        self._record(chunk)
+        if self._on_chunk is not None:
+            self._on_chunk(chunk)
+        return chunk
+
+    def _record(self, chunk: Any) -> None:
         _note_cost(chunk, self._agentcc)
         usage = _usage_of(chunk)
         if usage is not None:
             self.usage = usage
         if self._accumulator is not None:
             self._accumulator.add(chunk)
-        if self._on_chunk is not None:
-            self._on_chunk(chunk)
-        return chunk
 
     async def _async_iterate_chunks(self) -> AsyncIterator[Any]:
         page = bytearray()
@@ -534,23 +606,32 @@ class AsyncStream:
                 if isinstance(data, dict) and "error" in data:
                     raise StreamError(f"Stream error: {data['error']}")
 
-                chunk = self._note(self._chunk_cls.model_validate(data))
+                chunk = self._hold.take(self._chunk_cls.model_validate(data))
+                if chunk is None:
+                    continue
+                self._note(chunk)
                 if _is_terminal(chunk):
                     self._completed = True  # set before the yield: the caller may stop right after it
                 yield chunk
             _refuse_page(self._response, page, self.chunk_count)
             # `[DONE]` or the end of the body: only now is the request finished.
+            if (held := self._hold.release()) is not None:
+                yield self._note(held)
             self._completed = True
         except (StreamError, APIStatusError) as e:
             # After `response.completed` the request is finished: a later error is still raised
             # to the caller but is not reported as a failed request.
             if not self._completed:
                 self._error = e
+            if (held := self._hold.release()) is not None:
+                yield self._note(held)
             raise
         except Exception as e:
             error = StreamError(f"Stream interrupted: {e}")
             if not self._completed:
                 self._error = error
+            if (held := self._hold.release()) is not None:
+                yield self._note(held)
             raise error from e
         finally:
             await self.aclose()

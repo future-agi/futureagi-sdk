@@ -504,6 +504,7 @@ reply = gw.chat.completions.create(
 print(reply.choices[0].message.content)
 ```
 
+- With `stream=True` every chunk has a choice. The last one also has the `usage` and `agentcc_metadata["cost"]`; after the loop they are on `stream.usage` and `stream.agentcc.cost`. With `stream_options={"include_usage": True}` they come in one more chunk, without choices, as from OpenAI.
 - `AsyncGateway` is the async version (`async with AsyncGateway() as gw: ...`).
 - Routing, fallbacks, caching and guardrails: pass `config=fi.gateway.GatewayConfig(...)`.
 - A request that a guardrail blocks raises `GuardrailBlockedError`, which is also a `PermissionDeniedError`. An answer that a guardrail blocks raises it too, but with `stream=True` the call has already returned: reading the stream then raises a `StreamError` with the reason in its text. A check that only warns lets the reply through: `reply.agentcc.guardrail_action` is `"warn"` and `reply.agentcc.guardrails_triggered` names the checks.
