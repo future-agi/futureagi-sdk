@@ -39,6 +39,7 @@ from fi.utils import _http_guard as _guard
 from fi.utils._timeouts import limit_connect, seconds_and_connect_limit
 
 from .errors import (
+    SET_BOTH,
     FleetError,
     FleetNotFoundError,
     FleetValidationError,
@@ -79,6 +80,8 @@ _TRIGGER_PROTOCOL = "signed-webhook-v1"
 def _judge_send(client: "FleetClient | AsyncFleetClient", url: str, headers: Mapping[str, str]) -> None:
     """Refuse to send a key over plain http to a public host. `stream` sends its events request to the URL its first
     request was judged for."""
+    if client._refused is not None:
+        raise client._refused.with_traceback(None)
     if client._uses_placeholder_url:
         return
 
@@ -120,11 +123,7 @@ def _header_value(name: str, value: Any) -> str:
 
 
 def _resolve_url(url: Optional[str], transport: Any = None) -> str:
-    resolved = (
-        url
-        or os.environ.get("OMEGA_CONSOLE_URL")
-        or os.environ.get("OMEGA_SERVER_URL")
-    )
+    resolved = (url or "").strip() or _address_set()
     if not resolved:
         resolved = _TRANSPORT_URL if transport is not None else _DEFAULT_FLEET_URL
     return resolved.rstrip("/")
@@ -133,8 +132,62 @@ def _resolve_url(url: Optional[str], transport: Any = None) -> str:
 def _resolve_api_key(api_key: Optional[str]) -> Optional[str]:
     if api_key is not None:
         return api_key.strip() or None
-    found = os.environ.get("OMEGA_API_KEY") or os.environ.get("FI_API_KEY") or ""
-    return found.strip() or None
+    return (os.environ.get("OMEGA_API_KEY") or "").strip() or None
+
+
+def _address_set() -> str:
+    """The address in the environment, or an empty text."""
+    found = (os.environ.get(name, "").strip() for name in ("OMEGA_CONSOLE_URL", "OMEGA_SERVER_URL"))
+    return next(filter(None, found), "")
+
+
+def fleet_of(client: Any, fleet_class: Any) -> Any:
+    """``Client().fleet``. Tools read every attribute of a client, also for people who do not use Fleet, so what is
+    wrong with the settings is raised by the first call and not here. The platform has another address and another key,
+    so there is no default."""
+    fleet = client._fleet_client
+    if fleet is None or fleet._refused is not None:
+        cfg = client._transport.config
+        options: Dict[str, Any] = dict(max_retries=cfg.max_retries, allow_insecure_http=cfg.allow_insecure_http)
+        try:
+            if not _address_set():
+                raise FleetValidationError(
+                    400,
+                    "missing_address",
+                    "The address of the Future AGI platform does not work with `fi.fleet` yet. "
+                    f"{SET_BOTH} Then read `client.fleet` again.",
+                )
+            seconds = httpx.Timeout(cfg.timeout).read  # the platform client also takes None and an httpx.Timeout
+            if seconds is not None:
+                options["timeout"] = seconds
+            fleet = fleet_class(**options)
+        except Exception as error:  # also what httpx says about the proxy and certificate settings of the environment
+            # One that sends nothing and reads no settings. It is replaced when they are right.
+            nowhere = httpx.MockTransport(lambda request: httpx.Response(503))
+            fleet = fleet or fleet_class("http://missing.invalid", "", org_id="-", workspace_id="-", transport=nowhere)
+            fleet._refused = error
+        client._fleet_client = fleet
+    return fleet
+
+
+def _no_protocol(url: str, exc: Exception) -> str:
+    """The sentence for an address that httpx cannot use and does not name, or an empty text."""
+    if not isinstance(exc, httpx.UnsupportedProtocol):
+        return ""
+    return f"The address {url.rpartition('@')[2]!r} does not begin with http:// or https://."
+
+
+def _connection_error(url: str, exc: Exception, secrets: Iterable[str]) -> FleetError:
+    parts = httpx.URL(url)
+    where = f"{parts.scheme}://{parts.netloc.decode('ascii')}"  # without a user name and password
+    hint = f" {SET_BOTH}" if url == _DEFAULT_FLEET_URL else ""
+    text = _no_protocol(url, exc) or f"{where}: {str(exc) or 'HTTP connection failed'}.{hint}"
+    return FleetError(
+        status_code=None,
+        code="connection_error",
+        message=mask_secrets(text, secrets),
+        secrets=secrets,
+    )
 
 
 def _build_default_headers(
@@ -990,7 +1043,7 @@ def _cut_stream(run_id: str, last_event_id: Optional[str | int]) -> FleetError:
 
 
 def _stream_failure(
-    exc: httpx.HTTPError, decoder: _SSEDecoder, resumed_from: Optional[str | int], secrets: Iterable[str]
+    url: str, exc: httpx.HTTPError, decoder: _SSEDecoder, resumed_from: Optional[str | int], secrets: Iterable[str]
 ) -> FleetError:
     """A connection that broke while events were read, or, as ``stream_error``, one that was never made."""
     last_event_id = decoder.last_id or resumed_from
@@ -1000,7 +1053,7 @@ def _stream_failure(
         return _cut_stream(decoder.run_id, last_event_id)
     return FleetError(
         code="stream_error",
-        message=mask_secrets(str(exc) or "SSE stream failed", secrets),
+        message=mask_secrets(_no_protocol(url, exc) or str(exc) or "SSE stream failed", secrets),
         details={"runId": decoder.run_id, "lastEventId": last_event_id},
         secrets=secrets,
     )
@@ -1175,7 +1228,7 @@ def _has_front_matter_inside(markdown: str) -> bool:
         if line == "---" and found:
             return True
         if line.endswith("---"):
-            opened, found = True, False
+            opened = True
         elif opened and _DEFINITION_KEY.match(line):
             found = True
     return False
@@ -1208,8 +1261,8 @@ def _agent_requests(
             f"`markdown` takes text, not {type(markdown).__name__}. "
             "Read the file with encoding='utf-8-sig' and pass what is in it.",
         )
-    if markdown:
-        markdown = markdown.lstrip("\ufeff")  # the byte order mark that some editors write before the text
+    # Some editors write a byte order mark before the text. An empty text is none.
+    markdown = (markdown or "").lstrip("\ufeff") or None
     if not markdown and not name:
         raise FleetValidationError(
             400, "validation", "Provide `markdown` or `name` when creating an agent."
@@ -1254,7 +1307,8 @@ def _agent_requests(
                 400,
                 "validation",
                 "Something stands before the front matter of `markdown`, which has to come first. If it is not in the "
-                "file, read the file with encoding='utf-8-sig'.",
+                "file, read the file with encoding='utf-8-sig'. If it is only an example in your instructions, start the "
+                "text with a front matter of its own (`---`, `name:`, `description:`, `---`).",
             )
         if not name:
             raise FleetValidationError(
@@ -1522,6 +1576,10 @@ class FleetSchedulesClient:
         On a console ``agent_id`` is the id of an agent of the workspace (``mode="workspace"``). A console without
         accounts has no such agents and refuses every ``agent_id``, also the names that ``list()`` returns. On an
         agent server it is an entry of the project; ``title``, ``kind`` and ``automation`` are refused there.
+
+        ``cadence`` is a cron line with five fields in UTC, such as ``"30 8 * * 1-5"``. A console also takes
+        ``"hourly"``, ``"daily"``, ``"weekdays"``, ``"weekly"``, ``"monthly"``, a time between two runs such as
+        ``"15m"``, ``"6h"`` or ``"1d"``, and ``{"kind": "cron", "expr": "30 8 * * 1-5", "tz": "Europe/Berlin"}``.
         """
         key = idempotency_key or f"sched_{uuid.uuid4().hex}"
         headers = {"Idempotency-Key": key}
@@ -1910,7 +1968,11 @@ class AsyncFleetBudgetsClient:
 
 
 class FleetClient:
-    """Synchronous client for Omega Console, Workforce, and Core Agent Server fleets."""
+    """Synchronous client for Omega Console, Workforce, and Core Agent Server fleets.
+
+    ``url`` is the address of an Omega console or agent server, not of the Future AGI platform. Without ``url`` and
+    ``api_key`` they are read from ``OMEGA_CONSOLE_URL`` and ``OMEGA_API_KEY``.
+    """
 
     def __init__(
         self,
@@ -1985,6 +2047,7 @@ class FleetClient:
         return self._resolved_mode or self.mode
 
     _no_agent_server = False  # what a look at the server said
+    _refused: Optional[Exception] = None  # why the client of the platform has no Fleet server to call
 
     def _is_agent_server(self) -> bool:
         """Whether an agent server answers. With ``mode="auto"`` this asks it once, when nothing told it before."""
@@ -2062,6 +2125,7 @@ class FleetClient:
                 kwargs: Dict[str, Any] = {
                     "headers": req_headers,
                     "timeout": limit_connect(req_timeout, self._connect_limit),
+                    "follow_redirects": False,  # a client passed in may follow them
                 }
                 if params:
                     kwargs["params"] = {
@@ -2093,12 +2157,7 @@ class FleetClient:
                         time.sleep(delay)
                     attempt += 1
                     continue
-                raise FleetError(
-                    status_code=None,
-                    code="connection_error",
-                    message=mask_secrets(str(exc) or "HTTP connection failed", secrets),
-                    secrets=secrets,
-                ) from exc
+                raise _connection_error(self.url, exc, secrets) from exc
 
             if is_error_answer(response):
                 if _can_retry(
@@ -2117,6 +2176,14 @@ class FleetClient:
                 return response.json()
             except ValueError:
                 return {"raw": response.text}
+
+    def _ask_workforce(self, refused: Optional[FleetError], method: str, path: str, **request: Any) -> Any:
+        """The answer of the workforce, asked after the console answered ``refused``. That is raised when the workforce
+        is closed to the key: the console said what is wrong, and the key is not."""
+        try:
+            return self._request_json(method, path, **request)
+        except FleetError as exc:
+            raise (refused if refused and _is_not_for_workspace(exc) else exc) from None
 
     # --- Agent Registry & Lifecycle ---
 
@@ -2170,7 +2237,7 @@ class FleetClient:
                 raise
             try:
                 return _parse_agent(
-                    self._request_json("GET", f"/workspace/workforce/agents/{seg}")
+                    self._ask_workforce(exc, "GET", f"/workspace/workforce/agents/{seg}")
                 )
             except FleetError as exc2:
                 if not _is_route_missing_error(exc2):
@@ -2259,7 +2326,8 @@ class FleetClient:
         except FleetError as exc:
             if self.mode != "auto" or not _is_route_missing_error(exc):
                 raise
-            data = self._request_json(
+            data = self._ask_workforce(
+                exc,
                 "POST",
                 f"/workspace/workforce/agents/{seg}/control",
                 json_body={"action": "start"},
@@ -2460,7 +2528,11 @@ class FleetClient:
 
         try:
             with self._http.stream(
-                "GET", url, headers=sse_headers, timeout=limit_connect(self.timeout, self._connect_limit)
+                "GET",
+                url,
+                headers=sse_headers,
+                timeout=limit_connect(self.timeout, self._connect_limit),
+                follow_redirects=False,
             ) as response:
                 if is_error_answer(response):
                     response.read()
@@ -2472,7 +2544,7 @@ class FleetClient:
                             return
             self._require_ended(url, decoder, last_event_id)
         except httpx.HTTPError as exc:
-            raise _stream_failure(exc, decoder, last_event_id, secrets) from exc
+            raise _stream_failure(self.url, exc, decoder, last_event_id, secrets) from exc
 
     def stream(
         self,
@@ -2512,7 +2584,11 @@ class FleetClient:
 
         try:
             with self._http.stream(
-                "GET", url, headers=sse_headers, timeout=limit_connect(self.timeout, self._connect_limit)
+                "GET",
+                url,
+                headers=sse_headers,
+                timeout=limit_connect(self.timeout, self._connect_limit),
+                follow_redirects=False,
             ) as response:
                 if is_error_answer(response):
                     response.read()
@@ -2524,7 +2600,7 @@ class FleetClient:
                             return
             self._require_ended(url, decoder, last_event_id)
         except httpx.HTTPError as exc:
-            raise _stream_failure(exc, decoder, last_event_id, secrets) from exc
+            raise _stream_failure(self.url, exc, decoder, last_event_id, secrets) from exc
 
     @_knows_server
     def runs(
@@ -2554,18 +2630,21 @@ class FleetClient:
         requests = _run_list_requests(
             self._effective_mode(), agent, status=status, limit=limit, cursor=cursor
         )
+        refused = None
         for path, params in requests[:-1]:
             try:
                 return _parse_run_page(self._request_json("GET", path, params=params), agent)
             except FleetError as exc:
                 if self.mode != "auto" or not _is_route_missing_error(exc):
                     raise
+                refused = exc
         path, params = requests[-1]
         page = _parse_run_page(self._request_json("GET", path, params=params), agent)
-        if agent is not None and not page and cursor is None and path == "/workspace/conversations":
+        if agent is not None and not page and cursor is None:
             # The list of an agent that is not there is empty too.
+            agents = "/studio/v1/entries" if path == "/studio/v1/runs" else "/workspace/workforce/agents"
             try:
-                self._request_json("GET", f"/workspace/workforce/agents/{_quote_seg(agent)}")
+                self._ask_workforce(refused, "GET", f"{agents}/{_quote_seg(agent)}")
             except FleetError as exc:
                 if exc.status_code == 404:
                     raise
@@ -2844,8 +2923,11 @@ class FleetClient:
         except FleetError as exc:
             if self.mode != "auto" or not _is_route_missing_error(exc):
                 raise
+            if reason is not None:  # a wrong name is said to be wrong before the reason
+                self._ask_workforce(exc, "GET", f"/workspace/workforce/agents/{seg}")
             _check_control("workspace", target_kind, reason)
-            data = self._request_json(
+            data = self._ask_workforce(
+                exc,
                 "POST",
                 f"/workspace/workforce/agents/{seg}/control",
                 json_body={"action": "pause"},
@@ -2920,8 +3002,11 @@ class FleetClient:
         except FleetError as exc:
             if self.mode != "auto" or not _is_route_missing_error(exc):
                 raise
+            if reason is not None:  # a wrong name is said to be wrong before the reason
+                self._ask_workforce(exc, "GET", f"/workspace/workforce/agents/{seg}")
             _check_control("workspace", target_kind, reason)
-            data = self._request_json(
+            data = self._ask_workforce(
+                exc,
                 "POST",
                 f"/workspace/workforce/agents/{seg}/control",
                 json_body={"action": "start"},
@@ -2947,7 +3032,7 @@ class FleetClient:
         except FleetError as exc:
             if self.mode != "auto" or not _is_route_missing_error(exc):
                 raise
-            data = self._request_json("DELETE", f"/workspace/workforce/agents/{seg}")
+            data = self._ask_workforce(exc, "DELETE", f"/workspace/workforce/agents/{seg}")
             return data if isinstance(data, dict) else {"deleted": True, "id": agent}
 
 
@@ -2957,7 +3042,7 @@ class FleetClient:
 
 
 class AsyncFleetClient:
-    """Asynchronous client for Omega Console, Workforce, and Core Agent Server fleets."""
+    """Asynchronous client for Omega Console, Workforce, and Core Agent Server fleets. See :class:`FleetClient`."""
 
     def __init__(
         self,
@@ -3032,6 +3117,7 @@ class AsyncFleetClient:
         return self._resolved_mode or self.mode
 
     _no_agent_server = False  # what a look at the server said
+    _refused: Optional[Exception] = None  # why the client of the platform has no Fleet server to call
 
     async def _is_agent_server(self) -> bool:
         """See :meth:`FleetClient._is_agent_server`."""
@@ -3108,6 +3194,7 @@ class AsyncFleetClient:
                 kwargs: Dict[str, Any] = {
                     "headers": req_headers,
                     "timeout": limit_connect(req_timeout, self._connect_limit),
+                    "follow_redirects": False,  # a client passed in may follow them
                 }
                 if params:
                     kwargs["params"] = {
@@ -3139,12 +3226,7 @@ class AsyncFleetClient:
                         await asyncio.sleep(delay)
                     attempt += 1
                     continue
-                raise FleetError(
-                    status_code=None,
-                    code="connection_error",
-                    message=mask_secrets(str(exc) or "HTTP connection failed", secrets),
-                    secrets=secrets,
-                ) from exc
+                raise _connection_error(self.url, exc, secrets) from exc
 
             if is_error_answer(response):
                 if _can_retry(
@@ -3163,6 +3245,13 @@ class AsyncFleetClient:
                 return response.json()
             except ValueError:
                 return {"raw": response.text}
+
+    async def _ask_workforce(self, refused: Optional[FleetError], method: str, path: str, **request: Any) -> Any:
+        """See :meth:`FleetClient._ask_workforce`."""
+        try:
+            return await self._request_json(method, path, **request)
+        except FleetError as exc:
+            raise (refused if refused and _is_not_for_workspace(exc) else exc) from None
 
     # --- Agent Registry & Lifecycle ---
 
@@ -3218,8 +3307,8 @@ class AsyncFleetClient:
                 raise
             try:
                 return _parse_agent(
-                    await self._request_json(
-                        "GET", f"/workspace/workforce/agents/{seg}"
+                    await self._ask_workforce(
+                        exc, "GET", f"/workspace/workforce/agents/{seg}"
                     )
                 )
             except FleetError as exc2:
@@ -3313,7 +3402,8 @@ class AsyncFleetClient:
         except FleetError as exc:
             if self.mode != "auto" or not _is_route_missing_error(exc):
                 raise
-            data = await self._request_json(
+            data = await self._ask_workforce(
+                exc,
                 "POST",
                 f"/workspace/workforce/agents/{seg}/control",
                 json_body={"action": "start"},
@@ -3514,7 +3604,11 @@ class AsyncFleetClient:
 
         try:
             async with self._http.stream(
-                "GET", url, headers=sse_headers, timeout=limit_connect(self.timeout, self._connect_limit)
+                "GET",
+                url,
+                headers=sse_headers,
+                timeout=limit_connect(self.timeout, self._connect_limit),
+                follow_redirects=False,
             ) as response:
                 if is_error_answer(response):
                     await response.aread()
@@ -3526,7 +3620,7 @@ class AsyncFleetClient:
                             return
             await self._require_ended(url, decoder, last_event_id)
         except httpx.HTTPError as exc:
-            raise _stream_failure(exc, decoder, last_event_id, secrets) from exc
+            raise _stream_failure(self.url, exc, decoder, last_event_id, secrets) from exc
 
     async def stream(
         self,
@@ -3566,7 +3660,11 @@ class AsyncFleetClient:
 
         try:
             async with self._http.stream(
-                "GET", url, headers=sse_headers, timeout=limit_connect(self.timeout, self._connect_limit)
+                "GET",
+                url,
+                headers=sse_headers,
+                timeout=limit_connect(self.timeout, self._connect_limit),
+                follow_redirects=False,
             ) as response:
                 if is_error_answer(response):
                     await response.aread()
@@ -3578,7 +3676,7 @@ class AsyncFleetClient:
                             return
             await self._require_ended(url, decoder, last_event_id)
         except httpx.HTTPError as exc:
-            raise _stream_failure(exc, decoder, last_event_id, secrets) from exc
+            raise _stream_failure(self.url, exc, decoder, last_event_id, secrets) from exc
 
     @_knows_server_async
     async def runs(
@@ -3593,6 +3691,7 @@ class AsyncFleetClient:
         requests = _run_list_requests(
             self._effective_mode(), agent, status=status, limit=limit, cursor=cursor
         )
+        refused = None
         for path, params in requests[:-1]:
             try:
                 return _parse_run_page(
@@ -3601,12 +3700,14 @@ class AsyncFleetClient:
             except FleetError as exc:
                 if self.mode != "auto" or not _is_route_missing_error(exc):
                     raise
+                refused = exc
         path, params = requests[-1]
         page = _parse_run_page(await self._request_json("GET", path, params=params), agent)
-        if agent is not None and not page and cursor is None and path == "/workspace/conversations":
+        if agent is not None and not page and cursor is None:
             # The list of an agent that is not there is empty too.
+            agents = "/studio/v1/entries" if path == "/studio/v1/runs" else "/workspace/workforce/agents"
             try:
-                await self._request_json("GET", f"/workspace/workforce/agents/{_quote_seg(agent)}")
+                await self._ask_workforce(refused, "GET", f"{agents}/{_quote_seg(agent)}")
             except FleetError as exc:
                 if exc.status_code == 404:
                     raise
@@ -3844,8 +3945,11 @@ class AsyncFleetClient:
         except FleetError as exc:
             if self.mode != "auto" or not _is_route_missing_error(exc):
                 raise
+            if reason is not None:  # a wrong name is said to be wrong before the reason
+                await self._ask_workforce(exc, "GET", f"/workspace/workforce/agents/{seg}")
             _check_control("workspace", target_kind, reason)
-            data = await self._request_json(
+            data = await self._ask_workforce(
+                exc,
                 "POST",
                 f"/workspace/workforce/agents/{seg}/control",
                 json_body={"action": "pause"},
@@ -3920,8 +4024,11 @@ class AsyncFleetClient:
         except FleetError as exc:
             if self.mode != "auto" or not _is_route_missing_error(exc):
                 raise
+            if reason is not None:  # a wrong name is said to be wrong before the reason
+                await self._ask_workforce(exc, "GET", f"/workspace/workforce/agents/{seg}")
             _check_control("workspace", target_kind, reason)
-            data = await self._request_json(
+            data = await self._ask_workforce(
+                exc,
                 "POST",
                 f"/workspace/workforce/agents/{seg}/control",
                 json_body={"action": "start"},
@@ -3948,8 +4055,8 @@ class AsyncFleetClient:
         except FleetError as exc:
             if self.mode != "auto" or not _is_route_missing_error(exc):
                 raise
-            data = await self._request_json(
-                "DELETE", f"/workspace/workforce/agents/{seg}"
+            data = await self._ask_workforce(
+                exc, "DELETE", f"/workspace/workforce/agents/{seg}"
             )
             return data if isinstance(data, dict) else {"deleted": True, "id": agent}
 

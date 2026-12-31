@@ -179,23 +179,14 @@ class Client(_SyncClientBase):
 
     @default_property
     def fleet(self) -> Any:
-        """Lazy Fleet client (`fi.fleet.FleetClient`) bound to Omega Console / Agent Server."""
-        if self._fleet_client is None:
-            from fi.fleet import FleetClient
+        """Lazy Fleet client (`fi.fleet.FleetClient`) bound to Omega Console / Agent Server.
 
-            cfg = self._transport.config
-            cfg_key = cfg.api_key or (cfg.auth.api_key if isinstance(cfg.auth, ApiKeyAuth) else None)
-            fleet_url = os.environ.get("OMEGA_CONSOLE_URL") or os.environ.get("OMEGA_SERVER_URL") or cfg.base_url
-            fleet_key = os.environ.get("OMEGA_API_KEY") or cfg_key
-            self._fleet_client = FleetClient(
-                url=fleet_url,
-                api_key=fleet_key,
-                timeout=cfg.timeout,
-                max_retries=cfg.max_retries,
-                workspace_id=cfg.workspace_id,
-                allow_insecure_http=cfg.allow_insecure_http,
-            )
-        return self._fleet_client
+        Its address, key and workspace are `OMEGA_CONSOLE_URL`, `OMEGA_API_KEY` and `OMEGA_WORKSPACE_ID`, not those of
+        this client. Without an address its first call raises `FleetValidationError`."""
+        from fi.fleet import FleetClient
+        from fi.fleet.client import fleet_of
+
+        return fleet_of(self, FleetClient)
 
     def request(
         self,
@@ -279,23 +270,14 @@ class AsyncClient(_AsyncClientBase):
 
     @default_property
     def fleet(self) -> Any:
-        """Lazy async Fleet client (`fi.fleet.AsyncFleetClient`) bound to Omega Console / Agent Server."""
-        if self._fleet_client is None:
-            from fi.fleet import AsyncFleetClient
+        """Lazy async Fleet client (`fi.fleet.AsyncFleetClient`) bound to Omega Console / Agent Server.
 
-            cfg = self._transport.config
-            cfg_key = cfg.api_key or (cfg.auth.api_key if isinstance(cfg.auth, ApiKeyAuth) else None)
-            fleet_url = os.environ.get("OMEGA_CONSOLE_URL") or os.environ.get("OMEGA_SERVER_URL") or cfg.base_url
-            fleet_key = os.environ.get("OMEGA_API_KEY") or cfg_key
-            self._fleet_client = AsyncFleetClient(
-                url=fleet_url,
-                api_key=fleet_key,
-                timeout=cfg.timeout,
-                max_retries=cfg.max_retries,
-                workspace_id=cfg.workspace_id,
-                allow_insecure_http=cfg.allow_insecure_http,
-            )
-        return self._fleet_client
+        Its address, key and workspace are `OMEGA_CONSOLE_URL`, `OMEGA_API_KEY` and `OMEGA_WORKSPACE_ID`, not those of
+        this client. Without an address its first call raises `FleetValidationError`."""
+        from fi.fleet import AsyncFleetClient
+        from fi.fleet.client import fleet_of
+
+        return fleet_of(self, AsyncFleetClient)
 
     async def request(
         self,

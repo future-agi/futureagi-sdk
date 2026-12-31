@@ -186,6 +186,9 @@ _STATUS_CLASS_MAP: dict[int, type[FleetError]] = {
 }
 
 
+SET_BOTH = "Set OMEGA_CONSOLE_URL and OMEGA_API_KEY to the address and the key of an Omega console or agent server."
+
+
 def is_error_answer(response: httpx.Response) -> bool:
     """Whether ``response`` is a refusal, a redirect (never followed) or a web page, not a Fleet answer."""
     return response.status_code >= 300 or response.headers.get(
@@ -244,7 +247,11 @@ def error_from_response(
             details = body.get("detail") or body.get("details") or body
     elif isinstance(body, str) and body.strip():
         message = body.strip()
-        details = {"raw": body.strip()}
+        details = {"raw": message}
+        if status_code in (404, 405) and message[:14].lower().startswith(("<!doctype html", "<html")):
+            message = (
+                f"This address has no Fleet routes, it answered with a web page. {SET_BOTH}"
+            )
 
     exc_cls = _STATUS_CLASS_MAP.get(status_code)
     if exc_cls is None:

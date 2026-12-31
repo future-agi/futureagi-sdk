@@ -220,7 +220,7 @@ class _ClientSandboxes:
         return Sandbox(sandbox_id, self._api, info=record, _owns_sandboxes=False, _delete_on_exit=False)
 
     def __getattr__(self, name: str) -> Any:
-        return getattr(self._api, name)
+        return getattr(self.__dict__.get("_api"), name)  # a copy is asked before it has one
 
 
 class FutureAGIClient:
@@ -326,8 +326,9 @@ class FutureAGIClient:
         self.close()
 
     def __getattr__(self, name: str) -> Any:
-        if self._platform_client is not None:
-            return getattr(self._platform_client, name)
+        platform_client = self.__dict__.get("_platform_client")  # a copy is asked before it has one
+        if platform_client is not None:
+            return getattr(platform_client, name)
         raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
 
 
