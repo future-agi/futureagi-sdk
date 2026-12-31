@@ -716,18 +716,21 @@ class Dataset(APIKeyAuth):
             )
         # The platform gives Python code None for all that has no value, also where the code has a default.
         read = [key for key, has_default in (inputs.others or {}).items() if not has_default]
-        empty = [key for key in inputs.without_value(mapping) if key in inputs.unsure or key in inputs.lost_defaults]
+        without = inputs.without_value(mapping)
+        # A cell is a text, so a column is no way to give a list.
+        as_none = [key for key in without if key in inputs.lost_defaults and not isinstance(inputs.with_default[key], str)]
+        empty = [key for key in without if key in inputs.unsure or (key in inputs.lost_defaults and key not in as_none)]
         empty += [key for key in read if key not in mapping]
         if empty and not whole_row:
             logging.warning(
                 "Evaluation '%s': template '%s' runs without a value for %s. Add it to required_keys_to_column_names if "
                 "the score needs it.", name, eval_template, quoted(empty)
             )
-        as_none = inputs.settings_without(mapping)
+        as_none += inputs.settings_without(mapping)
         if as_none:
             logging.warning(
-                "Evaluation '%s': the code of template '%s' runs with None for %s, and not with the default in the code. "
-                "The platform knows the defaults of a function 'evaluate' only.", name, eval_template, quoted(as_none)
+                "Evaluation '%s': the code of template '%s' runs with None for %s, and not with the default in its function. "
+                "Write the value into the code if the score needs it.", name, eval_template, quoted(as_none)
             )
         if inputs.reads_row and not whole_row and mapping.keys().isdisjoint(("context", "row_context")):
             logging.warning(

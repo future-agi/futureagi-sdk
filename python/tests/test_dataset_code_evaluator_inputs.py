@@ -118,9 +118,10 @@ def test_an_input_that_the_code_compares_with_none_may_be_left_out(monkeypatch, 
     ("code", "language", "warned"),
     [
         ("function evaluate({ output, gold }) { return output === gold; }", "javascript", "without a value for 'gold'"),
-        ("def evaluate(output, labels=['a']):\n    return output in labels\n", "python", "without a value for 'labels'"),
+        ("def evaluate(output, labels=['a']):\n    return output in labels\n", "python", "runs with None for 'labels', and not with the default in its function. Write the"),
+        ("def evaluate(output, expected='a'):\n    return output == expected\n", "python", "without a value for 'expected'. Add it"),
         ("def evaluate(output, **kwargs):\n    return kwargs['gold']\n", "python", "without a value for 'gold'"),
-        ("def main(output, limit=3):\n    return limit\n", "python", "runs with None for 'limit', and not with the default in the code"),
+        ("def main(output, limit=3):\n    return limit\n", "python", "runs with None for 'limit', and not with the default in its function"),
         ("def evaluate(output, context):\n    return context['row']['gold']\n", "python", "reads 'context', but the template does not ask for the row"),
         ("def evaluate(output, limit=3):\n    return limit\n", "python", None),  # the platform fills in the default
         ("def evaluate(output, gold=None, **kwargs):\n    return kwargs.get('limit', 3)\n", "python", None),
