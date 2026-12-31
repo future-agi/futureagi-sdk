@@ -2,7 +2,7 @@ import { isRecord } from "../errors";
 import type { DatasetTableColumn, EvalTemplateDetailResponseResult } from "../models";
 import type { RequestOptions, Transport } from "../transport";
 import {
-  codeInputs, declaredInputs, defaultSettings, type EvalInputs, evaluatorSettings, getsWholeRow, givenTwice, inputsWithValue, isBlank,
+  codeInputs, declaredInputs, defaultSettings, type EvalInputs, evaluatorSettings, getsWholeRow, givenTwice, inputsWithoutDefault, inputsWithValue, isBlank,
   misplacedConfig, newInputs, NOT_INPUTS, notListed, notTaken, ownCodeTakes, quoted, settingsInPlaceOfNull, settingsWithSource, templateCode,
   valueWarnings, written,
 } from "../eval-inputs";
@@ -542,7 +542,10 @@ export async function runDatasetEvals(
       stored?.[key] != null && !Object.hasOwn(asked, key) && stored[key] !== value && stored[key] !== defaults.get(key);
     // The inputs of code, which can have been settings in an earlier version of the evaluator.
     const read = template.owner !== "system" && (code || !declaredInputs(template)) ? inputs : undefined;
-    if (read && (template.version_count ?? 0) > 1 && ([...read.settings].some(([key, { value }]) => isOther(key, value)) || read.names.some(key => isOther(key)))) {
+    // Code that may read any name can read each stored value.
+    const mayRead = read && [...read.names, ...(read.otherNames ?? []), ...(read.anyName && !read.areOthersKnown ? Object.keys(stored ?? {}) : [])];
+    const hasOldVersions = (template.version_count ?? 0) > 1;
+    if (read && hasOldVersions && ([...read.settings].some(([key, { value }]) => isOther(key, value)) || mayRead?.some(key => !read.settings.has(key) && isOther(key)))) {
       const versions = await savedVersions(transport, id, options);
       oldDefaults.push(...versions.map(version => evaluatorSettings({ config: version.config_snapshot })));
     }
@@ -550,7 +553,7 @@ export async function runDatasetEvals(
     // The platform keeps the default of a setting that is an input now, and fills it in. Nobody chose it, and a null takes it away.
     const isFilledIn = (key: string) =>
       !Object.hasOwn(asked, key) && (stored?.[key] != null ? isStoredDefault(key, stored[key]) : defaults.get(key) != null);
-    const notChosen = read?.names.filter(isFilledIn) ?? [];
+    const notChosen = read ? inputsWithoutDefault(read).filter(isFilledIn) : [];
     if (notChosen.length) {
       stored = stored && Object.fromEntries(Object.entries(stored).filter(([key]) => !notChosen.includes(key)));
       const all = { ...(isRecord(settings.params) ? settings.params : {}), ...Object.fromEntries(notChosen.map(key => [key, null])) };
@@ -644,7 +647,7 @@ export async function runDatasetEvals(
       (code !== undefined || !sameMapping(attachedMapping, mapping) || JSON.stringify({ ...settings, mapping: 0 }) !== JSON.stringify({ ...current, mapping: 0 }));
     if (inputs) {
       // Mapping and params are final. The settings of a built-in evaluator are not read from its code.
-      const found = template.owner === "system" ? { ...inputs, settings: new Map() } : inputs;
+      const found = template.owner === "system" ? { ...inputs, settings: new Map(), othersWithDefault: undefined } : inputs;
       const values = valuesOf(settings);
       const isOpen = [...inputs.names, ...(inputs.otherNames ?? []), ...inputs.contexts].some(key => !Object.hasOwn(mapping, key) && !values.has(key));
       const known = isOpen ? await columns() : [];
@@ -660,6 +663,7 @@ export async function runDatasetEvals(
         // A built-in evaluator does not get new inputs, so what a kept mapping leaves out was meant.
         isMappedByCall: chosen !== undefined || (template.owner === "system" && Object.keys(mapping).length > 0),
         isRowGiven: !needsValues, isDeclared: !code && declaredInputs(template) !== undefined, areDefaultsFilled: !metric || edited,
+        hasOldVersions: read !== undefined && (hasOldVersions || code !== undefined),
         isOwnCode: code !== undefined, canPass, nulls: Object.keys(asked).filter(key => asked[key] === null),
       }));
       for (const note of notes) console.warn(note);

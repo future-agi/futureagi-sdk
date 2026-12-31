@@ -20,7 +20,7 @@ import type * as models from "../models";
 import type { RequestOptions } from "../transport";
 import { EvalsResource, ProjectsResource, TracesResource } from "./base";
 import {
-  declaredInputs, defaultSettings, evaluatorSettings, getsWholeRow, givenTwice, inputsWithValue, inputWarnings, misplacedConfig, quoted,
+  declaredInputs, defaultSettings, evaluatorSettings, getsWholeRow, givenTwice, inputsWithoutDefault, inputsWithValue, inputWarnings, misplacedConfig, quoted,
   settingsWithSource, settingWarnings, spanContexts, written,
 } from "../eval-inputs";
 import { EvalRunError, type EvalRunParams, type EvalRunResult, runDatasetEvals, templateInputs } from "./dataset-evals";
@@ -542,7 +542,7 @@ export class Evals extends EvalsResource {
       }
 
       // The platform fills in the default of a setting that is an input now. A null takes it away in a new config.
-      const nulls = isCode ? inputs.names.filter((key) => defaults.get(key) != null && !Object.hasOwn(asked, key)) : [];
+      const nulls = isCode ? inputsWithoutDefault(inputs).filter((key) => defaults.get(key) != null && !Object.hasOwn(asked, key)) : [];
       const notes = (stored?: unknown) => {
         const held = stored ?? config;
         return [
@@ -554,6 +554,7 @@ export class Evals extends EvalsResource {
           }),
           ...(isSystem ? [] : settingWarnings(name, inputs, {
             mapping: complete, params: paramsOf(held), asked, defaults, areDefaultsFilled: stored === undefined, isStoredDefault: () => true, isForSpans: true,
+            hasOldVersions: (template.version_count ?? 0) > 1,
           })),
         ];
       };

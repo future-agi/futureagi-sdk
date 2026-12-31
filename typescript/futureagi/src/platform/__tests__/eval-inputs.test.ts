@@ -673,7 +673,7 @@ describe("evals.run", () => {
         const kept = { limit: { default: 5 }, word: { default: "a" } };
         const template = { version_count: 2, config: { function_params_schema: kept } };
         const saved = [{ id: "v2", version_number: 2, is_default: true, config_snapshot: { code: "" } }, { id: "v1", version_number: 1, config_snapshot: { function_params_schema: { limit: { default: 3 }, word: { default: "a" } } } }];
-        const versionsOf = (code: string) => saved.map((version) => ({ ...version, config_snapshot: { ...version.config_snapshot, code } }));
+        const versionsOf = (code: string, language = "python") => saved.map((version) => ({ ...version, config_snapshot: { ...version.config_snapshot, code, language } }));
         const run = (code: string, attached: Json | undefined, call: Json = {}, columns = ["output", "limit"]) =>
           server(code, { columns, attached, template, versions: versionsOf(code) }).run(call);
 
@@ -699,6 +699,38 @@ describe("evals.run", () => {
           await expect(run(code, undefined, {}, ["output", "gold"])).rejects.toThrow('gold: "gold", limit: "<column>" }, or a value for all rows, config: { params: { limit: "<value>" } }.');
           await expect(run(code, undefined, {}, ["output"])).rejects.toThrow('limit: "<column>", gold: "<column>" }. Columns');
           expect(await run(code, undefined, { config: { params: { limit: 4 } } }, ["output", "gold"])).toMatchObject({ params: { limit: 4 } });
+        });
+
+        test.each([
+          ["python", "def evaluate(output, **kwargs):\n    return kwargs.get('limit'), kwargs['word']\n"],
+          ["javascript", "function evaluate({ output, ...rest }) { return [rest.limit, rest.word]; }"],
+        ])("counts for what is read from the rest too: %s", async (language, code) => {
+          const call = (attached?: Json) => server(code, { language, columns: ["output"], attached, template, versions: versionsOf(code, language) }).run({ mapping: { output: "output" } });
+          expect(await call()).toEqual({ mapping: { output: "output-id" }, params: { limit: null, word: null } });
+          expect(await call({ mapping: { output: "output-id" }, params: { limit: 3, word: "b" } })).toEqual({ mapping: { output: "output-id" }, params: { limit: null, word: "b" } });
+          expect(warnings()).toEqual([expect.stringContaining("may read 'limit', 'word', which is not in the mapping"), expect.stringContaining("may read 'limit', which")]);
+        });
+
+        const RUNS = "the default of an earlier version of the evaluator, and not with the default in the code. To choose the value, pass config: { params: { limit: \"<value>\" } }.";
+        const GETS = "The code of eval template 'quality' also gets { limit: 5, word: \"a\" } from the settings of the evaluator";
+        test.each([
+          ["python", "def evaluate(output, **kwargs):\n    return kwargs.get('limit', 10)\n", `Eval template 'quality' runs with { limit: 5 }, ${RUNS}`, 3],
+          ["javascript", "function evaluate({ output, ...rest }) { return rest.limit ?? 10; }", `Eval template 'quality' runs with { limit: 5 }, ${RUNS}`, 3],
+          ["python", "def evaluate(output, **kwargs):\n    return score(kwargs)\n", GETS, 3],
+          ["python", "evaluate = lambda **kwargs: score(kwargs)\n", GETS, 3],
+        ])("gives a warning when the code has a default there or cannot be seen: %s %j", async (language, code, text, older) => {
+          const call = (attached?: Json, params?: Json) => server(code, { language, columns: ["output"], attached, template, versions: versionsOf(code, language) })
+            .run({ mapping: { output: "output" }, ...(params && { config: { params } }) });
+          await call();
+          expect(warnings()).toEqual([expect.stringContaining(text)]);
+          warn.mockClear();
+          await call({ mapping: { output: "output-id" }, params: { limit: older, word: "b" } });
+          expect(warnings()).toEqual([expect.stringContaining(`{ limit: ${older} }`)]);
+          warn.mockClear();
+          // A value of this call, and one that somebody chose before, are meant.
+          await call(undefined, { limit: 7, word: "b" });
+          await call({ mapping: { output: "output-id" }, params: { limit: 9, word: "b" } });
+          expect(warnings()).toEqual([]);
         });
 
         test("keeps a value that somebody chose", async () => {
@@ -872,7 +904,7 @@ describe("evals.run", () => {
     await server("def evaluate(**kwargs): return kwargs.get('truth')").run({ config: WHOLE_ROW });
     await server("def evaluate(**kwargs): return kwargs.get('truth') in list(kwargs)").run({ config: WHOLE_ROW });
     await server("def evaluate(output, gold=None, row_context=None): return bool(row_context)").run({ config: WHOLE_ROW });
-    const truth = expect.stringContaining("may read 'truth', which has no value");
+    const truth = expect.stringContaining("may read 'truth', which is not in the mapping");
     expect(warnings()).toEqual([truth, truth, expect.stringContaining("runs without a value for 'gold'.")]);
     warn.mockClear();
     await server("def score(names): return names['row_context']\ndef evaluate(**kwargs): return score(kwargs)").run({ config: WHOLE_ROW });
@@ -953,13 +985,13 @@ describe("evals.run", () => {
   });
 
   test.each([
-    ["def evaluate(output, **kwargs): return output == kwargs.get('expected')", "python", "may read 'expected', which has no value"],
-    ["def evaluate(output, **kwargs): return output == kwargs['expected']", "python", "may read 'expected', which has no value"],
-    ["function evaluate({ output, ...rest }) { return output === rest.expected; }", "javascript", "may read 'expected', which has no value"],
-    ["function evaluate({ output, ...rest }) { return output === rest?.['expected']; }", "javascript", "may read 'expected', which has no value"],
-    ["def evaluate(output, **kwargs):\n    table = {\n'Paris': 'France',\n}\n    return kwargs.get('expected') in table", "python", "may read 'expected', which has no value"],
-    ["def evaluate(output, **kwargs): return output == kwargs.get('expected', 5)", "python", "may read 'expected', which has no value"],
-    ["function evaluate({ output, ...rest }) { return output === (rest.expected ?? 5); }", "javascript", "may read 'expected', which has no value"],
+    ["def evaluate(output, **kwargs): return output == kwargs.get('expected')", "python", "may read 'expected', which is not in the mapping"],
+    ["def evaluate(output, **kwargs): return output == kwargs['expected']", "python", "may read 'expected', which is not in the mapping"],
+    ["function evaluate({ output, ...rest }) { return output === rest.expected; }", "javascript", "may read 'expected', which is not in the mapping"],
+    ["function evaluate({ output, ...rest }) { return output === rest?.['expected']; }", "javascript", "may read 'expected', which is not in the mapping"],
+    ["def evaluate(output, **kwargs):\n    table = {\n'Paris': 'France',\n}\n    return kwargs.get('expected') in table", "python", "may read 'expected', which is not in the mapping"],
+    ["def evaluate(output, **kwargs): return output == kwargs.get('expected', 5)", "python", "may read 'expected', which is not in the mapping"],
+    ["function evaluate({ output, ...rest }) { return output === (rest.expected ?? 5); }", "javascript", "may read 'expected', which is not in the mapping"],
   ])("code that may read another name than its inputs says so: %j", async (code, language, warning) => {
     const columns = ["output", "expected"];
     const attached = { mapping: { output: "output-id" } };
@@ -1070,6 +1102,11 @@ describe("evals.run", () => {
     const own = server(null, { template: { ...template, owner: "user" } });
     expect(await own.run({ mapping })).toEqual({ mapping: { output: "answer-id" } });
     expect(warnings()).toEqual([expect.stringContaining("without a value for 'question'.")]);
+  });
+
+  test("an async def, for which the platform does not wait, gives a warning", async () => {
+    await server("async def evaluate(output):\n    return 0.1\n").run();
+    expect(warnings()).toEqual(["The function of eval template 'quality' is an async def. The platform does not wait for it and scores every row 1.0. Write it as def."]);
   });
 
   test("a value that is given twice, and a column ID of another dataset, give a warning", async () => {
@@ -1191,6 +1228,12 @@ describe("evals.scoreTraces", () => {
     warn.mockClear();
     expect((await score(code, { mapping: OUTPUT }, 200, [], template)).config).toEqual({ params: { limit: null } });
     expect((await score(code, { mapping: OUTPUT, config: { run_config: {} } }, 200, [], template)).config).toEqual({ run_config: {}, params: { limit: null } });
+    // What the code reads from **kwargs counts in the same way, unless it has a default there.
+    expect((await score("def evaluate(output, **kwargs): return kwargs.get('limit')", { mapping: OUTPUT }, 200, [], template)).config).toEqual({ params: { limit: null } });
+    warn.mockClear();
+    expect((await score("def evaluate(output, **kwargs): return kwargs.get('limit', 10)", { mapping: OUTPUT }, 200, [], template)).config).toEqual({});
+    expect(warnings()).toEqual([expect.stringContaining("runs with { limit: 3 }, the default of an earlier version of the evaluator")]);
+    warn.mockClear();
     // The same call finds it again.
     const again = [{ ...config({ limit: null, word: "a" })[0] }];
     expect((await score(code, { mapping: OUTPUT, config: { params: { word: "a" } } }, 200, again, template)).error).toBeUndefined();
