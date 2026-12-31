@@ -65,7 +65,7 @@ The inputs are read from the text of the code; the code is not run for it. A sco
 - **A value that was chosen earlier.** A value from `config.params` of an earlier call, or from the app, stays with the evaluation until another one replaces it. When it is equal to a default of the evaluator, it cannot be told apart from a stored default.
 - **Code that another person changes during a run.** The inputs are read before the run starts.
 - **A column ID that does not exist, in a saved mapping.** Only the call that gives the `mapping` has a warning for it, and later calls that use the saved mapping do not.
-- **Settings in `Dataset.add_evaluation` (`Dataset.addEvaluation` in TypeScript).** For your own evaluators, this method does not use the settings in its `config`. Use `client.evals.run` with `config.params`.
+- **Settings in `Dataset.add_evaluation` (`Dataset.addEvaluation` in TypeScript).** For your own evaluators, this method does not use the settings in its `config`. Use `client.evals.run` with `config.params`. It also does not follow a setting such as `limit=3` that became `limit=None` in a newer version of the evaluator: the old default is used, as in earlier releases.
 - **The same warning again.** Python shows it once for each line of code that calls, unless you change the filter of `warnings`.
 - **A composite evaluator with a child that failed.** Its score is made of the other children.
 - **A span attribute that does not exist.** For traces, a misspelt path in `mapping`, such as `output.valu`, gives the code no value. The names of the attributes are not checked.
