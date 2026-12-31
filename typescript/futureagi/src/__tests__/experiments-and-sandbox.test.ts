@@ -7,7 +7,6 @@ import {
   Experiments,
   harnessSource,
   httpSource,
-  inlineMessagesSource,
   mcpToolSource,
   promptSource,
   Sandbox,
@@ -96,11 +95,10 @@ describe("ExperimentRun and dataset native run options", () => {
     const run = await experiments.run({
       name: "ts-eval",
       datasetId: "ds-1",
-      experimentType: "tts",
+      experimentType: "llm",
       sources: [
         promptSource({ promptId: "p-1", promptVersion: "pv-1", model: "gpt-4o-mini" }),
         agentSource({ agentId: "ag-1", agentVersion: "agv-1" }),
-        inlineMessagesSource({ messages: [{ role: "user", content: "hi" }], model: "gpt-4o-mini" }),
       ],
       evaluations: [evalMetric({ templateId: "tpl-1", name: "accuracy", config: { mapping: {} } })],
     });

@@ -407,10 +407,10 @@ def _normalize_uuid_identifier(value: Any) -> Any:
     return str(value) if isinstance(value, uuid.UUID) else value
 
 
-def _normalize_uuid_identifiers(values: Optional[Sequence[Any]]) -> Optional[List[Any]]:
+def _normalize_uuid_identifiers(values: Optional[Any]) -> Optional[List[Any]]:
     if values is None:
         return None
-    return [_normalize_uuid_identifier(value) for value in values]
+    return [_normalize_uuid_identifier(value) for value in as_list(values)]
 
 
 def _reject_inline_scores(items: Sequence[Mapping[str, Any]]) -> None:
@@ -1297,7 +1297,12 @@ def _build_create_body(
     if not evaluations:
         raise ValueError("At least one evaluation metric is required.")
     serialized_sources = [_serialize_source(s) for s in as_list(sources)]
-    if experiment_type == "llm" and any("messages" in source for source in serialized_sources):
+    if experiment_type == "llm" and any(
+        source.get("messages")
+        and not source.get("prompt_id")
+        and not source.get("copy_of")
+        for source in serialized_sources
+    ):
         raise ValueError(
             "InlineMessagesSource is not supported for llm experiments; use PromptSource "
             "with prompt_id and prompt_version instead."

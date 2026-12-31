@@ -67,8 +67,14 @@ ONE_VALUE = {
     "run evaluations": (lambda c, x: _run(c, evaluations=x), METRIC),
     "run row_ids": (lambda c, x: _run(c, row_ids=x), V),
     "run split_ids": (lambda c, x: _run(c, split_ids=x), V),
-    "messages of a source": (lambda c, x: _run(c, sources=[InlineMessagesSource(messages=x, model="m")]), MESSAGE),
-    "messages of a mapping": (lambda c, x: _run(c, sources=[{"messages": x, "model": "m"}]), MESSAGE),
+    "messages of a source": (
+        lambda c, x: _run(c, sources=[InlineMessagesSource(messages=x, model="m")], experiment_type="tts"),
+        MESSAGE,
+    ),
+    "messages of a mapping": (
+        lambda c, x: _run(c, sources=[{"messages": x, "model": "m"}], experiment_type="tts"),
+        MESSAGE,
+    ),
     "data_columns of a source": (lambda c, x: _run(c, sources=[A2ASource(card_url="https://a.test", data_columns=x)]), "answer"),
     "data_columns of a mapping": (lambda c, x: _run(c, sources=[{"card_url": "https://a.test", "data_columns": x}]), "answer"),
     "delete": (lambda c, x: c.experiments.delete(x), V),

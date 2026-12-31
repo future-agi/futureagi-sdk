@@ -4,9 +4,8 @@ import asyncio
 import uuid
 from typing import Any
 
-import pytest
-
 import fi.platform.resources.evals as evals_module
+import pytest
 from fi.platform.resources.evals import AsyncEvals, Evals
 from fi.platform.resources.experiments import (
     AsyncExperiments,
@@ -91,6 +90,39 @@ async def test_async_experiments_run_normalizes_uuid_dataset() -> None:
     assert transport.calls[0][3]["dataset_id"] == str(dataset_id)
 
 
+@pytest.mark.parametrize("identifier", ["row-1", uuid.uuid4()])
+def test_experiments_run_normalizes_scalar_row_and_split_ids(identifier: Any) -> None:
+    transport = _SyncTransport()
+    Experiments(transport).run(
+        name="scalar-identifiers",
+        dataset_id="ds-1",
+        row_ids=identifier,  # type: ignore[arg-type]
+        split_ids=identifier,  # type: ignore[arg-type]
+        sources=[PromptSource(prompt_id="p-1", prompt_version="v-1", model="m")],
+        evaluations=[EvalMetric(template_id="t-1", name="quality")],
+    )
+    expected = str(identifier) if isinstance(identifier, uuid.UUID) else identifier
+    assert transport.calls[0][3]["row_ids"] == [expected]
+    assert transport.calls[0][3]["split_ids"] == [expected]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("identifier", ["row-1", uuid.uuid4()])
+async def test_async_experiments_run_normalizes_scalar_row_and_split_ids(identifier: Any) -> None:
+    transport = _AsyncTransport()
+    await AsyncExperiments(transport).run(
+        name="scalar-identifiers",
+        dataset_id="ds-1",
+        row_ids=identifier,  # type: ignore[arg-type]
+        split_ids=identifier,  # type: ignore[arg-type]
+        sources=[PromptSource(prompt_id="p-1", prompt_version="v-1", model="m")],
+        evaluations=[EvalMetric(template_id="t-1", name="quality")],
+    )
+    expected = str(identifier) if isinstance(identifier, uuid.UUID) else identifier
+    assert transport.calls[0][3]["row_ids"] == [expected]
+    assert transport.calls[0][3]["split_ids"] == [expected]
+
+
 @pytest.mark.asyncio
 async def test_async_experiments_run_rejects_llm_inline_messages() -> None:
     with pytest.raises(ValueError, match="InlineMessagesSource.*llm"):
@@ -109,7 +141,6 @@ def test_evals_run_normalizes_uuid_dataset(monkeypatch: pytest.MonkeyPatch, asyn
 
     def fake_dataset_run(*args: Any) -> None:
         captured["dataset_id"] = args[3]
-        return None
 
     monkeypatch.setattr(evals_module, "_dataset_run", fake_dataset_run)
     if async_mode:
