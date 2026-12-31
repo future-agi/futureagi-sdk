@@ -123,6 +123,20 @@ def __getattr__(name: str) -> Any:
     raise AttributeError(f"module 'fi.platform' has no attribute {name!r}")
 
 
+def _imports_for_compilers() -> None:
+    """Never called: names the modules of `_LAZY_IMPORTS` for tools like Nuitka, see `fi._lazy`."""
+    import fi.platform._client
+    import fi.platform._operations
+    import fi.platform._pagination
+    import fi.platform._transport
+    import fi.platform._wire
+    import fi.platform.models
+    import fi.platform.resources
+    import fi.platform.resources.evals
+    import fi.platform.resources.insights
+    import fi.platform.resources.usage  # noqa: F401
+
+
 def __dir__() -> list[str]:
     return sorted(set(globals()) | set(_LAZY_IMPORTS) | set(__all__))
 
