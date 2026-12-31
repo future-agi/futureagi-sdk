@@ -8,7 +8,13 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
-from fi.platform import AsyncClient, Client, InternalServerError, RateLimitError, RequestOptions
+from fi.platform import (
+    AsyncClient,
+    Client,
+    InternalServerError,
+    RateLimitError,
+    RequestOptions,
+)
 from fi.platform._transport import with_idempotency_key
 
 KEYS = {"api_key": "synthetic-key", "secret_key": "synthetic-secret", "base_url": "https://api.futureagi.test"}
