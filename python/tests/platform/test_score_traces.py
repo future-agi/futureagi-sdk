@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import warnings
 from typing import Any, Callable, Dict, List
 
 import httpx
@@ -134,6 +135,88 @@ def test_score_traces_sync_end_to_end_and_dedup() -> None:
     assert s.error is None
     assert ("POST", "/tracer/custom-eval-config/") in calls
     assert ("POST", "/tracer/eval-task/") in calls
+
+
+OUTPUT = {"output": "output.value"}
+BOTH = {"output": "output.value", "input": "input.value"}
+WHOLE_SPAN = {"run_config": {"data_injection": {"span_context": True}}}
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("code,call,expected,warning", [
+    ("def evaluate(output=None, input=None, limit=3, **kwargs): ...", {}, BOTH, None),
+    ("def evaluate(): ...", {}, {}, None),
+    ("def evaluate(output, reference): ...", {}, "needs a value for 'reference'", None),
+    ("def evaluate(output, reference): ...", {"mapping": OUTPUT}, "needs a value for 'reference'", None),
+    ("def evaluate(output, reference): ...", {"mapping": OUTPUT, "config": WHOLE_SPAN}, OUTPUT, None),
+    ("def evaluate(output, reference=None): ...", {}, OUTPUT, "without a value for 'reference'"),
+    ("def evaluate(output, reference=None): ...", {"mapping": OUTPUT}, OUTPUT, None),
+    ("def evaluate(output, input): ...", {"mapping": BOTH}, BOTH, None),
+    ("def evaluate(input, output, expected, context, **kwargs): return bool(output)", {"mapping": OUTPUT}, OUTPUT, None),
+    ("def evaluate(output, expected): return output == expected", {"mapping": OUTPUT}, "needs a value for 'expected'", None),
+    ("def evaluate(output, reference): ...", {"config": {"params": {"reference": "a"}}}, OUTPUT, None),
+    ("def evaluate(output, reference): ...", {"mapping": OUTPUT, "config": {"params": {"reference": "a"}}}, OUTPUT, None),
+    ("def evaluate(**kwargs): return kwargs", {}, {}, "cannot be read from its code"),
+    ("def evaluate(**kwargs): return kwargs", {"mapping": OUTPUT}, OUTPUT, None),
+    ("def evaluate(:", {"mapping": OUTPUT}, OUTPUT, None),
+    ("def evaluate(text='', limit=3): ...", {}, {"text": "output.value"}, "default for 'text', and there is a value in the span"),
+    ("def evaluate(text='', limit=3): ...", {"config": {"params": {"text": "x"}}}, {}, None),
+    ("def evaluate(text='', limit=3): ...", {"mapping": {}}, {}, None),
+])
+def test_score_traces_never_leaves_out_a_required_input(code, call, expected, warning, is_async) -> None:
+    handler, calls = _make_mock_api(required_keys=[])
+    sent: List[Dict[str, Any]] = []
+
+    def with_code(request: httpx.Request) -> httpx.Response:
+        response = handler(request)
+        if request.url.path.endswith("/detail/"):
+            detail = {**response.json()["result"], "code": code, "code_language": "python"}
+            return httpx.Response(200, json={"result": detail})
+        if (request.method, request.url.path) == ("POST", "/tracer/custom-eval-config/"):
+            sent.append(json.loads(request.content))
+        return response
+
+    transport = httpx.MockTransport(with_code)
+    settings: Dict[str, Any] = {"api_key": "k", "secret_key": "s", "base_url": "https://api.example.com"}
+    call = {"trace_ids": [TRACE_UUID], "eval_template": "is_json", "project": PROJECT_ID, "wait": False, **call}
+
+    async def score_async() -> None:
+        async with httpx.AsyncClient(transport=transport) as http:
+            await AsyncClient(**settings, http_client=http).evals.score_traces(**call)
+
+    def score() -> None:
+        if is_async:
+            asyncio.run(score_async())
+            return
+        with httpx.Client(transport=transport) as http:
+            Client(**settings, http_client=http).evals.score_traces(**call)
+
+    if isinstance(expected, str):
+        with pytest.raises(ScoreTracesError, match=expected):
+            score()
+        assert not [path for method, path in calls if method == "POST" and path.startswith("/tracer/")]
+        return
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        score()
+    assert sent[0]["mapping"] == expected
+    messages = [str(item.message) for item in caught if item.category is UserWarning]
+    assert len(messages) == (1 if warning else 0)
+    assert not warning or warning in messages[0]
+
+
+def test_score_traces_keeps_a_mapping_that_cannot_be_checked() -> None:
+    handler, _ = _make_mock_api()
+
+    def without_detail(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, json={"message": "no"}) if request.url.path.endswith("/detail/") else handler(request)
+
+    with httpx.Client(transport=httpx.MockTransport(without_detail)) as http:
+        client = Client(api_key="k", secret_key="s", base_url="https://api.example.com", http_client=http)
+        with pytest.warns(UserWarning, match="could not be checked"):
+            client.evals.score_traces(
+                trace_ids=[TRACE_UUID], eval_template="is_json", project=PROJECT_ID, mapping={"text": "output.value"}, wait=False
+            )
 
 
 def test_score_traces_sync_reuses_config_and_refuses_mismatch() -> None:
