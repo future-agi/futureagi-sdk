@@ -4,6 +4,15 @@ from typing import Any, Dict, List, Optional, Union
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
+def _checked_content(content: Union[str, List[Dict[str, Any]]]) -> Union[str, List[Dict[str, Any]]]:
+    """Text without the space around it, or content parts as they are."""
+    if isinstance(content, str):
+        content = content.strip()
+    if not content:
+        raise ValueError("Message content cannot be empty.")
+    return content
+
+
 # Base class for all messages
 class MessageBase(BaseModel):
     # Preserve provider fields such as tool_call_id when parsing saved messages.
@@ -24,15 +33,15 @@ class UserMessage(MessageBase):
         cls, v: Union[str, List[Dict[str, Any]]]
     ) -> Union[str, List[Dict[str, Any]]]:
         """Validate user message content."""
-        if not v.strip():
-            raise ValueError("Message content cannot be empty.")
-        return v.strip()
+        return _checked_content(v)
 
     def model_post_init(self, __context: Any) -> None:
         """Initialize variable names by inferring them from the content if not already set."""
         if self.variable_names == []:
             # Extract variable names from content by looking for {{name}} patterns
             content = self.content
+            if not isinstance(content, str):
+                content = "\n".join(str(part.get("text") or "") for part in content)
             var_names = []
             parts = content.split("{{")
             for part in parts[1:]:  # Skip first part before any {{
@@ -52,9 +61,7 @@ class SystemMessage(MessageBase):
         cls, v: Union[str, List[Dict[str, Any]]]
     ) -> Union[str, List[Dict[str, Any]]]:
         """Validate system message content."""
-        if not v.strip():
-            raise ValueError("Message content cannot be empty.")
-        return v.strip()
+        return _checked_content(v)
 
 
 # AssistantMessage class
@@ -67,9 +74,7 @@ class AssistantMessage(MessageBase):
         cls, v: Union[str, List[Dict[str, Any]]]
     ) -> Union[str, List[Dict[str, Any]]]:
         """Validate assistant message content."""
-        if not v.strip():
-            raise ValueError("Message content cannot be empty.")
-        return v.strip()
+        return _checked_content(v)
 
 
 class ModelConfig(BaseModel):
@@ -80,7 +85,7 @@ class ModelConfig(BaseModel):
     max_tokens: Optional[int] = Field(default=1000, gt=0)
     top_p: Optional[float] = Field(default=1.0, ge=0, le=1)
     response_format: Optional[Union[dict, str]] = None
-    tool_choice: Optional[str] = None
+    tool_choice: Optional[Union[str, dict]] = None
     tools: Optional[List[dict]] = None
 
     model_config = ConfigDict(frozen=True)
@@ -103,8 +108,10 @@ class PromptTemplate(BaseModel):
     placeholders: Optional[Union[Dict[str, List[Dict[str, Any]]], List[str]]] = {}
 
     @field_validator("name")
-    def validate_name(cls, v: str) -> str:
+    def validate_name(cls, v: Optional[str]) -> Optional[str]:
         """Ensure name is valid."""
+        if v is None:
+            return v
         if not v.strip():
             raise ValueError("Prompt name cannot be empty.")
         if len(v) > 255:
@@ -147,7 +154,7 @@ class PromptTemplate(BaseModel):
         """Initialize variable names by inferring them from the content if not already set."""
         if self.variable_names == {}:
             # extract variable names from messages
-            for message in self.messages:
+            for message in self.messages or []:
                 if isinstance(message, UserMessage):
                     for var_name in message.variable_names:
                         if var_name not in self.variable_names:

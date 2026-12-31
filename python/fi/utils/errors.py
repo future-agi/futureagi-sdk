@@ -524,8 +524,11 @@ class PromptLabelAssignmentFailed(SDKException):
         cause: Optional[Exception] = None,
         new_draft_open: bool = False,
         draft_error: Optional[BaseException] = None,
+        failed_labels: Optional[List[str]] = None,
     ) -> None:
         self.label = label
+        # Every label that could not be applied; ``label`` is the first of them.
+        self.failed_labels = list(failed_labels or [label])
         self.version = version
         self.committed = True
         self.new_draft_open = new_draft_open
@@ -535,6 +538,8 @@ class PromptLabelAssignmentFailed(SDKException):
         # Set when opening the next draft failed too (new_draft_open is then False).
         self.draft_error = draft_error
         message = f"Version '{version}' was committed, but label '{label}' could not be assigned to it: {cause}."
+        if len(self.failed_labels) > 1:
+            message += f" These labels are missing too: {', '.join(repr(other) for other in self.failed_labels[1:])}."
         if new_draft_open:
             message += (
                 f" A new draft is open. To apply the label, call assign_label('{label}', version='{version}')."

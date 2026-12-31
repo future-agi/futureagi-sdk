@@ -225,7 +225,7 @@ client.template.messages = [
     {"role": "system", "content": "You are a concise, empathetic customer support agent."},
     {"role": "user", "content": "Help {{customer_name}} resolve {{issue_type}}."},
 ]
-client.save_current_draft()
+client.create_new_version()  # Open v2 as a draft with the new messages
 client.commit_current_version("Concise variant")
 
 # Create labels explicitly and assign them to committed versions
