@@ -67,6 +67,8 @@ The inputs are read from the text of the code; the code is not run for it. A sco
 - **A column ID that does not exist, in a saved mapping.** Only the call that gives the `mapping` has a warning for it, and later calls that use the saved mapping do not.
 - **Settings in `Dataset.add_evaluation` (`Dataset.addEvaluation` in TypeScript).** For your own evaluators, this method does not use the settings in its `config`. Use `client.evals.run` with `config.params`. It also does not follow a setting such as `limit=3` that became `limit=None` in a newer version of the evaluator: the old default is used, as in earlier releases.
 - **The same warning again.** Python shows it once for each line of code that calls, unless you change the filter of `warnings`.
+- **Two programs that run one evaluation at the same time with other settings.** The settings are saved with the evaluation, so both can read the scores of the later one.
+- **A composite evaluator without a mapping.** The inputs of its evaluators are not read from their code: they run without a value, and there is no warning. Pass `mapping` with each input that they take.
 - **A composite evaluator with a child that failed.** Its score is made of the other children.
 - **A span attribute that does not exist.** For traces, a misspelt path in `mapping`, such as `output.valu`, gives the code no value. The names of the attributes are not checked.
 - **The session of a trace.** The platform does not hand over `session_context`, also when `data_injection` asks for it. There is a warning when the code reads it.
