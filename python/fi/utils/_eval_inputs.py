@@ -46,9 +46,19 @@ class EvalInputs:
     reads_row: bool = False
     # The only names the function can be called with; the runner fails on any other. None: every name, or not known.
     accepted: Optional[FrozenSet[str]] = None
+    readable: bool = True
+
+    def takes(self, key: str, whole_row: bool = False) -> bool:
+        """Whether a value for ``key`` can be sent. With ``whole_row`` the runner fills the context by itself."""
+        if whole_row and (key in _NOT_INPUTS or not self.readable):
+            return False
+        return self.accepted is None or key in self.accepted
 
 
-_UNREADABLE = EvalInputs(any_name=True)
+_UNREADABLE = EvalInputs(any_name=True, readable=False)
+# The ``eval_type_id`` of evaluators with a prompt. They read its variables, which they declare as required keys.
+PROMPT_EVALUATORS = ("CustomPromptEvaluator", "AgentEvaluator", "DeterministicEvaluator")
+NO_INPUTS = EvalInputs(accepted=frozenset())
 
 
 def _is_setting(name: str, default: Any) -> bool:
