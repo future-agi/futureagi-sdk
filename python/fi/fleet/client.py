@@ -316,6 +316,7 @@ def _parse_run(data: Any, *, default_agent: Optional[str] = None) -> FleetRun:
                 "metadata",
                 "control",
                 "budget",
+                "pendingApproval",
             ):
                 if passthrough in data and passthrough not in merged:
                     merged[passthrough] = data[passthrough]
@@ -375,6 +376,13 @@ def _parse_approval_decision(
     if isinstance(data, dict):
         inner = data.get("approval")
         merged = dict(inner) if isinstance(inner, dict) else dict(data)
+        resolution, times = merged.get("resolution"), merged.get("times")
+        if isinstance(resolution, dict):  # an agent server answers with the whole record
+            merged.setdefault("decision", resolution.get("decision"))
+            merged.setdefault("reason", resolution.get("reason"))
+            merged.setdefault("decidedBy", resolution.get("actor"))
+        if isinstance(times, dict):
+            merged.setdefault("at", times.get("decidedAt"))
         for k in ("approvalId", "decision", "at", "duplicate", "decidedBy", "grant"):
             if k in data and k not in merged:
                 merged[k] = data[k]
@@ -680,24 +688,72 @@ def _approval_list_params(
     *, mode: str, conversation_id: Optional[str], status: Optional[str]
 ) -> Tuple[str, Dict[str, str]]:
     params: Dict[str, str] = {}
+    wanted = (status or "").lower()
+    decided = wanted in ("decided", "resolved", "approved", "denied")
     if mode == "studio":
         if conversation_id:
             params["threadId"] = conversation_id
-        if status:
-            params["status"] = status
+        if wanted:
+            params["status"] = "resolved" if decided else wanted
+        params["limit"] = str(_APPROVALS_PER_PAGE)
         return "/studio/v1/approvals", params
 
     if conversation_id:
         params["conversationId"] = conversation_id
-    if status:
-        lowered = status.lower()
-        if lowered in ("decided", "resolved", "approved", "denied"):
-            params["state"] = "decided"
-        elif lowered == "pending":
-            params["state"] = "pending"
-        else:
-            params["state"] = status
+    if wanted:
+        params["state"] = "decided" if decided else wanted
+    if decided:  # the console pages its decided list only
+        params["limit"] = str(_APPROVALS_PER_PAGE)
     return "/workspace/approvals", params
+
+
+_APPROVALS_PER_PAGE = 200  # the most that either server takes
+
+
+def _read_approval_page(
+    data: Any, params: Mapping[str, str], status: Optional[str]
+) -> Tuple[List[FleetApproval], Optional[Dict[str, str]]]:
+    """The approvals of one answer that ``status`` asks for, and the query of the next page, if there is one."""
+    found = [
+        FleetApproval.model_validate(item)
+        for item in _extract_list(data, "approvals", "pending", "decided")
+    ]
+    wanted = (status or "").lower()
+    if wanted in ("approved", "denied"):
+        # Neither server filters by the decision. Everything but a deny lets the call go on.
+        found = [a for a in found if a.decision and (a.decision == "deny") == (wanted == "denied")]
+    cursor = (data.get("nextCursor") or data.get("next")) if isinstance(data, dict) else None
+    if not isinstance(cursor, str) or not cursor or cursor == params.get("cursor"):
+        return found, None
+    return found, {**params, "cursor": cursor}
+
+
+def _decision_headers(mode: str, idempotency_key: Optional[str]) -> Dict[str, str]:
+    headers = {"Idempotency-Key": idempotency_key} if idempotency_key else {}
+    if mode == "studio":  # answer when the decision is taken, not when the run has ended
+        headers["Prefer"] = "respond-async"
+    return headers
+
+
+def _approval_request(
+    mode: str,
+    approval_id: str,
+    decision: str,
+    reason: str,
+    arguments: Optional[Mapping[str, Any]] = None,
+) -> Tuple[str, Dict[str, Any]]:
+    """Where a decision is sent, and its body."""
+    body: Dict[str, Any] = {"decision": decision}
+    if reason and reason.strip():
+        body["reason"] = reason
+    seg = _quote_seg(approval_id)
+    if mode == "studio":
+        if arguments is not None:
+            body.update(decision="edit", edits=dict(arguments))
+        return f"/studio/v1/approvals/{seg}/decide", body
+    if arguments is not None:
+        body["arguments"] = dict(arguments)
+    return f"/workspace/approvals/{seg}", body
 
 
 # ---------------------------------------------------------------------------
@@ -2032,17 +2088,30 @@ class FleetClient:
         *,
         conversation_id: Optional[str] = None,
         status: Optional[str] = None,
+        limit: Optional[int] = None,
     ) -> List[FleetApproval]:
+        """The approvals you may decide: what waits now, or with ``status`` what was decided.
+
+        ``status`` is ``"pending"`` (the default), ``"decided"``, ``"approved"`` or ``"denied"``; an agent server
+        also knows ``"withdrawn"``, ``"expired"`` and ``"all"``. ``limit`` stops after that many; without it every
+        page is read. The ``id`` of each entry is what ``approve`` and ``reject`` take::
+
+            for approval in client.approvals():
+                print(approval.tool, approval.arguments, approval.summary)
+                client.approve(approval.id, reason="checked")
+        """
         path, params = _approval_list_params(
             mode=self._effective_mode(),
             conversation_id=conversation_id,
             status=status,
         )
-        data = self._request_json("GET", path, params=params or None)
-        return [
-            FleetApproval.model_validate(item)
-            for item in _extract_list(data, "approvals", "pending", "decided")
-        ]
+        found: List[FleetApproval] = []
+        query: Optional[Dict[str, str]] = params
+        while query is not None and (limit is None or len(found) < limit):
+            data = self._request_json("GET", path, params=query)
+            page, query = _read_approval_page(data, query, status)
+            found.extend(page)
+        return found if limit is None else found[: max(0, limit)]
 
     def approve(
         self,
@@ -2052,17 +2121,15 @@ class FleetClient:
         arguments: Optional[Mapping[str, Any]] = None,
         idempotency_key: Optional[str] = None,
     ) -> FleetApprovalDecision:
-        body: Dict[str, Any] = {"decision": "approve"}
-        if reason and reason.strip():
-            body["reason"] = reason
-        if arguments is not None:
-            body["arguments"] = dict(arguments)
-        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
-        seg = _quote_seg(approval_id)
-        path = (
-            f"/studio/v1/approvals/{seg}/decide"
-            if self._effective_mode() == "studio"
-            else f"/workspace/approvals/{seg}"
+        """Let the call that waits run.
+
+        ``arguments`` runs it with other arguments. On the console they replace the arguments of the call, so pass
+        all of them; on an agent server the ones you pass are changed and the others stay. A console behind the
+        Future AGI gateway takes a decision only from a signed-in person: an API key gets ``FleetAuthError``.
+        """
+        headers = _decision_headers(self._effective_mode(), idempotency_key)
+        path, body = _approval_request(
+            self._effective_mode(), approval_id, "approve", reason, arguments
         )
         data = self._request_json("POST", path, json_body=body, headers=headers)
         return _parse_approval_decision(
@@ -2076,14 +2143,9 @@ class FleetClient:
         reason: str,
         idempotency_key: Optional[str] = None,
     ) -> FleetApprovalDecision:
-        body: Dict[str, Any] = {"decision": "deny", "reason": reason}
-        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
-        seg = _quote_seg(approval_id)
-        path = (
-            f"/studio/v1/approvals/{seg}/decide"
-            if self._effective_mode() == "studio"
-            else f"/workspace/approvals/{seg}"
-        )
+        """Refuse the call that waits. An agent server requires a ``reason``. On the console this ends the run."""
+        headers = _decision_headers(self._effective_mode(), idempotency_key)
+        path, body = _approval_request(self._effective_mode(), approval_id, "deny", reason)
         data = self._request_json("POST", path, json_body=body, headers=headers)
         return _parse_approval_decision(
             data, approval_id=approval_id, default_decision="deny"
@@ -3090,17 +3152,21 @@ class AsyncFleetClient:
         *,
         conversation_id: Optional[str] = None,
         status: Optional[str] = None,
+        limit: Optional[int] = None,
     ) -> List[FleetApproval]:
+        """The approvals you may decide. See :meth:`FleetClient.approvals`."""
         path, params = _approval_list_params(
             mode=self._effective_mode(),
             conversation_id=conversation_id,
             status=status,
         )
-        data = await self._request_json("GET", path, params=params or None)
-        return [
-            FleetApproval.model_validate(item)
-            for item in _extract_list(data, "approvals", "pending", "decided")
-        ]
+        found: List[FleetApproval] = []
+        query: Optional[Dict[str, str]] = params
+        while query is not None and (limit is None or len(found) < limit):
+            data = await self._request_json("GET", path, params=query)
+            page, query = _read_approval_page(data, query, status)
+            found.extend(page)
+        return found if limit is None else found[: max(0, limit)]
 
     async def approve(
         self,
@@ -3110,17 +3176,10 @@ class AsyncFleetClient:
         arguments: Optional[Mapping[str, Any]] = None,
         idempotency_key: Optional[str] = None,
     ) -> FleetApprovalDecision:
-        body: Dict[str, Any] = {"decision": "approve"}
-        if reason and reason.strip():
-            body["reason"] = reason
-        if arguments is not None:
-            body["arguments"] = dict(arguments)
-        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
-        seg = _quote_seg(approval_id)
-        path = (
-            f"/studio/v1/approvals/{seg}/decide"
-            if self._effective_mode() == "studio"
-            else f"/workspace/approvals/{seg}"
+        """Let the call that waits run. See :meth:`FleetClient.approve`."""
+        headers = _decision_headers(self._effective_mode(), idempotency_key)
+        path, body = _approval_request(
+            self._effective_mode(), approval_id, "approve", reason, arguments
         )
         data = await self._request_json("POST", path, json_body=body, headers=headers)
         return _parse_approval_decision(
@@ -3134,14 +3193,9 @@ class AsyncFleetClient:
         reason: str,
         idempotency_key: Optional[str] = None,
     ) -> FleetApprovalDecision:
-        body: Dict[str, Any] = {"decision": "deny", "reason": reason}
-        headers = {"Idempotency-Key": idempotency_key} if idempotency_key else None
-        seg = _quote_seg(approval_id)
-        path = (
-            f"/studio/v1/approvals/{seg}/decide"
-            if self._effective_mode() == "studio"
-            else f"/workspace/approvals/{seg}"
-        )
+        """Refuse the call that waits. See :meth:`FleetClient.reject`."""
+        headers = _decision_headers(self._effective_mode(), idempotency_key)
+        path, body = _approval_request(self._effective_mode(), approval_id, "deny", reason)
         data = await self._request_json("POST", path, json_body=body, headers=headers)
         return _parse_approval_decision(
             data, approval_id=approval_id, default_decision="deny"
