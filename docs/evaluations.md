@@ -60,10 +60,13 @@ The inputs are read from the text of the code; the code is not run for it. A sco
 
 - **The mapping leaves something out on purpose, or by mistake.** When the call has a `mapping`, an input whose default is `None` or `null` counts as left out on purpose. The same holds for names that the code reads from `**kwargs` or `...rest` in a way that cannot be read, for example when it hands them on to another function. Map every input that the score needs.
 - **Several things change at once.** The evaluation was attached earlier, its evaluator has new code, that code cannot be read (for example `evaluate = score`, a lambda or a decorator), and a column that it needs is missing or not mapped. There is a warning that inputs may be missing, but it cannot name them. Pass `mapping` again after such a change.
-- **The code catches the missing value itself.** Code such as `kwargs.get("limit", 5)` or `rest.limit ?? 5` runs with its own default. There is a warning only when the dataset has a column with that name and the call has no `mapping`.
+- **The code catches the missing value itself.** Code such as `kwargs.get("limit", 5)` or `rest.limit ?? 5` runs with its own default when nothing has that name. There is a warning when the dataset has a column with that name and the call has no `mapping`, and when an earlier version of the evaluator had a setting with that name, whose default the platform still hands over.
 - **A cell holds something else than its name says.** Cells arrive as text, and an empty cell as `None` or `null`. The content of a column is not checked.
 - **A value that was chosen earlier.** A value from `config.params` of an earlier call, or from the app, stays with the evaluation until another one replaces it. When it is equal to a default of the evaluator, it cannot be told apart from a stored default.
 - **Code that another person changes during a run.** The inputs are read before the run starts.
+- **A column ID that does not exist, in a saved mapping.** Only the call that gives the `mapping` has a warning for it, and later calls that use the saved mapping do not.
+- **Settings in `Dataset.add_evaluation` (`Dataset.addEvaluation` in TypeScript).** For your own evaluators, this method does not use the settings in its `config`. Use `client.evals.run` with `config.params`.
+- **The same warning again.** Python shows it once for each line of code that calls, unless you change the filter of `warnings`.
 - **A composite evaluator with a child that failed.** Its score is made of the other children.
 - **A span attribute that does not exist.** For traces, a misspelt path in `mapping`, such as `output.valu`, gives the code no value. The names of the attributes are not checked.
 - **The session of a trace.** The platform does not hand over `session_context`, also when `data_injection` asks for it. There is a warning when the code reads it.

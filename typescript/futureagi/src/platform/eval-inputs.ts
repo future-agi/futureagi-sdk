@@ -52,6 +52,8 @@ export interface EvalInputs {
   readonly anyName: boolean;
   /** Nothing could be read from the code. */
   readonly isUnreadable?: boolean;
+  /** An `async def`, for which the platform does not wait. */
+  readonly isAsync?: boolean;
   /** The function uses its own default for a setting that has no value. Python code gets None. */
   readonly isJavaScript?: boolean;
 }
@@ -252,7 +254,7 @@ function bindsOtherwise(code: string, name: string): boolean {
 }
 
 /** The top-level function `name`: its parameters and its body. Undefined when it is not there or may be another one. */
-function pythonFunction(code: string, name: string): { parameters: Parameter[]; body: string } | undefined {
+function pythonFunction(code: string, name: string): { parameters: Parameter[]; body: string; isAsync: boolean } | undefined {
   const last = topLevelFunctions(code, name).pop();
   if (!last) return undefined;
   const signature = pythonParameters(code, last.index! + last[0].length);
@@ -261,7 +263,7 @@ function pythonFunction(code: string, name: string): { parameters: Parameter[]; 
   const decorated = /^@.*$/.test(code.slice(0, last.index).trimEnd().split("\n").pop() ?? "");
   if (decorated || bindsOtherwise(code, name)) return undefined;
   const rest = code.slice(signature.end);
-  return { parameters: signature.parameters, body: rest.slice(0, pythonBodyEnd(rest)) };
+  return { parameters: signature.parameters, body: rest.slice(0, pythonBodyEnd(rest)), isAsync: last[0].startsWith("async") };
 }
 
 /** Where the body of a function ends: at a line without a margin, but not in brackets or after a backslash. */
@@ -327,6 +329,7 @@ function pythonInputs(source: string): EvalInputs {
   if (rowKeys?.includes("row_context")) contexts.add("row_context");
   return {
     names, required, unsure: mayBeNone, mayBeNone, optional, withDefault, settings, accepted: takesAll ? undefined : accepted,
+    isAsync: entry.isAsync,
     ...withContexts(others, contexts),
     rowKeys: rowKeys && [...new Set(rowKeys)].filter((key) => key !== "row" && !CONTEXTS.includes(key)),
   };
@@ -505,6 +508,10 @@ export function evaluatorSettings(template: EvalTemplateDetailResponseResult): R
   return new Map(Object.entries(isRecord(schema) ? schema : {}).map(([key, entry]) => [key, isRecord(entry) ? entry.default : undefined]));
 }
 
+/** The inputs of the code, and what it reads from `**kwargs` or `...rest` without a default there. */
+export const inputsWithoutDefault = ({ names, otherNames = [], othersWithDefault, settings }: EvalInputs): string[] =>
+  [...names, ...otherNames.filter((key) => !othersWithDefault?.has(key) && !settings.has(key) && !names.includes(key))];
+
 /** The inputs of your own code that have a value in the `params` of `config`, so they need no column. */
 export function inputsWithValue(template: EvalTemplateDetailResponseResult, config: unknown): ReadonlySet<string> {
   if (template.owner === "system" || declaredInputs(template) || !isRecord(config) || !isRecord(config.params)) return NONE;
@@ -654,6 +661,13 @@ export const settingsInPlaceOfNull = (name: string, values: Record<string, unkno
   `Eval template '${name}' had null for ${quoted(Object.keys(values))} from an earlier call. It runs with the default in its code, ` +
   `which is saved: ${written(values)}. To run with None, pass null in config.params.`;
 
+/** For values of earlier settings that reach code in its `**kwargs` or `...rest`. */
+const formerDefaults = (name: string, former: Record<string, unknown>, isUnseen: boolean): string =>
+  (isUnseen
+    ? `The code of eval template '${name}' also gets ${written(former)} from the settings of the evaluator, which can be the default of an earlier version. `
+    : `Eval template '${name}' runs with ${written(former)}, the default of an earlier version of the evaluator, and not with the default in the code. `) +
+  `To choose the value, pass config: { params: ${written(Object.fromEntries(Object.keys(former).map((key) => [key, undefined])))} }.`;
+
 const settingsStored = (name: string, stored: Record<string, unknown>, values: Record<string, unknown>): string =>
   `Eval template '${name}' runs with ${written(stored)}, which was stored earlier, and not with the default in the code. ` +
   `To use the default, pass config: { params: ${written(values)} }.`;
@@ -774,6 +788,8 @@ export interface SettingValues {
   defaults: ReadonlyMap<string, unknown>;
   /** The server fills in these defaults, as it does when an evaluation is attached. */
   areDefaultsFilled: boolean;
+  /** The evaluator is your own and has an earlier version, or other code runs, so its settings can be those of other code. */
+  hasOldVersions: boolean;
   /** Whether the server stored this value as a default, and nobody chose it. */
   isStoredDefault: (key: string, value: unknown) => boolean;
 }
@@ -790,6 +806,9 @@ export function inputWarnings(name: string, inputs: EvalInputs, run: InputValues
   const notes: string[] = [];
   const hasValue = (key: string) => Object.hasOwn(mapping, key) || given.has(key);
   if (run.isRowGiven && run.isDeclared) return notes;
+  if (inputs.isAsync) {
+    notes.push(`The function of eval template '${name}' is an async def. The platform does not wait for it and scores every row 1.0. Write it as def.`);
+  }
 
   const isLost = (key: string) => !inputs.isJavaScript && inputs.withDefault?.has(key) === true;
   const isMeant = (key: string) => run.isMappedByCall && !inputs.required.has(key) && !inputs.unsure.has(key) && !isLost(key);
@@ -808,7 +827,7 @@ export function inputWarnings(name: string, inputs: EvalInputs, run: InputValues
   const isFine = (key: string) => inputs.othersWithDefault?.has(key) === true && (run.isMappedByCall || !run.columnMapping?.([key]));
   const others = (inputs.otherNames ?? []).filter((key) => !isKnown(key) && !isFine(key));
   if (others.length) {
-    notes.push(`The code of eval template '${name}' may read ${quoted(others)}, which has no value.${howToMap(others, run)}`);
+    notes.push(`The code of eval template '${name}' may read ${quoted(others)}, which is not in the mapping.${howToMap(others, run)}`);
   } else if (inputs.anyName && !inputs.areOthersKnown && !run.isMappedByCall && !(run.isRowGiven && inputs.contexts.size)) {
     notes.push(unseenInputs(name, mapping));
   }
@@ -834,8 +853,16 @@ export function settingWarnings(name: string, inputs: EvalInputs, run: SettingVa
     } else if (value !== undefined && runs !== value && run.isStoredDefault(key, runs)) stored[key] = runs;
   }
   // An input of today can have the default of the setting that it was. For a dataset such a value is taken away before.
-  const old = Object.fromEntries(inputs.names.filter((key) => !Object.hasOwn(mapping, key) && !Object.hasOwn(asked, key) && params[key] != null)
+  const old = Object.fromEntries(inputsWithoutDefault(inputs).filter((key) => !Object.hasOwn(mapping, key) && !Object.hasOwn(asked, key) && params[key] != null)
     .map((key) => [key, params[key]]));
+  // Code that reads the name from `**kwargs` or `...rest` with a default of its own, or in a way that cannot be seen.
+  const isUnseen = inputs.anyName && !inputs.areOthersKnown && run.hasOldVersions;
+  const mayBeOld = new Set([...(inputs.othersWithDefault ?? []), ...(isUnseen ? [...Object.keys(params), ...defaults.keys()] : [])]);
+  for (const key of [...inputsWithoutDefault(inputs), ...inputs.settings.keys(), ...Object.keys(mapping), ...Object.keys(asked)]) mayBeOld.delete(key);
+  const former = Object.fromEntries([...mayBeOld].map((key): [string, unknown] =>
+    [key, Object.hasOwn(params, key) ? params[key] : run.areDefaultsFilled ? defaults.get(key) : undefined])
+    .filter(([key, value]) => value != null && run.isStoredDefault(key, value)));
+  if (Object.keys(former).length) notes.push(formerDefaults(name, former, isUnseen));
   if (run.isForSpans && Object.keys(old).length) {
     notes.push(`Eval template '${name}' runs with ${written(old)}, which was stored earlier. Now it is an input: add it to mapping, or give its value in config.params.`);
   }
