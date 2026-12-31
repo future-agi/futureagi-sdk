@@ -36,6 +36,7 @@ from fi.gateway._exceptions import APIConnectionError, APIStatusError, APITimeou
 from fi.gateway._utils import parse_timeout, serialize_agentcc_param
 from fi.utils import _http_guard as _guard
 from fi.utils._retry_after import retry_after_seconds
+from fi.utils._timeouts import for_call
 
 logger = logging.getLogger("agentcc")
 
@@ -608,7 +609,7 @@ class SyncBaseClient(BaseClient):
         """Execute a single HTTP request and return ``(parsed_response, http_response)``."""
         url = self._build_url(options.url)
         headers = self._build_headers(options, agentcc_params)
-        timeout = options.timeout or self._timeout
+        timeout = for_call(options.timeout, self._timeout) or self._timeout
         client = self._ensure_client()
         self._guard_send(url, headers, client)
         request = client.build_request(
@@ -743,7 +744,7 @@ class SyncBaseClient(BaseClient):
         """Execute a single HTTP request and return ``(raw_bytes, http_response)``."""
         url = self._build_url(options.url)
         headers = self._build_headers(options, agentcc_params)
-        timeout = options.timeout or self._timeout
+        timeout = for_call(options.timeout, self._timeout) or self._timeout
         client = self._ensure_client()
         self._guard_send(url, headers, client)
         request = client.build_request(
@@ -870,7 +871,7 @@ class SyncBaseClient(BaseClient):
         """Execute a streaming request and return the raw response."""
         url = self._build_url(options.url)
         headers = self._build_headers(options, agentcc_params, stream=True)
-        timeout = options.timeout or self._timeout
+        timeout = for_call(options.timeout, self._timeout) or self._timeout
         client = self._ensure_client()
         self._guard_send(url, headers, client)
         request = client.build_request(
@@ -997,7 +998,7 @@ class AsyncBaseClient(BaseClient):
     ) -> tuple[T, httpx.Response]:
         url = self._build_url(options.url)
         headers = self._build_headers(options, agentcc_params)
-        timeout = options.timeout or self._timeout
+        timeout = for_call(options.timeout, self._timeout) or self._timeout
         client = self._ensure_client()
         self._guard_send(url, headers, client)
         request = client.build_request(
@@ -1130,7 +1131,7 @@ class AsyncBaseClient(BaseClient):
         """Execute a single HTTP request and return ``(raw_bytes, http_response)``."""
         url = self._build_url(options.url)
         headers = self._build_headers(options, agentcc_params)
-        timeout = options.timeout or self._timeout
+        timeout = for_call(options.timeout, self._timeout) or self._timeout
         client = self._ensure_client()
         self._guard_send(url, headers, client)
         request = client.build_request(
@@ -1257,7 +1258,7 @@ class AsyncBaseClient(BaseClient):
     ) -> httpx.Response:
         url = self._build_url(options.url)
         headers = self._build_headers(options, agentcc_params, stream=True)
-        timeout = options.timeout or self._timeout
+        timeout = for_call(options.timeout, self._timeout) or self._timeout
         client = self._ensure_client()
         self._guard_send(url, headers, client)
         request = client.build_request(

@@ -20,6 +20,7 @@ from pydantic import TypeAdapter, ValidationError
 from fi.utils import _http_guard as _guard
 from fi.utils._header_values import trimmed, unusable_header_text
 from fi.utils._retry_after import retry_after_seconds
+from fi.utils._timeouts import for_call
 
 from ._errors import (
     APIConnectionError,
@@ -589,7 +590,7 @@ class SyncTransport:
         while True:
             self.config.validate_http_client(self._http)
             _check_send(self.config, url, headers, self._http, self._owns_http)
-            request = self._http.build_request(method, url, params=_clean(query), headers=headers, timeout=timeout, **payload)
+            request = self._http.build_request(method, url, params=_clean(query), headers=headers, timeout=for_call(timeout, self.config.timeout), **payload)
             _check_send(self.config, str(request.url), request.headers, self._http, self._owns_http)
             if before_send is not None:
                 before_send(request)
@@ -671,7 +672,7 @@ class AsyncTransport:
         while True:
             self.config.validate_http_client(self._http)
             _check_send(self.config, url, headers, self._http, self._owns_http)
-            request = self._http.build_request(method, url, params=_clean(query), headers=headers, timeout=timeout, **payload)
+            request = self._http.build_request(method, url, params=_clean(query), headers=headers, timeout=for_call(timeout, self.config.timeout), **payload)
             _check_send(self.config, str(request.url), request.headers, self._http, self._owns_http)
             if before_send is not None:
                 before_send(request)
