@@ -56,10 +56,12 @@ def test_sandbox_snippets_cover_sync_and_async_with_forms():
 class _MockSandboxApi:
     def __init__(self) -> None:
         self.calls: List[Tuple[str, str]] = []
+        self.origins: set = set()
         self.created = 0
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
+        self.origins.add(f"{request.url.scheme}://{request.url.host}:{request.url.port}")
         self.calls.append((request.method, path))
         m = re.search(r"/workspace/sandboxes(?:/([^/]+))?(/exec)?/?$", path)
         if not m:
@@ -98,7 +100,8 @@ def mock_api(monkeypatch):
     monkeypatch.setenv("FI_API_KEY", "doc-test-key")
     monkeypatch.setenv("FI_SECRET_KEY", "doc-test-secret")
     monkeypatch.setenv("FI_BASE_URL", "http://127.0.0.1:9")
-    monkeypatch.setenv("OMEGA_BASE_URL", "http://127.0.0.1:9/omega/api")
+    for name in ("OMEGA_BASE_URL", "FI_PLATFORM_BASE_URL"):
+        monkeypatch.delenv(name, raising=False)
     return api
 
 
@@ -115,3 +118,5 @@ def test_sandbox_snippet_runs(label, src, mock_api):
     deletes = [c for c in mock_api.calls if c[0] == "DELETE"]
     assert len(deletes) == mock_api.created, f"{label} leaked sandboxes: {mock_api.calls}"
     assert "42" in stdout.getvalue()
+    # The keys of an own server, which FI_BASE_URL names, go to no other address.
+    assert mock_api.origins == {"http://127.0.0.1:9"}

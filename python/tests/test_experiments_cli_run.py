@@ -273,7 +273,7 @@ def test_experiments_cli_zero_scorers_do_not_vacuously_pass_fail_under(tmp_path:
     )
     assert code == 5
     report = json.loads(capsys.readouterr().out)
-    assert report["runs"][0]["summary"]["mean_score"] == 0.0
+    assert report["runs"][0]["summary"]["mean_score"] is None
     assert report["runs"][0]["gate"]["passed"] is False
 
 
@@ -532,7 +532,7 @@ def test_cli_fail_under_does_not_hide_failed_rows(tmp_path, capsys):
     code, report = _run(tmp_path, capsys, source, rows, "--fail-under", "0.9")
     assert code == 5
     reason = "1 of 2 rows has no score, so --fail-under cannot pass"
-    assert report["runs"][0]["gate"] == {"exit_code": 5, "passed": False, "reasons": [reason]}
+    assert report["runs"][0]["gate"] == {"exit_code": 5, "passed": False, "configured": True, "reasons": [reason]}
 
     # An explicit tolerance still allows them.
     code, _ = _run(tmp_path, capsys, source, rows, "--fail-under", "0.9", "--max-error-rate", "0.5")
@@ -545,7 +545,7 @@ _KINDS = (
     "    if row['kind'] == 'crash':\n"
     "        raise RuntimeError('boom')\n"
     "    return {'good': 1.0, 'bad': 0.2, 'evaluator': {'output': 'a', 'score': float('nan')},\n"
-    "            'none': {'output': 'a'}, 'null': {'output': 'a', 'score': None, 'passed': True}}[row['kind']]\n"
+    "            'none': {'output': 'a'}, 'null': {'output': 'a', 'score': None, 'passed': None}}[row['kind']]\n"
 )
 
 
@@ -582,7 +582,7 @@ def test_cli_fail_under_cannot_pass_with_rows_without_a_score(tmp_path, capsys, 
     assert code == report["exit_code"] == exit_code
     key = "reasons" if exit_code == 5 else "note"
     said = {} if text is None else {key: [text] if key == "reasons" else text}
-    assert run["gate"] == {"exit_code": exit_code, "passed": exit_code == 0, **said}
+    assert run["gate"] == {"exit_code": exit_code, "passed": exit_code == 0, "configured": True, **said}
     assert "no score" not in err
 
     # Without --json, a person reads the same text on stderr.
@@ -602,8 +602,22 @@ def test_cli_fail_under_cannot_pass_with_rows_without_a_score(tmp_path, capsys, 
 def test_cli_without_fail_under_does_not_ask_for_scores(tmp_path, capsys, kinds, args, exit_code):
     code, report, err = _run_captured(tmp_path, capsys, _KINDS, [{"kind": kind} for kind in kinds.split()], *args)
     assert code == exit_code
-    assert report["runs"][0]["gate"] == {"exit_code": exit_code, "passed": exit_code == 0}
+    assert report["runs"][0]["gate"] == {"exit_code": exit_code, "passed": exit_code == 0, "configured": bool(args)}
     assert "no score" not in err
+
+
+def test_cli_without_a_gate_says_so_and_counts_the_rows(tmp_path, capsys):
+    kinds = ["good", "good", "bad", "none", "evaluator", "crash"]
+    _, report, err = _run_captured(tmp_path, capsys, _KINDS, [{"kind": kind} for kind in kinds])
+    assert report["runs"][0]["gate"]["configured"] is False
+    assert "no gate" not in err
+
+    files = [str(tmp_path / "eval_t.py"), "--dataset", str(tmp_path / "rows.json")]
+    experiments_cli_main(["run", *files])
+    said = "no gate was set. 2 of 6 rows passed, 1 failed, 3 without a result"
+    assert f"{report['runs'][0]['label']}: {said}" in capsys.readouterr().err.splitlines()
+    experiments_cli_main(["run", *files, "--fail-under", "0.5"])
+    assert "no gate" not in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("flag", ["--run-id", "--resume"])
@@ -788,6 +802,55 @@ def test_cli_reads_passed_from_an_array_with_one_element(tmp_path, capsys, passe
     source = f"import numpy as np\ndef run(row):\n    return {{'score': 0.9, 'passed': {passed}}}\n"
     _, report = _run(tmp_path, capsys, source, [{"id": "a"}])
     assert report["runs"][0]["rows"][0]["passed"] is False
+
+
+@pytest.mark.parametrize("key", ["passed", "score"])
+@pytest.mark.parametrize("word,meaning", [
+    ("Pass", True), ("Passed", True), ("passed", True), (" PASS ", True), ("true", True),
+    ("Fail", False), ("Failed", False), ("failed", False), ("false", False),
+])
+def test_cli_reads_the_words_of_the_platform_like_a_boolean(tmp_path, capsys, key, word, meaning):
+    source = f"def run(row):\n    return {{'output': 'a', {key!r}: row['value']}}\n"
+    results = []
+    for value in (word, meaning):
+        code, report = _run(tmp_path, capsys, source, [{"value": value}], "--fail-under", "0.5")
+        [run] = report["runs"]
+        results.append((code, run["summary"], run["gate"], run["rows"][0]["score"], run["rows"][0]["passed"]))
+    assert results[0] == results[1]
+    assert results[0][0] == (0 if meaning else 1)
+
+
+@pytest.mark.parametrize("result", [
+    {"passed": None}, {"passed": "N/A"}, {"passed": "running"}, {"passed": "error"}, {"passed": ""}, {"passed": 0.5},
+    {"score": None}, {"score": "N/A"}, {"score": "running"}, {"score": "running", "passed": "running"}, {"status": "running"},
+])
+def test_cli_counts_no_result_neither_as_a_pass_nor_as_a_fail(tmp_path, capsys, result):
+    source = "def run(row):\n    return row['value'] or 1.0\n"
+    rows = [{"value": None}, {"value": {"output": "a", **result}}]
+    code, report = _run(tmp_path, capsys, source, rows, "--fail-under", "0.5")
+    [run] = report["runs"]
+    assert code == 5
+    assert run["gate"]["reasons"] == ["1 of 2 rows has no score, so --fail-under cannot pass"]
+    assert run["summary"]["mean_score"] == 1.0
+    assert "score" not in run["rows"][1] and "passed" not in run["rows"][1]
+
+
+def test_cli_does_not_make_a_pass_of_a_score_next_to_a_missing_verdict(tmp_path, capsys):
+    source = "def run(row):\n    return {'output': 'a', 'score': 0.9, 'passed': row['value']}\n"
+    _, report = _run(tmp_path, capsys, source, [{"value": "N/A"}, {"value": None}, {"value": "Failed"}])
+    assert [row.get("passed") for row in report["runs"][0]["rows"]] == [None, None, False]
+
+
+@pytest.mark.parametrize("word,score", [("Passed", 1.0), ("Failed", 0.0)])
+def test_cli_reads_the_verdict_when_the_score_is_missing(tmp_path, capsys, word, score):
+    _, report = _run(tmp_path, capsys, f"def run(row):\n    return {{'score': None, 'passed': {word!r}}}\n", [{"id": "a"}])
+    assert (report["runs"][0]["rows"][0]["score"], report["runs"][0]["rows"][0]["passed"]) == (score, bool(score))
+
+
+def test_cli_does_not_score_a_text_that_is_the_answer_of_the_target(tmp_path, capsys):
+    _, report = _run(tmp_path, capsys, "def run(row):\n    return 'Failed'\n", [{"id": "a"}])
+    [row] = report["runs"][0]["rows"]
+    assert row["output"] == "Failed" and "score" not in row and "passed" not in row
 
 
 def test_cli_reports_missing_values_objects_and_other_values(tmp_path, capsys):

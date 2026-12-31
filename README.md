@@ -172,13 +172,16 @@ rows = [
     ]),
 ]
 
-# Create or reuse the dataset so reruns succeed cleanly
+# Create the dataset with its rows, or use the one that is there, so that the script can run again
 config = DatasetConfig(name="qa_dataset", model_type=ModelTypes.GENERATIVE_LLM)
 dataset = Dataset(dataset_config=config)
 if not dataset.dataset_config.id:
     dataset = dataset.create()
     dataset = dataset.add_columns(columns=columns)
     dataset = dataset.add_rows(rows=rows)
+
+# The results of an evaluation are a column with its name
+if not dataset.get_column_id("factual_accuracy"):
     dataset.add_evaluation(
         name="factual_accuracy",
         eval_template="is_factually_consistent",
@@ -190,8 +193,6 @@ if not dataset.dataset_config.id:
         },
         run=True,
     )
-else:
-    dataset = dataset.add_rows(rows=rows)
 
 print("✓ Dataset ready with automated evaluations")
 ```
@@ -277,6 +278,7 @@ in the supported formats: PDF, DOCX, TXT, RTF or Markdown (`.md`). The example e
 deletes the example knowledge base at the end.
 
 ```python
+import time
 from fi.kb import KnowledgeBase
 
 # Initialize client
@@ -293,6 +295,18 @@ kb = kb_client.create_kb(
 
 print(f"✓ Knowledge base created: {kb.kb.name}")
 print(f"  Files uploaded: {len(kb.kb.files)}")
+
+# The platform reads the files now. It takes no update before it has finished.
+for _ in range(60):
+    status = KnowledgeBase(
+        kb_name="product_docs",
+        fi_api_key="your_api_key",
+        fi_secret_key="your_secret_key"
+    ).kb.status
+    if status == "Completed":
+        break
+    time.sleep(5)
+print(f"  Status: {status}")
 
 # Update with more files
 updated_kb = kb_client.update_kb(
@@ -319,7 +333,6 @@ from fi.sandbox import Sandbox, AsyncSandbox
 client = FutureAGIClient(
     api_key=os.environ["FI_API_KEY"],
     secret_key=os.environ["FI_SECRET_KEY"],
-    platform_base_url=os.environ.get("OMEGA_BASE_URL", "https://api.futureagi.com/omega/api"),
 )
 with client.sandboxes.create(body={"name": "hello"}) as sbx:
     res = sbx.commands.run("python3 -c 'print(6 * 7)'")
@@ -354,7 +367,6 @@ import { FutureAGIClient, Sandbox } from "@future-agi/sdk";
 const client = new FutureAGIClient({
   apiKey: process.env.FI_API_KEY,
   secretKey: process.env.FI_SECRET_KEY,
-  platformBaseUrl: process.env.OMEGA_BASE_URL ?? "https://api.futureagi.com/omega/api",
 });
 const sbx = await client.sandboxes.create({ body: { name: "hello" } });
 const res = await sbx.commands.run("node -e 'console.log(6 * 7)'");
