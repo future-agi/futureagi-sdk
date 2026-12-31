@@ -114,7 +114,7 @@ class Responses:
             extra_headers=extra_headers, properties=properties,
             user_id=user_id, request_id=request_id,
         )
-        extra_hdrs = merge_session_headers(self._client, extra_hdrs)
+        extra_hdrs = merge_session_headers(self._client, extra_hdrs, agentcc_params)
 
         from fi.gateway._utils import parse_timeout
 
@@ -225,7 +225,7 @@ class AsyncResponses:
             extra_headers=extra_headers, properties=properties,
             user_id=user_id, request_id=request_id,
         )
-        extra_hdrs = merge_session_headers(self._client, extra_hdrs)
+        extra_hdrs = merge_session_headers(self._client, extra_hdrs, agentcc_params)
 
         from fi.gateway._utils import parse_timeout
 

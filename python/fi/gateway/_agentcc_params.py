@@ -77,14 +77,17 @@ def build_extra_headers(
     return hdrs
 
 
-def merge_session_headers(client: Any, headers: dict[str, str]) -> dict[str, str]:
+def merge_session_headers(
+    client: Any, headers: dict[str, str], agentcc_params: dict[str, Any] | None = None
+) -> dict[str, str]:
     """Merge active session headers into the extra headers dict.
 
     Session headers are added first so that explicit per-request headers
-    take precedence (they overwrite session values).
+    take precedence (they overwrite session values). A request with its own
+    ``session_id`` in ``agentcc_params`` gets no header of the active session.
     """
     active_session = getattr(client, "_active_session", None)
-    if active_session is None:
+    if active_session is None or (agentcc_params or {}).get("session_id"):
         return headers
     session_hdrs = active_session.to_headers()
     merged = dict(session_hdrs)

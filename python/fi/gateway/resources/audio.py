@@ -76,7 +76,7 @@ class Transcriptions:
             extra_headers=extra_headers, properties=properties,
             user_id=user_id, request_id=request_id,
         )
-        extra_hdrs = merge_session_headers(self._client, extra_hdrs)
+        extra_hdrs = merge_session_headers(self._client, extra_hdrs, agentcc_params)
 
         from fi.gateway._utils import parse_timeout
 
@@ -149,7 +149,7 @@ class AsyncTranscriptions:
             extra_headers=extra_headers, properties=properties,
             user_id=user_id, request_id=request_id,
         )
-        extra_hdrs = merge_session_headers(self._client, extra_hdrs)
+        extra_hdrs = merge_session_headers(self._client, extra_hdrs, agentcc_params)
 
         from fi.gateway._utils import parse_timeout
 
@@ -218,7 +218,7 @@ class Speech:
             extra_headers=extra_headers, properties=properties,
             user_id=user_id, request_id=request_id,
         )
-        extra_hdrs = merge_session_headers(self._client, extra_hdrs)
+        extra_hdrs = merge_session_headers(self._client, extra_hdrs, agentcc_params)
 
         from fi.gateway._utils import parse_timeout
 
@@ -281,7 +281,7 @@ class AsyncSpeech:
             extra_headers=extra_headers, properties=properties,
             user_id=user_id, request_id=request_id,
         )
-        extra_hdrs = merge_session_headers(self._client, extra_hdrs)
+        extra_hdrs = merge_session_headers(self._client, extra_hdrs, agentcc_params)
 
         from fi.gateway._utils import parse_timeout
 
@@ -357,7 +357,7 @@ class Translations:
             extra_headers=extra_headers, properties=properties,
             user_id=user_id, request_id=request_id,
         )
-        extra_hdrs = merge_session_headers(self._client, extra_hdrs)
+        extra_hdrs = merge_session_headers(self._client, extra_hdrs, agentcc_params)
 
         from fi.gateway._utils import parse_timeout
 
@@ -429,7 +429,7 @@ class AsyncTranslations:
             extra_headers=extra_headers, properties=properties,
             user_id=user_id, request_id=request_id,
         )
-        extra_hdrs = merge_session_headers(self._client, extra_hdrs)
+        extra_hdrs = merge_session_headers(self._client, extra_hdrs, agentcc_params)
 
         from fi.gateway._utils import parse_timeout
 

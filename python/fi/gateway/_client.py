@@ -6,12 +6,14 @@ import contextvars
 import math
 import os
 import threading
+import weakref
 from collections.abc import Callable
 from typing import Any
 
 from fi.gateway._constants import (
     AGENTCC_PARAM_TO_HEADER,
     DEFAULT_MAX_RETRIES,
+    HEADER_SESSION_ID,
     NOT_GIVEN,
 )
 from fi.gateway._env import clean_base_url, env_api_key, env_base_url
@@ -123,11 +125,17 @@ class AgentCC:
         self._cost_lock = threading.Lock()
         # The active session lives in a ContextVar: each thread and each asyncio task sees its own.
         self._session_var: contextvars.ContextVar[Any] = contextvars.ContextVar(f"agentcc_session_{id(self)}", default=None)
+        # The clients this one was made from with `with_options()`, nearest first. Weak: a session
+        # that is entered keeps its own client alive.
+        self._copied_from: tuple[weakref.ref[Any], ...] = ()
 
     @property
     def _active_session(self) -> Any:
-        """The session entered in the current thread or task, or None."""
-        return self._session_var.get()
+        """The session entered in the current thread or task, or None. A copy made by
+        `with_options()` is in the session of the client it was made from unless it has its own."""
+        from fi.gateway._session import active_session
+
+        return active_session(self)
 
     @_active_session.setter
     def _active_session(self, session: Any) -> None:
@@ -332,6 +340,9 @@ class AgentCC:
     ) -> AgentCC:
         """Return a new client with merged configuration, sharing the connection pool.
 
+        Inside a `session()` block of this client the new one is in that session too, unless it has a
+        session or a ``session_id`` of its own.
+
         ``extra_headers`` replace the parent's ``default_headers`` whatever the case of the name, as
         on a request: ``{"cache-control": ...}`` replaces a ``Cache-Control`` default."""
         from fi.gateway._base_client import _put_header, _put_headers
@@ -375,6 +386,8 @@ class AgentCC:
         if self._base_client is not None:
             new._http_client = self._base_client._ensure_client()
             new._shared_from = (self._base_client, os.getpid())
+        if session_id is NOT_GIVEN and all(name.lower() != HEADER_SESSION_ID for name in new_headers):
+            new._copied_from = (weakref.ref(self), *(ref for ref in self._copied_from if ref() is not None))
         new._user_copied = True
         return new
 
@@ -491,11 +504,17 @@ class AsyncAgentCC:
         self._cost_lock = threading.Lock()
         # The active session lives in a ContextVar: each thread and each asyncio task sees its own.
         self._session_var: contextvars.ContextVar[Any] = contextvars.ContextVar(f"agentcc_session_{id(self)}", default=None)
+        # The clients this one was made from with `with_options()`, nearest first. Weak: a session
+        # that is entered keeps its own client alive.
+        self._copied_from: tuple[weakref.ref[Any], ...] = ()
 
     @property
     def _active_session(self) -> Any:
-        """The session entered in the current thread or task, or None."""
-        return self._session_var.get()
+        """The session entered in the current thread or task, or None. A copy made by
+        `with_options()` is in the session of the client it was made from unless it has its own."""
+        from fi.gateway._session import active_session
+
+        return active_session(self)
 
     @_active_session.setter
     def _active_session(self, session: Any) -> None:
@@ -727,6 +746,8 @@ class AsyncAgentCC:
         new._base_url = self._base_url  # already cleaned; see AgentCC.with_options
         if self._base_client is not None:
             new._http_client = self._base_client._ensure_client()
+        if session_id is NOT_GIVEN and all(name.lower() != HEADER_SESSION_ID for name in new_headers):
+            new._copied_from = (weakref.ref(self), *(ref for ref in self._copied_from if ref() is not None))
         new._user_copied = True
         return new
 

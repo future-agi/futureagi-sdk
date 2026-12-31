@@ -121,6 +121,17 @@ class Session:
         return self._total_tokens
 
 
+def active_session(client: Any) -> Session | None:
+    """The session `client` is in, else the one of the nearest client it was copied from."""
+    session = client._session_var.get()
+    for ref in client._copied_from:
+        if session is not None:
+            break
+        source = ref()
+        session = source._session_var.get() if source is not None else None
+    return session
+
+
 class SessionContext:
     """Context manager that binds a :class:`Session` to a client.
 
@@ -149,19 +160,18 @@ class SessionContext:
             name=name,
             metadata=metadata or {},
         )
-        self._token: contextvars.Token[Any] | None = None
+        self._tokens: list[contextvars.Token[Any]] = []  # one per block entered, for nested use
 
     # The client's active session is a ContextVar, so two threads or asyncio tasks sharing one
     # client each see the session they entered, and leaving a nested session restores the outer one.
 
     def _enter(self) -> Session:
-        self._token = self._client._session_var.set(self._session)  # type: ignore[attr-defined]
+        self._tokens.append(self._client._session_var.set(self._session))  # type: ignore[attr-defined]
         return self._session
 
     def _exit(self) -> None:
-        if self._token is not None:
-            self._client._session_var.reset(self._token)  # type: ignore[attr-defined]
-            self._token = None
+        if self._tokens:
+            self._client._session_var.reset(self._tokens.pop())  # type: ignore[attr-defined]
 
     # --- Sync context manager ---
 
