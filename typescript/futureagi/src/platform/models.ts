@@ -5621,6 +5621,11 @@ export interface ModelListResponse {
   results?: Array<ModelListEntry | null> | null;
 }
 
+/** @deprecated The former name of `ModelListResponse`, whose rows are typed. */
+export interface ModelHubPaginatedResponse extends Omit<ModelListResponse, "results"> {
+  results?: Array<any> | null;
+}
+
 export interface ObservationSpanDetailResult {
   observation_span?: unknown | null;
   evals_metrics?: unknown | null;

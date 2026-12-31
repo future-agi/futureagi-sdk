@@ -44,6 +44,17 @@ const groupMember: EvalGroupMember | null | undefined = groupDetail.members?.[0]
 const memberName: string | null | undefined = groupMember?.name;
 export { groupName, memberName };
 
+// A type name that was published stays: code written against 0.4.0 names the result of models.list and its rows, in both
+// directions (what the call returns, and what a stub of it returns).
+import type { models } from "@future-agi/sdk/platform";
+import type { ModelHubPaginatedResponse } from "@future-agi/sdk/platform/models";
+type OwnModelRow = { model_name: string; tier: number };
+const modelPage: models.ModelHubPaginatedResponse = await c.models.list();
+const ownModelRows = modelPage.results as OwnModelRow[];
+const modelFixture: ModelHubPaginatedResponse = { count: 1, results: [{ model_name: "m", tier: 1 }] };
+const modelStub: Pick<Client["models"], "list"> = { list: async (): Promise<ModelHubPaginatedResponse> => modelFixture };
+export { modelStub, ownModelRows };
+
 // The simulation wait helpers and their exported types.
 const waitFast: WaitOptions = { pollIntervalMs: 10, timeoutMs: 1000 };
 const built = await c.simulation.waitForJob("j1", waitFast);
