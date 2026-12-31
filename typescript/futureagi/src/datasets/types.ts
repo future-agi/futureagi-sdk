@@ -314,7 +314,7 @@ const RESULT_SOURCES = new Set<string>([
     SourceChoices.EVALUATION, SourceChoices.EXPERIMENT_EVALUATION, SourceChoices.OPTIMISATION_EVALUATION,
 ]);
 
-const isResultColumn = (column: Column): boolean =>
+export const isResultColumn = (column: { source?: unknown }): boolean =>
     RESULT_SOURCES.has(String(column.source ?? '').trim().toLowerCase());
 
 /**
@@ -322,7 +322,7 @@ const isResultColumn = (column: Column): boolean =>
  * status only: its cell holds a message, or the result of the run before. A skipped check has the text "N/A", which in a
  * text column can be a choice of the evaluator.
  */
-function storedValue(column: Column, cell: Cell | undefined): any {
+export function storedValue(column: { source?: unknown; data_type?: unknown }, cell: { value?: unknown; status?: unknown } | undefined): any {
     const value = cell?.value ?? null;
     const status = String(cell?.status ?? '').trim().toLowerCase();
     const hasNoResult = status !== '' && status !== 'pass';

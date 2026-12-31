@@ -363,13 +363,17 @@ The SDK does not install OpenTelemetry, a provider, an exporter, a context
 manager or a propagator. It probes the already-registered OTel API global on
 each read, so registering OTel after importing the SDK works. The API peer is
 optional and imports work without it. With a global provider, reads record
-loads without application changes. To name an agent, wrap its request:
+loads without application changes. To name an agent, wrap its request.
+
+`resolve` and `readFile` need a Context credential; an API key does not work for them. Create it in the app, on the page
+of the skill, as a read-only key for the label that your code names, and set it as `FI_CONTEXT_CREDENTIAL`:
 
 ```ts
 import { Client, SkillsClient } from '@future-agi/sdk';
 import { withAgentScope } from '@future-agi/sdk/telemetry';
 
-const skills = new SkillsClient(new Client());
+const credential = process.env.FI_CONTEXT_CREDENTIAL!;
+const skills = new SkillsClient(new Client({ auth: { type: 'context', credential } }));
 await withAgentScope({ agent: 'refund-agent' }, async () => {
   // Start the request's root span inside this callback.
   const skill = await skills.resolve('refund', { label: 'production' });

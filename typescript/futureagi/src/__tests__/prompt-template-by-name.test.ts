@@ -281,6 +281,8 @@ describe("Prompt.getTemplateByName() reads the template out of the label lookup'
       expect(Object.keys(template)).not.toContain("compile");
       const frozen = await Prompt.getTemplateByName(NAME, { ...options, fallback: Object.freeze(new PromptTemplate({ messages: MESSAGES })) } as any);
       expect(frozen.compile({ who: "world" })).toEqual(COMPILED);
+      const bare = await Prompt.getTemplateByName(NAME, { ...options, fallback: { name: "own" } } as any);
+      expect(bare.compile({ who: "world" })).toEqual([]);
     } finally {
       warn.mockRestore();
     }

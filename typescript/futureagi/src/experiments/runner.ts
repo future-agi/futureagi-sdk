@@ -37,7 +37,10 @@ export type ExperimentEvaluator<TOutput = unknown> =
 export interface RunExperimentParams<TOutput = unknown> {
   /** In-memory dataset rows or path to a local JSON/JSONL file. Without any row the run is an error. */
   dataset?: ReadonlyArray<ExperimentDatasetRow> | string;
-  /** Task function invoked once per row. */
+  /**
+   * Task function invoked once per row. What it returns is the output of the row. A row has failed when the task threw,
+   * and also when it returned an object with an `error`, or with a `status` such as "failed", "timeout" or "running".
+   */
   task: (row: ExperimentDatasetRow, index: number) => TOutput | Promise<TOutput>;
   /** Evaluators applied to each task output. */
   evaluators?: ReadonlyArray<NamedEvaluator<TOutput>> | Record<string, EvaluatorFn<TOutput>>;
@@ -70,8 +73,8 @@ export interface RunExperimentParams<TOutput = unknown> {
   /** Minimum mean score required for `passed` to be true. Failed rows have no score; see `maxErrorRate`. */
   failUnder?: number;
   /**
-   * Maximum fraction of rows (0.0 to 1.0) whose task or an evaluator threw for `passed` to be true.
-   * Without it, any such row makes `passed` false.
+   * Maximum fraction of rows (0.0 to 1.0) whose task failed, or on which an evaluator threw or gave no score,
+   * for `passed` to be true. Without it, any such row makes `passed` false.
    */
   maxErrorRate?: number;
 }
@@ -81,6 +84,7 @@ export interface LocalExperimentRowResult<TOutput = unknown> {
   rowId?: string;
   input: ExperimentDatasetRow;
   output?: TOutput;
+  /** Why the row failed: what the task threw, or the error that it returned. No evaluator runs on such a row. */
   error?: string;
   scores: Record<string, { score: number; passed?: boolean; reason?: string }>;
   /** Message of each evaluator that threw, by evaluator name. The row keeps its `output`. */
@@ -99,7 +103,8 @@ export interface LocalExperimentSummary {
   perEvaluator: Record<string, { meanScore: number | null; count: number }>;
   /**
    * Whether the run meets `failUnder` and `maxErrorRate`. Null when neither is given: no gate was set, whatever the
-   * scores are. A row whose task or an evaluator threw still makes it false then.
+   * scores are. A failed row, or an evaluator that threw or gave no score, still
+   * makes it false then.
    */
   passed: boolean | null;
 }
@@ -174,6 +179,31 @@ export const UUID_RE = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+/** The words with which a task says that it has no answer. Every other status, such as 200, is a part of its output. */
+const FAILED_STATUS = new Set([
+  "failed", "fail", "failure", "error", "errored", "stopped", "cancelled", "canceled", "timeout",
+  "running", "pending", "queued", "processing", "not_started",
+]);
+
+/** The error in what a task returned: its `error`, or a `status` such as "failed". Undefined when it is an answer. */
+function returnedError(output: unknown): string | undefined {
+  if (typeof output !== "object" || output === null || Array.isArray(output)) return undefined;
+  const { error, status } = output as { error?: unknown; status?: unknown };
+  const word = typeof status === "string" ? status.trim().toLowerCase() : "";
+  if (word === "completed") return undefined;
+  if (error === undefined || error === null || error === false || error === "") {
+    return FAILED_STATUS.has(word) ? `The task returned the status ${JSON.stringify(status)}.` : undefined;
+  }
+  if (typeof error !== "object") return String(error);
+  const { message } = error as { message?: unknown };
+  if (typeof message === "string" && message) return message;
+  try {
+    return JSON.stringify(error) ?? String(error);
+  } catch {
+    return String(error);
+  }
 }
 
 /**
@@ -284,6 +314,11 @@ export async function runExperiment<TOutput = unknown>(
       }
       // The task's own time: `latency_ms` of the uploaded result.
       const latencyMs = Date.now() - start;
+      const error = returnedError(output);
+      if (error !== undefined) {
+        results[idx] = { index: idx, rowId, input: row, output, error, scores, latencyMs };
+        continue;
+      }
       const evaluatorErrors: Record<string, string> = {};
       for (const ev of evaluators) {
         try {

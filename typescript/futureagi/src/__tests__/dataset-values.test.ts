@@ -216,6 +216,29 @@ test("an evaluation of a template that declares no keys sends every mapped key",
   expect(sent.filter((request) => request.method === "POST")).toHaveLength(posts);
 });
 
+test("an evaluation takes the template with exactly its name, and another case only when one name fits", async () => {
+  const templates = (...names: string[]) => {
+    const result = names.map((name, i) => ({ id: `template-${i}`, eval_id: 0, name, config: {} }));
+    answer = ({ url }) => (url.includes("get-evals") ? { body: { result } } : { body: table([]) });
+  };
+  const add = async (evalTemplate: string) => {
+    await dataset().addEvaluation({ name: "e", evalTemplate, model: "m", requiredKeysToColumnNames: { output: "answer" } });
+    return sent[sent.length - 1].body.template_id;
+  };
+  templates("tts_accuracy", "TTS_accuracy", "other");
+  expect(await add("TTS_accuracy")).toBe("template-1");
+  expect(await add("tts_accuracy")).toBe("template-0");
+  const posts = sent.filter((request) => request.method === "POST").length;
+  await expect(add("Tts_Accuracy")).rejects.toThrow(
+    "Evaluation template 'Tts_Accuracy' fits more than one evaluator: 'tts_accuracy', 'TTS_accuracy'. Nothing was added. Use the exact name.",
+  );
+  expect(sent.filter((request) => request.method === "POST")).toHaveLength(posts);
+  expect(await add("OTHER")).toBe("template-2");
+  // The same name twice, as an own template and a built-in one can have it: the first, as before.
+  templates("check", "check");
+  expect(await add("Check")).toBe("template-0");
+});
+
 test("CSV quotes names and values that need it, and keeps the header of a dataset without rows", () => {
   const columns = [{ id: "c1", name: 'a, "b"', data_type: DataTypeChoices.TEXT }];
   const rows = [{ id: ROW_ID, cells: [{ column_id: "c1", value: "x\ry" }] }];

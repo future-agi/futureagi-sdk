@@ -144,6 +144,50 @@ describe("runExperiment rows and gates", () => {
     expect((await runExperiment({ ...params, maxErrorRate: 0.4 })).summary.passed).toBe(false);
   });
 
+  const circular: Record<string, unknown> = {};
+  circular.self = circular;
+  test.each<[unknown, string]>([
+    [{ output: null, error: "model is down" }, "model is down"],
+    [{ error: new Error("timed out") }, "timed out"],
+    [{ error: { code: 7 } }, '{"code":7}'],
+    [{ error: true }, "true"],
+    [{ error: circular }, "[object Object]"],
+    [{ status: 500, error: "server" }, "server"],
+    [{ status: "failed", error: "no answer" }, "no answer"],
+    [{ status: " Failed " }, 'The task returned the status " Failed ".'],
+    [{ status: "timeout", output: "half" }, 'The task returned the status "timeout".'],
+    [{ status: "running" }, 'The task returned the status "running".'],
+  ])("a task that returns %p has failed", async (returned, error) => {
+    const { uploads, client } = recordingClient();
+    const judge = jest.fn(() => 1);
+    const params = { dataset: [{ row_id: ROW_1 }, { row_id: ROW_2 }], datasetId: DATASET_ID, evaluators: { judge }, upload: true, client };
+    const { rows, summary } = await runExperiment({ ...params, task: (_row, i) => (i === 0 ? returned : "answer"), maxErrorRate: 0 });
+    expect(rows[0]).toMatchObject({ error, scores: {} });
+    expect(rows[0]!.output).toBe(returned);
+    expect(summary).toMatchObject({ failedRows: 1, succeededRows: 1, errorRate: 0.5, meanScore: 1, passed: false });
+    expect(judge).toHaveBeenCalledTimes(1);
+    expect(uploads[0]![0]).toMatchObject({ row_id: ROW_1, error });
+    expect(uploads[0]![1]!.error).toBeUndefined();
+  });
+
+  test.each<[unknown]>([
+    [{ output: "x", error: null }],
+    [{ output: "x", error: undefined }],
+    [{ output: "x", error: "" }],
+    [{ output: "x", error: false }],
+    [{ status: "completed", error: "a warning" }],
+    [{ status: 200 }],
+    [{ status: "refunded" }],
+    [["error"]],
+    ["error"],
+    [null],
+  ])("a task that returns %p has an answer", async (returned) => {
+    const { rows, summary } = await runExperiment({ dataset: [{}], task: () => returned, evaluators: { judge: () => 1 }, maxErrorRate: 0 });
+    expect(rows[0]!.error).toBeUndefined();
+    expect(rows[0]!.output).toBe(returned);
+    expect(summary).toMatchObject({ failedRows: 0, meanScore: 1, passed: true });
+  });
+
   test("without a gate, a run whose rows all have a result has neither passed nor failed", async () => {
     const run = (params: Partial<RunExperimentParams<string>>) =>
       runExperiment({ dataset: [{}, {}], task: () => "answer", ...params } as RunExperimentParams<string>);
