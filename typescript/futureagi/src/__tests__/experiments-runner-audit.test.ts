@@ -1,3 +1,6 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { runExperiment, type LocalExperimentResult, type RunExperimentParams } from "../index";
 import { Datasets } from "../platform/resources/datasets";
 import { Experiments } from "../platform/resources/experiments";
@@ -55,6 +58,53 @@ describe("runExperiment rows and gates", () => {
     expect(uploads[0]![0]).toMatchObject({ row_id: ROW_1, output: "answer" });
     expect(uploads[0]![0]!.error).toBeUndefined();
     expect((await runExperiment({ ...params, maxErrorRate: 1 })).summary.passed).toBe(true);
+  });
+
+  test.each([
+    ["NaN", NaN],
+    ["text", "0.2"],
+    ["an object without a score", { passed: true }],
+    ["nothing", undefined],
+  ])("an evaluator that returns %s is an evaluator error, not a row left out of the mean", async (_name, result) => {
+    const params: RunExperimentParams<number> = {
+      dataset: [{}, {}],
+      task: (_row, index) => index,
+      evaluators: { judge: ({ index }) => (index === 0 ? 1 : (result as number)) },
+      failUnder: 0.9,
+    };
+    const res = await runExperiment(params);
+    expect(res.summary).toMatchObject({ evaluatorErrorRows: 1, meanScore: 1, passed: false });
+    expect(res.rows[1]!.evaluatorErrors!.judge).toContain("no finite score");
+  });
+
+  test.each(["concurrency", "failUnder", "maxErrorRate"])("%s that is not a number is refused before any task", async (name) => {
+    const task = jest.fn();
+    for (const value of [Number("x"), "x", "", " "]) {
+      await expect(runExperiment({ dataset: [{}], task, [name]: value })).rejects.toThrow(`\`${name}\` must be a number`);
+    }
+    expect(task).not.toHaveBeenCalled();
+  });
+
+  test("a gate that is given as text works as a number", async () => {
+    const params = { dataset: [{}], task: () => 1, evaluators: { judge: () => 0.5 }, concurrency: "2" as any };
+    expect((await runExperiment({ ...params, failUnder: "0.4" as any })).summary.passed).toBe(true);
+    expect((await runExperiment({ ...params, failUnder: "0.6" as any })).summary.passed).toBe(false);
+  });
+
+  test.each([
+    ["rows.json", JSON.stringify({ rows: [{ q: 1 }, { q: 2 }] }, null, 2)],
+    ["list.json", JSON.stringify([{ q: 1 }, { q: 2 }], null, 2)],
+    ["lines.txt", '{"q":1}\n{"q":2}\n'],
+    ["lines.jsonl", '{"q":1}\r\n{"q":2}\r\n'],
+  ])("reads the rows of %s", async (name, text) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fi-rows-"));
+    try {
+      fs.writeFileSync(path.join(dir, name), text);
+      const res = await runExperiment({ dataset: path.join(dir, name), task: (row) => row.q });
+      expect(res.rows.map((row) => row.output)).toEqual([1, 2]);
+    } finally {
+      fs.rmSync(dir, { recursive: true });
+    }
   });
 
   test("failUnder does not hide failed rows", async () => {

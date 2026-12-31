@@ -105,13 +105,19 @@ function loadDatasetRows(dataset: ReadonlyArray<ExperimentDatasetRow> | string):
   const abs = path.resolve(dataset);
   const raw = fs.readFileSync(abs, "utf8").trim();
   if (!raw) return [];
-  if (abs.endsWith(".jsonl") || (!raw.startsWith("[") && raw.includes("\n"))) {
-    return raw
+  const parseLines = () =>
+    raw
       .split(/\r?\n/)
       .filter((l) => l.trim().length > 0)
       .map((l) => JSON.parse(l) as ExperimentDatasetRow);
+  if (abs.endsWith(".jsonl")) return parseLines();
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    if (raw.startsWith("[") || !raw.includes("\n")) throw err;
+    return parseLines(); // JSON lines under another file name
   }
-  const parsed = JSON.parse(raw);
   if (Array.isArray(parsed)) return parsed as ExperimentDatasetRow[];
   if (parsed && typeof parsed === "object" && Array.isArray((parsed as { rows?: unknown }).rows)) {
     return (parsed as { rows: ExperimentDatasetRow[] }).rows;
@@ -127,17 +133,28 @@ function normalizeEvaluators<TOutput>(
   return Object.entries(evaluators).map(([name, evaluate]) => ({ name, evaluate }));
 }
 
+/** The result of an evaluator. Without a finite score it is an error: a mean that leaves the row out would pass the gate. */
 function normalizeScore(raw: number | boolean | EvaluatorOutput): {
   score: number;
   passed?: boolean;
   reason?: string;
 } {
-  if (typeof raw === "number") return { score: raw };
   if (typeof raw === "boolean") return { score: raw ? 1 : 0, passed: raw };
-  return { score: raw.score, passed: raw.passed, reason: raw.reason };
+  const result = typeof raw === "object" && raw !== null ? raw : { score: raw };
+  if (!Number.isFinite(result.score)) {
+    throw new Error(`The evaluator returned no finite score, got ${String(result.score)}`);
+  }
+  return { score: result.score, passed: result.passed, reason: result.reason };
 }
 
-const UUID_RE = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
+function assertNumber(name: string, value: number | undefined): void {
+  // A number as text, for example from an environment variable, works as a number.
+  if (value !== undefined && (Number.isNaN(Number(value)) || String(value).trim() === "")) {
+    throw new Error(`runExperiment \`${name}\` must be a number, got ${String(value)}`);
+  }
+}
+
+export const UUID_RE = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -182,6 +199,9 @@ function platformId(name: string, value: string | undefined): string | undefined
 export async function runExperiment<TOutput = unknown>(
   params: RunExperimentParams<TOutput>,
 ): Promise<LocalExperimentResult<TOutput>> {
+  assertNumber("concurrency", params.concurrency);
+  assertNumber("failUnder", params.failUnder);
+  assertNumber("maxErrorRate", params.maxErrorRate);
   const datasetId = platformId("datasetId", params.datasetId);
   const datasetVersionId = platformId("datasetVersionId", params.datasetVersionId);
   let rows: ExperimentDatasetRow[];

@@ -68,7 +68,7 @@ import {
 
 // Inside a test case (Vitest or Jest)
 recordExperimentResult("math.spec.ts::math > adds", {
-  rowId: "row-1",
+  rowId: "123e4567-e89b-12d3-a456-426614174001",
   inputs: { a: 2, b: 2 },
   output: 4,
   expected: 4,
@@ -76,4 +76,4 @@ recordExperimentResult("math.spec.ts::math > adds", {
 });
 ```
 
-Configure `VitestExperimentReporter` in `vitest.config.ts` or `JestExperimentReporter` in `jest.config.js` with `outputFile`, `name`, `dryRun`, or `upload` + `client` + `datasetId`. Each report preserves test identity (`testId`, `rowId`, `name`), `inputs`, `output`, `expected`, `scores`, per-test provenance (`framework`, `suite`, `file`, `line`, `timestamp`), and run-level provenance (`runId`, `framework`, `runtime`, `runtimeVersion`, `cwd`, `startedAt`, `finishedAt`, `durationMs`, optional `gitSha`/`gitBranch`).
+Configure `VitestExperimentReporter` in `vitest.config.ts` or `JestExperimentReporter` in `jest.config.js` with `outputFile`, `name`, `dryRun`, or `upload` + `client` + `datasetId`. An upload attaches each result to a dataset row, so it needs the platform row UUID of every test that was not skipped as its `rowId`. Each report preserves test identity (`testId`, `rowId`, `name`), `inputs`, `output`, `expected`, `scores`, per-test provenance (`framework`, `suite`, `file`, `line`, `timestamp`), and run-level provenance (`runId`, `framework`, `runtime`, `runtimeVersion`, `cwd`, `startedAt`, `finishedAt`, `durationMs`, optional `gitSha`/`gitBranch`).
