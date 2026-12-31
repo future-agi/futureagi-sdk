@@ -340,6 +340,9 @@ class SigningStepTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(output.read_text(), f'configured={configured}\n')
                     self.assertEqual('skipped' in summary.read_text(), configured == 'false')
+                    warning = (f'::warning::{job}-v1.2.3 is published without the signed verification bundle: '
+                               'RELEASE_SIGNING_PRIVATE_KEY is not configured.\n')
+                    self.assertEqual(result.stdout, warning if configured == 'false' else '')
 
     def test_release_assets_include_the_bundle_only_when_signed(self):
         packages = {

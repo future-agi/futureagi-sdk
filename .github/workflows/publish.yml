@@ -122,6 +122,7 @@ jobs:
           echo "configured=$CONFIGURED" >> "$GITHUB_OUTPUT"
           if [ "$CONFIGURED" != true ]; then
             echo "Signed verification bundle for $TAG: skipped, RELEASE_SIGNING_PRIVATE_KEY is not configured." >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::$TAG is published without the signed verification bundle: RELEASE_SIGNING_PRIVATE_KEY is not configured."
           fi
       - name: Generate and verify signing, SBOM, and SLSA provenance artifacts
         if: steps.signing-key.outputs.configured == 'true'
@@ -252,6 +253,7 @@ jobs:
           echo "configured=$CONFIGURED" >> "$GITHUB_OUTPUT"
           if [ "$CONFIGURED" != true ]; then
             echo "Signed verification bundle for $TAG: skipped, RELEASE_SIGNING_PRIVATE_KEY is not configured." >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::$TAG is published without the signed verification bundle: RELEASE_SIGNING_PRIVATE_KEY is not configured."
           fi
       - name: Generate and verify signing, SBOM, and SLSA provenance artifacts
         if: steps.signing-key.outputs.configured == 'true'
