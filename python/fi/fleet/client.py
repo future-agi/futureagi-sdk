@@ -35,8 +35,8 @@ from urllib.parse import quote
 
 import httpx
 
-from fi.utils._timeouts import limit_connect, seconds_and_connect_limit
 from fi.utils import _http_guard as _guard
+from fi.utils._timeouts import limit_connect, seconds_and_connect_limit
 
 from .errors import (
     FleetError,
