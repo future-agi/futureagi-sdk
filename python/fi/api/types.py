@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from enum import Enum
 from typing import Any, Dict, Optional
 
@@ -10,6 +11,13 @@ class HttpMethod(Enum):
     PUT = "PUT"
     DELETE = "DELETE"
     PATCH = "PATCH"
+
+
+def _body_by_field_name(update: Any) -> Any:
+    """`update` with the body as `json_body`: pydantic copies by field name, and a `json` would have no effect."""
+    if not update or "json" not in update:
+        return update
+    return {**{name: value for name, value in update.items() if name != "json"}, "json_body": update["json"]}
 
 
 class RequestConfig(BaseModel):
@@ -39,6 +47,14 @@ class RequestConfig(BaseModel):
     @json.setter
     def json(self, value: Optional[Dict[str, Any]]) -> None:
         self.json_body = value
+
+    def model_copy(self, *, update: Optional[Mapping[str, Any]] = None, deep: bool = False) -> "RequestConfig":
+        """Copy the request; `update` takes the body as `json` or as `json_body`."""
+        return super().model_copy(update=_body_by_field_name(update), deep=deep)
+
+    def copy(self, *, update: Optional[Dict[str, Any]] = None, **kwargs: Any) -> "RequestConfig":
+        """The older name of `model_copy`."""
+        return super().copy(update=_body_by_field_name(update), **kwargs)
 
     def model_dump(self, *, by_alias: bool = True, **kwargs: Any) -> Dict[str, Any]:
         """Serialize with the request's wire keys by default."""
