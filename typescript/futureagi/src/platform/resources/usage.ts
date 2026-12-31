@@ -13,7 +13,12 @@
 import { NotFoundError } from "../errors";
 import type { UsageOverviewResult } from "../models";
 import type { RequestOptions } from "../transport";
-import { UsageResource, type UsageOverviewParams } from "./base";
+import { UsageResource, type UsageOverviewParams as OverviewParams } from "./base";
+
+export interface UsageOverviewParams extends OverviewParams {
+  /** @deprecated The overview is for the whole organization: a server that cannot limit it to a workspace says so. */
+  workspace_id?: string | null;
+}
 
 /** The deployment does not provide the requested billing or usage endpoint. */
 export class UsageEndpointUnavailableError extends NotFoundError {}
@@ -245,8 +250,10 @@ function buildLedgerUsageRequest(params: LedgerUsageParams): {
 /** `client.usage`: read-only usage analytics, billing summaries, and billing ledger queries. */
 export class Usage extends UsageResource {
   async overview(params: UsageOverviewParams = {}, options?: RequestOptions): Promise<UsageOverviewResult> {
+    const { workspace_id } = params;
+    const scoped = workspace_id == null ? options : { ...options, extraQuery: { workspace_id, ...options?.extraQuery } };
     try {
-      return await super.overview(params, options);
+      return await super.overview(params, scoped);
     } catch (error) {
       if (!isMissingRoute(error)) throw error;
       throw new UsageOverviewUnavailableError(

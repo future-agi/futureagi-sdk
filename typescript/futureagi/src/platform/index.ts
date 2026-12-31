@@ -45,8 +45,10 @@ export {
   type LedgerExportFormat,
   type LedgerInvoicesParams,
   type LedgerUsageParams,
+  type UsageOverviewParams,
   type UsagePeriodParams,
 } from "./resources/usage";
+export { type EvalsTasksCreateParams } from "./resources/eval-tasks";
 export { Insights, type InsightListRunUnitsParams } from "./resources/insights";
 export { EvalRunError, type EvalRunParams, type EvalRunResult, type EvalRunSummary, type EvalRowScore } from "./resources/dataset-evals";
 // client.evals.scoreTraces: its params, results, task handle and error.

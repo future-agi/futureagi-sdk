@@ -3,8 +3,9 @@
 // Scaffolded once by sdkgen/generate.py and never overwritten: methods added here survive
 // regeneration. The generated methods live in `./base`.
 
+import type { ProjectDetailResult } from "../models";
 import type { RequestOptions } from "../transport";
-import { ProjectsResource } from "./base";
+import { ProjectsResource, type ProjectsGetParams } from "./base";
 
 export interface SetProjectSamplingRateParams {
   name?: string;
@@ -28,6 +29,14 @@ function validateSamplingRate(samplingRate: number): number {
 
 /** `client.projects`: every generated `projects.*` method, plus the hand-written additions in this file. */
 export class Projects extends ProjectsResource {
+  /**
+   * Return a tracing project by its identifier. The request options are the third argument; without one, they are also
+   * read from the second, where they were in 0.4.0.
+   */
+  override get(id: string, params?: ProjectsGetParams | RequestOptions, options?: RequestOptions): Promise<ProjectDetailResult> {
+    return super.get(id, (params ?? {}) as ProjectsGetParams, options ?? (params as RequestOptions));
+  }
+
   /** Return the current trace scan sampling rate (0 to 1) for a project. */
   async getSamplingRate(projectId: string, options?: RequestOptions): Promise<number> {
     const pid = requireProjectId(projectId);

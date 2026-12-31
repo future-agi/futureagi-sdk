@@ -20,9 +20,13 @@ import { APIConnectionError, APIError, NotFoundError } from "../errors";
 import type * as models from "../models";
 import { pathSegment, type RequestOptions, type Transport, withRetryLimit } from "../transport";
 import {
+  SimulationEnvironmentsResource,
+  SimulationJobsResource,
   SimulationResource,
   SimulationRlEvaluationsResource,
   SimulationRlRunsResource,
+  type SimulationEnvironmentsGetParams,
+  type SimulationJobsGetParams,
   type SimulationRlEvaluationsCreateParams,
   type SimulationRlRunsCreateParams,
 } from "./base";
@@ -242,8 +246,35 @@ class RlRunsResource extends SimulationRlRunsResource {
   }
 }
 
+class EnvironmentsResource extends SimulationEnvironmentsResource {
+  /**
+   * Return a simulation environment with its contract, world, scenarios and evaluations. The request options are the
+   * third argument; without one, they are also read from the second, where they were in 0.4.0.
+   */
+  override get(
+    id: string,
+    params?: SimulationEnvironmentsGetParams | RequestOptions,
+    options?: RequestOptions,
+  ): Promise<models.HarnessEnvironmentDetail> {
+    return super.get(id, (params ?? {}) as SimulationEnvironmentsGetParams, options ?? (params as RequestOptions));
+  }
+}
+
+class JobsResource extends SimulationJobsResource {
+  /**
+   * Return a harness job's state, stage, events, scenarios and consumption (a builder job, or a run's job). The request
+   * options are the third argument; without one, they are also read from the second, where they were in 0.4.0.
+   */
+  override get(id: string, params?: SimulationJobsGetParams | RequestOptions, options?: RequestOptions): Promise<unknown> {
+    return super.get(id, (params ?? {}) as SimulationJobsGetParams, options ?? (params as RequestOptions));
+  }
+}
+
 /** `client.simulation`: every generated `simulation.*` method, plus the hand-written additions in this file. */
 export class Simulation extends SimulationResource {
+  override environments: EnvironmentsResource = new EnvironmentsResource(this._t);
+  override jobs: JobsResource = new JobsResource(this._t);
+
   constructor(transport: Transport) {
     super(transport);
     this.rl.evaluations = new RlEvaluationsResource(transport);

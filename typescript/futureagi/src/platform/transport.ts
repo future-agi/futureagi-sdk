@@ -271,6 +271,9 @@ function canRetry(op: Operation, status: number | null, replaySafe = false): boo
   return RETRY_IDEMPOTENT.has(status) && IDEMPOTENT_METHODS.has(op.method);
 }
 
+// A wait of up to a minute is kept as the server asks for it. For a longer one the call is tried again after 30 seconds:
+// a job that went through a short maintenance with 0.4.0 must not end at the first answer.
+const LONGEST_WAIT_SECONDS = 60;
 const MAX_RETRY_AFTER_SECONDS = 30;
 
 function parseRetryAfterSeconds(retryAfter: string | null): number | null {
@@ -284,24 +287,16 @@ function parseRetryAfterSeconds(retryAfter: string | null): number | null {
   return null;
 }
 
-function retryAfterExceedsBudget(retryAfter: string | null): boolean {
-  const seconds = parseRetryAfterSeconds(retryAfter);
-  return seconds !== null && seconds > MAX_RETRY_AFTER_SECONDS;
-}
-
 function backoffMs(attempt: number, retryAfter: string | null): number {
   const seconds = parseRetryAfterSeconds(retryAfter);
   if (seconds !== null) {
-    return Math.min(seconds, MAX_RETRY_AFTER_SECONDS) * 1000;
+    return (seconds <= LONGEST_WAIT_SECONDS ? seconds : MAX_RETRY_AFTER_SECONDS) * 1000;
   }
   return Math.min(500 * 2 ** attempt, 8000) * (0.75 + Math.random() / 2);
 }
 
 /** Milliseconds until the next try of a call that may be tried again, or undefined when there is none. */
 function limitedRetryDelay(attempt: number, maxRetries: number, retryAfter: string | null, limit: RetryLimit | undefined): number | undefined {
-  if (retryAfterExceedsBudget(retryAfter)) {
-    return undefined;
-  }
   const left = limit ? limit.until - Date.now() : Infinity;
   if (left <= 0) {
     limit!.reached = true;
@@ -315,7 +310,7 @@ export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(r
 
 /** Milliseconds to wait before a request is sent again, or null when it is not. `status` is null without an answer. */
 export function retryDelay(method: string, status: number | null, retryAfter: string | null, attempt: number, maxRetries: number): number | null {
-  const repeat = attempt < maxRetries && canRetry(rawOperation(method, "/"), status) && !retryAfterExceedsBudget(retryAfter);
+  const repeat = attempt < maxRetries && canRetry(rawOperation(method, "/"), status);
   return repeat ? backoffMs(attempt, retryAfter) : null;
 }
 
