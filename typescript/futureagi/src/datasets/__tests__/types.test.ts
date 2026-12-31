@@ -443,7 +443,7 @@ describe('DatasetTableUtils', () => {
             expect(DatasetTableUtils.convertValue(true, DataTypeChoices.BOOLEAN)).toBe(true);
             expect(DatasetTableUtils.convertValue('true', DataTypeChoices.BOOLEAN)).toBe(true);
             expect(DatasetTableUtils.convertValue('false', DataTypeChoices.BOOLEAN)).toBe(false);
-            expect(DatasetTableUtils.convertValue('anything', DataTypeChoices.BOOLEAN)).toBe(false);
+            expect(DatasetTableUtils.convertValue('anything', DataTypeChoices.BOOLEAN)).toBeNull();
         });
 
         test('should convert integer values', () => {

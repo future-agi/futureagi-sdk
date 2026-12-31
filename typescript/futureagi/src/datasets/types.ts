@@ -309,6 +309,32 @@ function parseColumn(cells: any[], dataType: DataTypeChoices | string | undefine
     return parsed.includes(undefined) ? values : parsed;
 }
 
+/** The columns with the results of evaluations. The reason of a result is in a column of its own, and is kept as it is. */
+const RESULT_SOURCES = new Set<string>([
+    SourceChoices.EVALUATION, SourceChoices.EXPERIMENT_EVALUATION, SourceChoices.OPTIMISATION_EVALUATION,
+]);
+
+const isResultColumn = (column: Column): boolean =>
+    RESULT_SOURCES.has(String(column.source ?? '').trim().toLowerCase());
+
+/**
+ * The value of a cell, or null when it has no result. An evaluation that failed, was stopped or still runs says so in its
+ * status only: its cell holds a message, or the result of the run before. A skipped check has the text "N/A", which in a
+ * text column can be a choice of the evaluator.
+ */
+function storedValue(column: Column, cell: Cell | undefined): any {
+    const value = cell?.value ?? null;
+    const status = String(cell?.status ?? '').trim().toLowerCase();
+    const hasNoResult = status !== '' && status !== 'pass';
+    const isResult = isResultColumn(column);
+    if (isResult && hasNoResult) return null;
+    const type = String(column.data_type ?? '').toLowerCase();
+    if (typeof value !== 'string' || !cellParser(type)) return value;
+    const text = value.trim().toLowerCase();
+    if (text === 'error') return isResult || hasNoResult ? null : value;
+    return isResult && text === 'n/a' ? null : value;
+}
+
 function csvField(value: any): string {
     const text = value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value);
     return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
@@ -316,11 +342,11 @@ function csvField(value: any): string {
 
 // Dataset table utilities
 export const DatasetTableUtils = {
-    /** Convert rows to plain objects keyed by column name. */
+    /** Convert rows to plain objects keyed by column name. An evaluation without a result is null. */
     toRecords(table: DatasetTable): Array<Record<string, any>> {
         const columns = table.columns.map(col => ({
             name: col.name,
-            values: parseColumn(table.rows.map(row => row.cells.find(c => c.column_id === col.id)?.value), col.data_type),
+            values: parseColumn(table.rows.map(row => storedValue(col, row.cells.find(c => c.column_id === col.id))), col.data_type),
         }));
         return table.rows.map((_row, index) => {
             const record: Record<string, any> = {};
@@ -343,7 +369,7 @@ export const DatasetTableUtils = {
     },
 
     /**
-     * Convert dataset table to CSV format
+     * Convert dataset table to CSV format. An evaluation without a result is an empty field.
      */
     toCsv(table: DatasetTable): string {
         if (!table.columns.length) {
@@ -352,9 +378,10 @@ export const DatasetTableUtils = {
 
         const csvLines = [table.columns.map(col => csvField(col.name)).join(',')];
         for (const row of table.rows) {
-            const rowData = table.columns.map(col =>
-                csvField(row.cells.find(c => c.column_id === col.id)?.value ?? '')
-            );
+            const rowData = table.columns.map(col => {
+                const cell = row.cells.find(c => c.column_id === col.id);
+                return csvField((isResultColumn(col) ? storedValue(col, cell) : cell?.value) ?? '');
+            });
             csvLines.push(rowData.join(','));
         }
 
@@ -362,7 +389,8 @@ export const DatasetTableUtils = {
     },
 
     /**
-     * Convert value based on data type
+     * Convert value based on data type. A boolean also reads the words `Passed` and `Failed`, and is null for a text that
+     * says neither yes nor no.
      */
     convertValue(value: any, dataType: DataTypeChoices): any {
         if (value == null) return null;
@@ -371,7 +399,7 @@ export const DatasetTableUtils = {
             switch (dataType) {
                 case DataTypeChoices.BOOLEAN:
                     if (typeof value === 'boolean') return value;
-                    return String(value).toLowerCase() === 'true';
+                    return BOOLEAN_TEXT.get(String(value).trim().toLowerCase()) ?? null;
                 case DataTypeChoices.INTEGER:
                 case DataTypeChoices.FLOAT: {
                     const number = dataType === DataTypeChoices.INTEGER
