@@ -1500,6 +1500,9 @@ def test_retries_on_idempotent_reads_and_keyed_writes_only() -> None:
             calls["post_unkeyed"] += 1
             return httpx.Response(503, json={"error": {"code": "unavailable", "message": "down"}})
 
+        if path == "/os/agents/a1/runs/r_ok" and request.method == "GET":
+            return httpx.Response(200, json={"run": {"id": "r_ok", "status": "done"}})
+
         if path == "/os/agents/net-err" and request.method == "GET":
             calls["net"] += 1
             if calls["net"] == 1:

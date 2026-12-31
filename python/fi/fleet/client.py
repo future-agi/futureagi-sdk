@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import codecs
 import hashlib
 import hmac
 import json
@@ -836,18 +837,42 @@ def _parse_sse_frame(
     )
 
 
+# The last event of a run: `done` from the console, `studio.*` from an agent server.
+_FINAL_EVENTS = frozenset({"done", "studio.end", "studio.error"})
+
+
 class _SSEDecoder:
-    """Incremental WHATWG Server-Sent Events line-by-line decoder."""
+    """Incremental WHATWG Server-Sent Events decoder."""
 
     def __init__(self, run_id: str) -> None:
-        self._run_id = run_id
+        self.run_id = run_id
         self._event_name: Optional[str] = None
         self._event_id: Optional[str] = None
         self._data_lines: List[str] = []
+        self._text = codecs.getincrementaldecoder("utf-8")("replace")
+        self._rest = ""
+        self._after_cr = False
+        self.last_id: Optional[str] = None
 
-    def feed_line(self, line: str) -> Optional[FleetEvent]:
+    def feed(self, chunk: bytes) -> Iterator[FleetEvent]:
+        """The events that ``chunk`` completes. Only CR, LF and CRLF end a line: other line breaks, such as U+2028,
+        may stand inside the JSON of an event."""
+        text = self._text.decode(chunk)
+        if self._after_cr and text.startswith("\n"):  # the second half of a CRLF
+            text = text[1:]
+            self._after_cr = False
+        if text:
+            self._after_cr = text.endswith("\r")
+        lines = (self._rest + text).replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        self._rest = lines.pop()
+        for line in lines:
+            event = self._feed_line(line)
+            if event is not None:
+                yield event
+
+    def _feed_line(self, line: str) -> Optional[FleetEvent]:
         if line == "":
-            return self.flush()
+            return self._flush()
         if line.startswith(":"):
             return None
         field, sep, value = line.partition(":")
@@ -862,17 +887,60 @@ class _SSEDecoder:
                 self._event_id = value
         return None
 
-    def flush(self) -> Optional[FleetEvent]:
+    def _flush(self) -> Optional[FleetEvent]:
         event = _parse_sse_frame(
             event_name=self._event_name,
             event_id=self._event_id,
             data_lines=self._data_lines,
-            run_id=self._run_id,
+            run_id=self.run_id,
         )
+        self.last_id = self._event_id or self.last_id
         self._event_name = None
         self._event_id = None
         self._data_lines = []
         return event
+
+
+def _cut_stream(run_id: str, last_event_id: Optional[str | int]) -> FleetError:
+    return FleetError(
+        code="stream_interrupted",
+        message=(
+            f"The event stream of run {run_id} ended before the run did. Read the rest with "
+            f"stream_run({run_id!r}, last_event_id={last_event_id!r}), or its state with get_run."
+        ),
+        details={"runId": run_id, "lastEventId": last_event_id},
+    )
+
+
+def _stream_failure(
+    exc: httpx.HTTPError, decoder: _SSEDecoder, resumed_from: Optional[str | int], secrets: Iterable[str]
+) -> FleetError:
+    """A connection that broke while events were read, or, as ``stream_error``, one that was never made."""
+    last_event_id = decoder.last_id or resumed_from
+    if isinstance(exc, httpx.TransportError) and not isinstance(
+        exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.UnsupportedProtocol)
+    ):
+        return _cut_stream(decoder.run_id, last_event_id)
+    return FleetError(
+        code="stream_error",
+        message=mask_secrets(str(exc) or "SSE stream failed", secrets),
+        details={"runId": decoder.run_id, "lastEventId": last_event_id},
+        secrets=secrets,
+    )
+
+
+def _require_started(run: FleetRun) -> None:
+    """Refuse an answer that names no run, as when a server reports a failed start in the body of a 200."""
+    if run.id:
+        return
+    error = run.error if isinstance(run.error, dict) else {}
+    status = run.status if isinstance(run.status, int) else None
+    raise FleetError(
+        status_code=status,
+        code=str(error.get("code") or "run_not_started"),
+        message=str(error.get("message") or "The server answered without a run."),
+        details=run.error,
+    )
 
 
 def _events_path_for_surface(surface: str, agent: str, run_id: str) -> str:
@@ -892,6 +960,10 @@ def _build_start_payload(
     metadata: Optional[Mapping[str, Any]],
 ) -> Tuple[str, Dict[str, Any]]:
     if surface == "studio":
+        if title is not None:
+            raise FleetValidationError(
+                400, "unsupported_argument", "A run of an agent server has no title: leave `title` out."
+            )
         payload: Dict[str, Any] = {"entry": agent, "input": input_value}
         if metadata is not None:
             payload["metadata"] = dict(metadata)
@@ -1925,7 +1997,6 @@ class FleetClient:
         metadata: Optional[Mapping[str, Any]],
         idempotency_key: Optional[str],
         surface: InvokeSurface,
-        prefer_async: bool,
         timeout: Optional[float] = None,
     ) -> Tuple[FleetRun, str]:
         req_headers: Dict[str, str] = {}
@@ -1934,7 +2005,8 @@ class FleetClient:
 
         effective = surface if surface != "auto" else self._effective_mode()
         if effective in ("studio", "workspace", "console"):
-            if effective == "studio" and prefer_async:
+            if effective == "studio":
+                # Without it the answer waits for the end of the run, also while the run waits for a person.
                 req_headers["Prefer"] = "respond-async"
             path, payload = _build_start_payload(
                 effective, agent, input_value, title=title, metadata=metadata
@@ -1973,9 +2045,7 @@ class FleetClient:
                     exc2
                 ):
                     raise
-                studio_headers = dict(req_headers)
-                if prefer_async:
-                    studio_headers["Prefer"] = "respond-async"
+                studio_headers = {**req_headers, "Prefer": "respond-async"}
                 st_path, st_payload = _build_start_payload(
                     "studio", agent, input_value, title=title, metadata=metadata
                 )
@@ -2009,10 +2079,13 @@ class FleetClient:
             metadata=metadata,
             idempotency_key=idempotency_key,
             surface=surface,
-            prefer_async=not should_wait,
             timeout=timeout,
         )
-        if not should_wait or not run.id or run.is_terminal or run.is_waiting:
+        _require_started(run)
+        if not should_wait:
+            return run
+        # The console starts a run with an answer that has no messages, so a run that is over already is read once.
+        if used_surface == "studio" and (run.is_terminal or run.is_waiting):
             return run
 
         deadline_seconds = self.timeout if timeout is None else timeout
@@ -2053,6 +2126,16 @@ class FleetClient:
             if run.is_terminal or run.is_waiting:
                 return run
 
+    def _require_ended(
+        self, events_url: str, decoder: _SSEDecoder, resumed_from: Optional[str | int]
+    ) -> None:
+        """A stream closed without its last event: fine only when it was resumed at the end of a run that is over."""
+        if resumed_from is not None and decoder.last_id is None:
+            run = _parse_run(self._request_json("GET", events_url.rpartition("/")[0]))
+            if run.is_terminal:
+                return
+        raise _cut_stream(decoder.run_id, decoder.last_id or resumed_from)
+
     def stream_run(
         self,
         run_id: str,
@@ -2092,22 +2175,14 @@ class FleetClient:
                 if is_error_answer(response):
                     response.read()
                     raise error_from_response(response, extra_secrets=secrets)
-                for line in response.iter_lines():
-                    event = decoder.feed_line(line)
-                    if event is not None:
+                for chunk in response.iter_bytes():
+                    for event in decoder.feed(chunk):
                         yield event
-                        if event.type == "done":
+                        if event.type in _FINAL_EVENTS:
                             return
-                tail = decoder.flush()
-                if tail is not None:
-                    yield tail
+            self._require_ended(url, decoder, last_event_id)
         except httpx.HTTPError as exc:
-            raise FleetError(
-                status_code=None,
-                code="stream_error",
-                message=mask_secrets(str(exc) or "SSE stream failed", secrets),
-                secrets=secrets,
-            ) from exc
+            raise _stream_failure(exc, decoder, last_event_id, secrets) from exc
 
     def stream(
         self,
@@ -2127,8 +2202,8 @@ class FleetClient:
             metadata=metadata,
             idempotency_key=idempotency_key,
             surface=surface,
-            prefer_async=True,
         )
+        _require_started(run)
         events_path = _events_path_for_surface(used_surface, agent, run.id)
         sse_headers = self._compose_headers(
             {
@@ -2152,22 +2227,14 @@ class FleetClient:
                 if is_error_answer(response):
                     response.read()
                     raise error_from_response(response, extra_secrets=secrets)
-                for line in response.iter_lines():
-                    event = decoder.feed_line(line)
-                    if event is not None:
+                for chunk in response.iter_bytes():
+                    for event in decoder.feed(chunk):
                         yield event
-                        if event.type == "done":
+                        if event.type in _FINAL_EVENTS:
                             return
-                tail = decoder.flush()
-                if tail is not None:
-                    yield tail
+            self._require_ended(url, decoder, last_event_id)
         except httpx.HTTPError as exc:
-            raise FleetError(
-                status_code=None,
-                code="stream_error",
-                message=mask_secrets(str(exc) or "SSE stream failed", secrets),
-                secrets=secrets,
-            ) from exc
+            raise _stream_failure(exc, decoder, last_event_id, secrets) from exc
 
     def runs(
         self,
@@ -2976,7 +3043,6 @@ class AsyncFleetClient:
         metadata: Optional[Mapping[str, Any]],
         idempotency_key: Optional[str],
         surface: InvokeSurface,
-        prefer_async: bool,
         timeout: Optional[float] = None,
     ) -> Tuple[FleetRun, str]:
         req_headers: Dict[str, str] = {}
@@ -2985,7 +3051,8 @@ class AsyncFleetClient:
 
         effective = surface if surface != "auto" else self._effective_mode()
         if effective in ("studio", "workspace", "console"):
-            if effective == "studio" and prefer_async:
+            if effective == "studio":
+                # Without it the answer waits for the end of the run, also while the run waits for a person.
                 req_headers["Prefer"] = "respond-async"
             path, payload = _build_start_payload(
                 effective, agent, input_value, title=title, metadata=metadata
@@ -3023,9 +3090,7 @@ class AsyncFleetClient:
                     exc2
                 ):
                     raise
-                studio_headers = dict(req_headers)
-                if prefer_async:
-                    studio_headers["Prefer"] = "respond-async"
+                studio_headers = {**req_headers, "Prefer": "respond-async"}
                 st_path, st_payload = _build_start_payload(
                     "studio", agent, input_value, title=title, metadata=metadata
                 )
@@ -3059,10 +3124,13 @@ class AsyncFleetClient:
             metadata=metadata,
             idempotency_key=idempotency_key,
             surface=surface,
-            prefer_async=not should_wait,
             timeout=timeout,
         )
-        if not should_wait or not run.id or run.is_terminal or run.is_waiting:
+        _require_started(run)
+        if not should_wait:
+            return run
+        # The console starts a run with an answer that has no messages, so a run that is over already is read once.
+        if used_surface == "studio" and (run.is_terminal or run.is_waiting):
             return run
 
         deadline_seconds = self.timeout if timeout is None else timeout
@@ -3103,6 +3171,16 @@ class AsyncFleetClient:
             if run.is_terminal or run.is_waiting:
                 return run
 
+    async def _require_ended(
+        self, events_url: str, decoder: _SSEDecoder, resumed_from: Optional[str | int]
+    ) -> None:
+        """A stream closed without its last event: fine only when it was resumed at the end of a run that is over."""
+        if resumed_from is not None and decoder.last_id is None:
+            run = _parse_run(await self._request_json("GET", events_url.rpartition("/")[0]))
+            if run.is_terminal:
+                return
+        raise _cut_stream(decoder.run_id, decoder.last_id or resumed_from)
+
     async def stream_run(
         self,
         run_id: str,
@@ -3142,22 +3220,14 @@ class AsyncFleetClient:
                 if is_error_answer(response):
                     await response.aread()
                     raise error_from_response(response, extra_secrets=secrets)
-                async for line in response.aiter_lines():
-                    event = decoder.feed_line(line)
-                    if event is not None:
+                async for chunk in response.aiter_bytes():
+                    for event in decoder.feed(chunk):
                         yield event
-                        if event.type == "done":
+                        if event.type in _FINAL_EVENTS:
                             return
-                tail = decoder.flush()
-                if tail is not None:
-                    yield tail
+            await self._require_ended(url, decoder, last_event_id)
         except httpx.HTTPError as exc:
-            raise FleetError(
-                status_code=None,
-                code="stream_error",
-                message=mask_secrets(str(exc) or "SSE stream failed", secrets),
-                secrets=secrets,
-            ) from exc
+            raise _stream_failure(exc, decoder, last_event_id, secrets) from exc
 
     async def stream(
         self,
@@ -3177,8 +3247,8 @@ class AsyncFleetClient:
             metadata=metadata,
             idempotency_key=idempotency_key,
             surface=surface,
-            prefer_async=True,
         )
+        _require_started(run)
         events_path = _events_path_for_surface(used_surface, agent, run.id)
         sse_headers = self._compose_headers(
             {
@@ -3202,22 +3272,14 @@ class AsyncFleetClient:
                 if is_error_answer(response):
                     await response.aread()
                     raise error_from_response(response, extra_secrets=secrets)
-                async for line in response.aiter_lines():
-                    event = decoder.feed_line(line)
-                    if event is not None:
+                async for chunk in response.aiter_bytes():
+                    for event in decoder.feed(chunk):
                         yield event
-                        if event.type == "done":
+                        if event.type in _FINAL_EVENTS:
                             return
-                tail = decoder.flush()
-                if tail is not None:
-                    yield tail
+            await self._require_ended(url, decoder, last_event_id)
         except httpx.HTTPError as exc:
-            raise FleetError(
-                status_code=None,
-                code="stream_error",
-                message=mask_secrets(str(exc) or "SSE stream failed", secrets),
-                secrets=secrets,
-            ) from exc
+            raise _stream_failure(exc, decoder, last_event_id, secrets) from exc
 
     async def runs(
         self,
