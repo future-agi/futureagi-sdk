@@ -54,7 +54,24 @@ enum ModelProvider {
     CEREBRAS = "cerebras",
     FRIENDLIAI = "friendliai",
     AZURE_AI = "azure_ai",
-    HUGGINGFACE = "huggingface"
+    HUGGINGFACE = "huggingface",
+    VERTEX_AI = "vertex_ai",
+    PALM = "palm",
+    REPLICATE = "replicate",
+    COHERE_CHAT = "cohere_chat",
+    NLP_CLOUD = "nlp_cloud",
+    OPENROUTER = "openrouter",
+    ALEPH_ALPHA = "aleph_alpha",
+    AI21 = "ai21",
+    ELEVENLABS = "elevenlabs",
+    DEEPGRAM = "deepgram",
+    INWORLD = "inworld",
+    RIME = "rime",
+    NEUPHONIC = "neuphonic",
+    HUME = "hume",
+    CARTESIA = "cartesia",
+    LMNT = "lmnt",
+    TYPESAFE = "typesafe"
 }
 
 interface ApiKey {
