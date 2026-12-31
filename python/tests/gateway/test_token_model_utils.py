@@ -355,6 +355,22 @@ class TestSpecialTokensInText:
 class TestValidateEnvironment:
     """Tests for validate_environment()."""
 
+    @pytest.fixture(autouse=True)
+    def _no_settings(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        for name in ("FI_GATEWAY_API_KEY", "FI_GATEWAY_URL", "AGENTCC_API_KEY", "AGENTCC_BASE_URL"):
+            monkeypatch.delenv(name, raising=False)
+
+    @pytest.mark.parametrize("key", ["FI_GATEWAY_API_KEY", "AGENTCC_API_KEY"])
+    @pytest.mark.parametrize("url", ["FI_GATEWAY_URL", "AGENTCC_BASE_URL"])
+    def test_ready_when_a_client_can_be_made(self, monkeypatch: pytest.MonkeyPatch, key: str, url: str) -> None:
+        """Either name of each setting counts, as for the clients."""
+        from fi.gateway import AgentCC, validate_environment
+
+        monkeypatch.setenv(key, "test-key-123")
+        monkeypatch.setenv(url, "https://api.example.com")
+        assert AgentCC()._base_url == "https://api.example.com"
+        assert validate_environment() == {"keys_set": [key, url], "keys_missing": [], "ready": True}
+
     def test_all_vars_set(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Should report ready=True when all required vars are set."""
         from fi.gateway._models_info import validate_environment
