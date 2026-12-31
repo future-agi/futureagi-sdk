@@ -472,6 +472,7 @@ GOLD = "def evaluate(output, gold=None):\n    return output == gold\n"
 JS_GOLD = "function evaluate({ output, gold }) { return output === gold ? 1 : 0; }"
 JS_STRICT = "function evaluate({ output, expected, strict = true }) { return output === expected; }"
 SETTINGS = {"config": {"required_keys": [], "function_params_schema": {"limit": {"type": "integer", "default": 5}}}}
+WORD = {"config": {"required_keys": [], "function_params_schema": {"word": {"type": "string", "default": "a"}}}}
 IDS = {"output": "output-id", "expected": "expected-id"}
 
 
@@ -493,13 +494,20 @@ def _own(code, params=None, language="python"):
     ("output expected", SETTINGS, _own("def evaluate(output, limit=7):\n    return 1.0\n"), {}, ["'limit'", "{'limit': 7}"]),
     # The server refuses other names in params when the evaluator has settings, so params is no advice then.
     ("output expected", SETTINGS, _own(STRICT.replace("strict", "limit=5, strict")), {}, ["'strict'", "new version of the evaluator"]),
-    ("output expected", SETTINGS, _own(STRICT, {"strict": True}), {}, ["None would be sent", "new version of the evaluator"]),
-    ("output", SETTINGS, _own(POSITIONAL, {"expected": "1"}), {}, ["needs a column for 'expected'"]),
+    ("output expected", SETTINGS, _own(STRICT, {"strict": True}), {}, ["does not take 'strict' in params", "new version of the evaluator"]),
+    ("output", SETTINGS, _own(POSITIONAL, {"expected": "1"}), {}, ["does not take 'expected' in params"]),
+    # A number or a boolean never takes a column: the cell would come as a text, and "false" counts as true.
+    ("output expected strict", {}, _own(STRICT), {}, ["'strict'", '"params": {\'strict\': True}']),
+    ("output expected limit", SETTINGS, _own("def evaluate(output, limit=7):\n    return output\n"), {}, ["{'limit': 7}"]),
+    ("output expected strict", {}, _own(STRICT), {"mapping": {"output": "output", "expected": "expected"}}, ["'strict'"]),
+    # For an empty text in params, the server fills in the default of the evaluator.
+    ("output expected", WORD, _own("def evaluate(output, word=''):\n    return output\n"), {}, ["an empty text in params", "'word'"]),
+    ("output expected", WORD, _own("def evaluate(output, word='a'):\n    return output\n", {"word": " "}), {}, ["an empty text in params"]),
     # A value for something that this code does not take.
     ("output expected", SETTINGS, _own(POSITIONAL, {"limit": 3}), {}, ["does not take 'limit' from params"]),
     ("output expected", {}, _own(POSITIONAL, {"x": 3}), {}, ["does not take 'x' from params"]),
     # Several at once.
-    ("output", {}, _own(STRICT, {"expected": None}), {}, ["'expected'", "'strict'", "<column>", "'strict': True"]),
+    ("output", {}, _own(STRICT.replace("expected", "gold"), {"gold": None}), {}, ["'gold'", "'strict'", "<column>", "'strict': True"]),
     # Nothing tells the inputs.
     ("output expected", {}, _own("evaluate = lambda output, expected: 1.0\n"), {}, ["cannot be read", "mapping={}"]),
     ("output expected", {}, _own(ANY_NAME), {}, ["cannot be read"]),
@@ -539,6 +547,20 @@ def test_own_code_without_a_value_for_everything_it_takes_is_refused(columns, te
      _own("def evaluate(output, limit=5):\n    return 1.0\n"), {}, {"output": "output-id"}, {}),
     # A value counts next to a mapping that leaves the input out.
     ("output expected", None, {}, _own(POSITIONAL, {"expected": "1"}), {"mapping": {"output": "output"}}, {"output": "output-id"}, {"expected": "1"}),
+    # Only a setting with a text as default takes the column of its name, and not in place of a value that was set before.
+    ("output word", None, {}, _own("def evaluate(output, word=''):\n    return output\n"), {}, {"output": "output-id", "word": "word-id"}, None),
+    ("output word", {"mapping": {"output": "output-id"}, "params": {"word": "b"}}, WORD,
+     _own("def evaluate(output, word='a'):\n    return output\n"), {}, {"output": "output-id"}, {"word": "b"}),
+    ("output word", {"mapping": {"output": "output-id"}, "params": {"word": "a"}}, WORD,
+     _own("def evaluate(output, word='c'):\n    return output\n"), {}, {"output": "output-id", "word": "word-id"}, {"word": "a"}),
+    ("output", None, {}, _own("def evaluate(output, word='a'):\n    return output\n", {"word": ""}), {}, {"output": "output-id"}, {"word": ""}),
+    # What the evaluation has already counts, without a word: a value, and a column, also one of another name.
+    ("output expected", {"mapping": IDS, "params": {"strict": False}}, {}, _own(STRICT), {}, IDS, {"strict": False}),
+    ("output expected", {"mapping": IDS, "params": {"strict": False}}, {}, _own(JS_STRICT, language="javascript"), {}, IDS, {"strict": False}),
+    ("output expected answer", {"mapping": {**IDS, "expected": "answer-id"}}, {}, _own(POSITIONAL), {}, {**IDS, "expected": "answer-id"}, None),
+    ("output answer", {"mapping": {"output": "output-id", "strict": "answer-id"}}, {}, _own("def evaluate(output, strict=True):\n    return 1.0\n"),
+     {}, {"output": "output-id", "strict": "answer-id"}, None),
+    ("output", {"mapping": {"output": "output-id"}, "params": {"expected": "1"}}, {}, _own(POSITIONAL), {}, {"output": "output-id"}, {"expected": "1"}),
     # JavaScript takes the default of its code, and other names do no harm.
     ("output expected", None, SETTINGS, _own(JS_STRICT, language="javascript"), {}, IDS, None),
     # With a mapping the code need not be readable.
@@ -554,17 +576,6 @@ def test_own_code_runs_when_the_call_or_a_column_gives_everything(
     by_name = {key for key, column in mapping.items() if "mapping" not in call and known.get(key) != column}
     said = " ".join(str(w.message) for w in recwarn.list)
     assert all(repr(key) in said for key in by_name) and bool(said) == bool(by_name)
-
-
-@pytest.mark.parametrize("code,language", [
-    (STRICT, "python"),
-    (JS_STRICT, "javascript"),
-])
-def test_own_code_does_not_run_with_a_setting_of_an_earlier_call(code, language) -> None:
-    server = _CodeEvalServer(POSITIONAL, columns=("output", "expected"), attached={"mapping": IDS, "params": {"strict": False}})
-    with pytest.raises(EvalRunError, match=r"'strict' \(True in the code, but False would be sent\)"):
-        server.run(config=_own(code, language=language))
-    assert server.changes == []
 
 
 # The evaluator that the app writes for "check the JSON", shortened. It returns early when nothing is expected.
@@ -611,7 +622,7 @@ def test_own_code_needs_a_word_about_an_input_that_may_be_missing() -> None:
 def test_own_code_does_not_take_another_column_than_the_one_on_the_platform() -> None:
     server = _CodeEvalServer(BOTH, columns=("output", "expected", "answer"), attached={"mapping": {**IDS, "expected": "answer-id"}})
     with pytest.raises(EvalRunError, match=r"mapping=\{'output': 'output', 'expected': 'answer'\}"):
-        server.run(config=_own(POSITIONAL))
+        server.run(config=_own(POSITIONAL), mapping={"output": "output"})
     assert server.changes == []
 
 

@@ -949,12 +949,20 @@ def _complete_mapping(name, columns, inputs, mapping, given, needed) -> Dict[str
     return complete
 
 
+def _same_value(a: Any, b: Any) -> bool:
+    return a == b and isinstance(a, bool) == isinstance(b, bool)  # True == 1 in Python
+
+
+def _is_blank(value: Any) -> bool:
+    return isinstance(value, str) and not value.strip()
+
+
 def _own_code_mapping(name, columns, inputs, language, whole_row, mapping, stored, params, asked, evaluator_settings):
     """The mapping for code that the call gives, and the inputs that take the column of their name without being asked.
 
-    A wrong guess would be a wrong score here, so everything that the code takes needs a value from the call or a
-    column of its name. ``mapping`` is the one of the call (or None), ``stored`` the one on the platform, ``params``
-    the values that would be sent and ``asked`` those of the call. ``evaluator_settings`` has the defaults that the
+    A wrong guess would be a wrong score here, so everything that the code takes needs a value: from the call, from
+    what the evaluation has already, or from a column of its name. ``mapping`` is the one of the call (or None),
+    ``stored`` the one on the platform, ``params`` the values that would be sent and ``asked`` those of the call. ``evaluator_settings`` has the defaults that the
     server fills in for the settings of the evaluator.
     """
     if mapping is None and (not inputs.readable or (inputs.any_name and not whole_row)):
@@ -965,45 +973,56 @@ def _own_code_mapping(name, columns, inputs, language, whole_row, mapping, store
     used, taken, without, wanted, differs = dict(mapping or {}), [], [], {}, []
 
     def take_column(key):
+        if mapping is None and stored.get(key):
+            used[key] = stored[key]
+            return True
         ids = _column_ids(columns, key)
         if len(ids) != 1 or stored.get(key) not in (None, "", ids[0]):
             return False
         used[key] = ids[0]
-        if not stored.get(key):
-            taken.append(key)
+        taken.append(key)
         return True
 
-    # With settings of its own, an evaluator takes only their names in params. The server refuses any other one.
-    asked, params = ({key: value for key, value in values.items() if not evaluator_settings or key in evaluator_settings}
-                     for values in (asked, params))
     for key in inputs.names:
         chosen = key in asked and (asked[key] is not None or key not in inputs.required)
         if key in used or chosen or (key in inputs.optional and mapping is not None):
             continue
-        if not (params.get(key) is None and take_column(key)) and key not in inputs.optional:
+        # The server prefers a column to a value that the evaluation has.
+        has_value = params.get(key) is not None and (mapping is not None or not stored.get(key))
+        if not has_value and not take_column(key) and key not in inputs.optional:
             without.append(key)
     for key, default in inputs.settings.items():
-        if key in used or key in asked or (mapping is None and take_column(key)):
+        if key in used or key in asked:
             continue
         # The server fills in the defaults of the evaluator, and passes None for a setting that only this code has.
-        sent = params.get(key, evaluator_settings.get(key))
+        filled = evaluator_settings.get(key)
+        sent = filled if params.get(key) is None else params[key]
+        is_filled = sent is None or _same_value(sent, filled)
+        # A cell is a text, so only a text takes the column of its name: "false" would count as true.
+        if mapping is None and (stored.get(key) or (isinstance(default, str) and is_filled)) and take_column(key):
+            continue
         if sent is None and language == "javascript":
             continue  # the function takes its own default then
-        if sent != default or isinstance(sent, bool) != isinstance(default, bool):
+        if sent is None or (is_filled and not _same_value(sent, default)):
             wanted[key] = default
             differs.append(f"{key!r} ({default!r} in the code, but {sent!r} would be sent)")
     extra = [key for key, value in asked.items() if value is not None and inputs.accepted is not None and key not in inputs.accepted]
-    if not without and not wanted and not extra:
+    # With settings of its own, an evaluator takes only their names in params. The server refuses any other one.
+    only_here = [key for key in {**wanted, **asked} if evaluator_settings and key not in evaluator_settings]
+    # For an empty text, the server fills in the default of the evaluator.
+    blank = [key for key in inputs.settings if key not in used and evaluator_settings.get(key) is not None
+             and _is_blank({**asked, **wanted}.get(key)) and not _is_blank(evaluator_settings[key])]
+    if not (without or wanted or extra or only_here or blank):
         return used, taken
 
     by_id = {str(_column_value(c, "id")): _column_value(c, "name") for c in columns if c}
-    lines, only_here = [], [key for key in wanted if evaluator_settings and key not in evaluator_settings]
-    in_params = {key: value for key, value in {**asked, **wanted}.items() if key not in (*only_here, *extra)}
+    lines = []
+    in_params = {key: value for key, value in {**asked, **wanted}.items() if key not in (*only_here, *extra, *blank)}
     if without:
         known = {**{key: stored[key] for key in without if stored.get(key)}, **used}
         full = {key: by_id.get(known.get(key), "<column>") for key in [*used, *without]}
         lines.append(f"mapping={full!r}")
-    if len(wanted) > len(only_here) or extra:
+    if any(key in in_params for key in wanted) or extra:
         lines.append(f'config={{"config": {{"code": ...}}, "params": {in_params!r}}}')
     parts = []
     if without:
@@ -1012,7 +1031,7 @@ def _own_code_mapping(name, columns, inputs, language, whole_row, mapping, store
         parts.append(f"needs a value for {', '.join(differs)}")
     if extra:
         parts.append(f"does not take {quoted(extra)} from params")
-    message = f"The code in config for {name!r} {'; it '.join(parts)}. Nothing was changed."
+    message = f"The code in config for {name!r} {'; it '.join(parts) or 'cannot run with these params'}. Nothing was changed."
     if lines:
         message += f" Pass {' and '.join(lines)}."
     empty = [key for key in without if key not in inputs.required]
@@ -1020,8 +1039,13 @@ def _own_code_mapping(name, columns, inputs, language, whole_row, mapping, store
         message += f" If there is no value for {quoted(empty)}, give None for it in params."
     if only_here:
         message += (
-            f" The platform does not take {quoted(only_here)} in params, because the evaluator has other settings: "
-            "make a new version of the evaluator with this code, or write the value into the code."
+            f" The platform does not take {quoted(only_here)} in params, because the evaluator has other settings: write the "
+            "value into the code, map it to a column, or make a new version of the evaluator with this code."
+        )
+    if blank:
+        message += (
+            f" The platform uses the default of the evaluator for an empty text in params, so write the value of {quoted(blank)} "
+            "into the code."
         )
     if without:
         message += f" Columns: {', '.join(repr(column) for column in by_id.values() if column) or 'none'}."
