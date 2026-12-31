@@ -94,6 +94,7 @@ READS_WITH_POST = {
     ),
     "dashboards.widgets.query": lambda client, **kw: client.dashboards.widgets.query(ID, ID, **kw),
     "evals.templates.list": lambda client, **kw: client.evals.templates.list(**kw),
+    "file_knowledge_bases.files.list": lambda client, **kw: client.file_knowledge_bases.files.list(kb_id=ID, **kw),
     "simulation.environments.actors.validate": lambda client, **kw: client.simulation.environments.actors.validate(
         ID, op="remove", actor_id="a", **kw
     ),

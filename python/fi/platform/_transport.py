@@ -52,6 +52,7 @@ READS_WITH_POST = frozenset({
     "dashboards.query",
     "dashboards.widgets.query",
     "evals.templates.list",
+    "file_knowledge_bases.files.list",
     "simulation.environments.actors.validate",
     "simulation.environments.readiness.get_for_scenarios",
     "sql.run",
