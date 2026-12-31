@@ -78,6 +78,39 @@ def test_submodules_are_reachable_after_importing_only_the_package(imported, rea
     _imported_modules(f"import {imported}\n{reached}")
 
 
+@pytest.mark.parametrize(
+    "package, first, second",
+    [
+        ("fi.annotations", "fi.annotations.Annotation", "fi.queues.AnnotationQueue"),
+        ("fi.annotations", "fi.Annotation", "fi.AnnotationQueue"),
+        (
+            "fi.annotations",
+            "from fi.annotations import Annotation",
+            "from fi.queues import AnnotationQueue",
+        ),
+        ("fi.api", "fi.api.types.HttpMethod", "from fi.api.auth import APIKeyAuth"),
+        ("fi.platform.resources", "fi.platform.resources.Evals", "fi.platform.EvalRunResult"),
+    ],
+)
+def test_names_can_be_used_first_from_two_threads(package, first, second):
+    # The second thread starts while the first one is about to load the package.
+    _imported_modules(
+        "import time\n"
+        "from concurrent.futures import ThreadPoolExecutor\n"
+        "from importlib.machinery import SourceFileLoader\n"
+        "import fi\n"
+        "started = []\n"
+        "def create_module(loader, spec):\n"
+        f"    if spec.name == {package!r}:\n"
+        f"        started.append(pool.submit(exec, {second!r}, {{'fi': fi}}))\n"
+        "        time.sleep(1)\n"
+        "SourceFileLoader.create_module = create_module\n"
+        "with ThreadPoolExecutor(1) as pool:\n"
+        f"    {first}\n"
+        "    started[0].result()"
+    )
+
+
 def test_star_import_of_utils_brings_its_submodules_and_nothing_else():
     names = "{name for name in dir() if not name.startswith('__')}"
     expected = {"constants", "errors", "executor", "logging", "routes", "types", "utils"}

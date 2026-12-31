@@ -113,6 +113,9 @@ def __getattr__(name: str) -> Any:
     target = _LAZY_IMPORTS.get(name)
     if target is not None:
         module_name, attr_name = target
+        if module_name.startswith(".resources."):
+            # Load the package before its module, so two threads never wait for each other.
+            importlib.import_module(".resources", __name__)
         module = importlib.import_module(module_name, __name__)
         value = module if attr_name is None else getattr(module, attr_name)
         globals()[name] = value
