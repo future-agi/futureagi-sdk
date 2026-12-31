@@ -573,8 +573,13 @@ class SyncTransport:
         self._owns_http = http_client is None
         # Redirects are followed here, not by httpx: only to the client's own origin (see _follow_redirect).
         # Every request also says so itself, because a caller's client may have follow_redirects=True.
-        self._http = http_client or httpx.Client(follow_redirects=False, mounts=_guard.direct_mounts())
+        self._http = http_client or self._new_http()
+        self._pid = os.getpid()
         config.validate_http_client(self._http)
+
+    @staticmethod
+    def _new_http() -> httpx.Client:
+        return httpx.Client(follow_redirects=False, mounts=_guard.direct_mounts())
 
     def request(self, op: Operation, *, path=None, query=None, body=None, files=None, options: RequestOptions | None = None, before_send=None) -> Any:
         """One HTTP call for `op`: auth, retries, envelope unwrap, typed errors. Returns decoded JSON.
@@ -582,6 +587,9 @@ class SyncTransport:
         `before_send`, when given, is called with every built request (each attempt and
         redirect) immediately before it is sent; an exception it raises stops the call.
         """
+        if self._owns_http and self._pid != os.getpid() and not self._http.is_closed:
+            # In a forked child: the open connections are the parent's, and both would read from them.
+            self._http, self._pid = self._new_http(), os.getpid()
         url, method = self.config.base_url + _url(op, path), op.method
         payload = _payload(op, body, files)
         headers, timeout, retries = self.config.headers(options), self.config.timeout_for(options), self.config.retries_for(options)

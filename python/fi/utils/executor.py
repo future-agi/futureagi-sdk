@@ -11,6 +11,8 @@ class BoundedExecutor:
     """
 
     def __init__(self, bound, max_workers):
+        self._bound = bound
+        self._max_workers = max_workers
         self.executor = ThreadPoolExecutor(max_workers=max_workers)
         self.semaphore = BoundedSemaphore(bound + max_workers)
 
@@ -31,3 +33,7 @@ class BoundedExecutor:
 
     def shutdown(self, wait=True):
         self.executor.shutdown(wait)
+
+    def renew(self):
+        """Start over with no threads and no queued work: a forked child has none of its parent's threads."""
+        self.__init__(self._bound, self._max_workers)

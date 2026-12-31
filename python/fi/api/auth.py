@@ -39,6 +39,9 @@ _redirect_origin = _guard.redirect_origin_or_unreadable
 
 _MAX_RETRY_AFTER_SECONDS = 60.0
 
+# Held while a client is renewed in a forked process, so that no other thread sends on it halfway.
+_RENEW_LOCK = _threading.Lock()
+
 
 def _refuse_unusable_header(exc: Exception, headers) -> None:
     """Raise ``InvalidHeader`` without the header value when ``exc`` quotes one that cannot be sent."""
@@ -180,6 +183,7 @@ class HttpClient:
     ):
         self._allow_insecure_http = allow_insecure_http
         self._base_url = base_url.rstrip("/") if base_url else get_base_url().rstrip("/")
+        self._owns_session = not session
         self._session = session or FuturesSession(
             executor=BoundedExecutor(
                 bound=kwargs.get("max_queue", DEFAULT_MAX_QUEUE),
@@ -189,6 +193,7 @@ class HttpClient:
         self._default_headers = dict(default_headers) if default_headers else {}
         self._user_agent = user_agent
         self._default_timeout = kwargs.get("timeout", DEFAULT_TIMEOUT)
+        self._pid = os.getpid()
         _judge_session_chain(self._session)
 
     def _request_headers(
@@ -211,11 +216,25 @@ class HttpClient:
             session = inner
         return session if isinstance(session, _requests.Session) else None
 
+    def _renew_after_fork(self) -> None:
+        """Leave the parent process its worker threads, which do not exist here, and its open connections, on which
+        both processes would read each other's answers. A session passed in is left as it is."""
+        with _RENEW_LOCK:
+            if self._pid == os.getpid():
+                return  # another thread did it
+            if self._owns_session:
+                self._session.executor.renew()
+                for adapter in self._session.adapters.values():
+                    adapter.close()
+            self._pid = os.getpid()
+
     def _send(self, method: str, url: str, headers: Dict[str, str], params: Dict, json, data, files, timeout) -> Response:
         """Send one attempt. With a ``requests`` session, the session's authentication runs once, while the session
         prepares the request, and the prepared request is judged right after it, on the object that is sent. An
         exception raised after a response was received in this attempt (a redirect hop that failed, for example) is
         marked so that the request is not sent again (see :func:`_never_sent`)."""
+        if self._pid != os.getpid():
+            self._renew_after_fork()
         session = self._session_for_headers()
         _judge_session_chain(self._session)
         kwargs: Dict
