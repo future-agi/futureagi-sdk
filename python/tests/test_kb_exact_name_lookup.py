@@ -326,7 +326,7 @@ def test_delete_kb_without_an_argument_stops_after_a_failed_call_for_another_one
 
     # The other calls go on with the open one, and do not decide what to delete.
     client.delete_files_from_kb(["a.txt"])
-    assert writes.pop()[2] == {"file_names": ["a.txt"], "kb_id": is_open.id}
+    assert writes.pop()[2] == {"file_names": ["a.txt"], "kb_id": str(is_open.id)}
     with pytest.raises(SDKException, match="Nothing was deleted"):
         client.delete_kb()
 

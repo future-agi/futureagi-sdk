@@ -428,7 +428,10 @@ def _reject_inline_scores(items: Sequence[Mapping[str, Any]]) -> None:
 
 
 def _uuid_text_or_refuse(value: Any) -> Any:
-    return str(value) if isinstance(value, uuid.UUID) else refuse(value)
+    """`refuse` for `to_json_value` that takes UUID objects. It also gets the keys, which stay as they are."""
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    return value if value is None or isinstance(value, (str, int, float)) else refuse(value)
 
 
 def _refuse_empty_replacement(body: Mapping[str, Any]) -> None:
