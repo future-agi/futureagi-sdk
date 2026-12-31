@@ -3,7 +3,8 @@
 Target service & credentials:
     Targets the Future AGI platform (`FI_BASE_URL`) using workspace credentials
     (`FI_API_KEY` and `FI_SECRET_KEY`). Distinct from Omega local or server
-    runtime workflows.
+    runtime workflows. Without `client=`, the address and the credentials are those
+    of `FutureAGIClient()`.
 """
 
 from __future__ import annotations
@@ -251,12 +252,24 @@ def _map_api_error(exc: APIError, target: str, secrets: Sequence[str]) -> Sandbo
     return SandboxError(f"{safe_target}: {msg}")
 
 
+def _default_client() -> Any:
+    from fi.futureagi_client import FutureAGIClient
+
+    return FutureAGIClient().sandboxes._api._client
+
+
+def _default_async_client() -> Any:
+    from fi.futureagi_async_client import AsyncFutureAGIClient
+
+    return AsyncFutureAGIClient().sandboxes._api._client
+
+
 class Sandboxes:
     """Low-level sync resource client for `/workspace/sandboxes` endpoints."""
 
     def __init__(self, client: Optional[Client] = None) -> None:
         self._owns_client = client is None
-        self._client = client or Client()
+        self._client = client or _default_client()
 
     def close(self) -> None:
         if self._owns_client:
@@ -677,7 +690,7 @@ class AsyncSandboxes:
 
     def __init__(self, client: Optional[AsyncClient] = None) -> None:
         self._owns_client = client is None
-        self._client = client or AsyncClient()
+        self._client = client or _default_async_client()
 
     async def close(self) -> None:
         if self._owns_client:
