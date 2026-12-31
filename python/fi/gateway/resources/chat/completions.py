@@ -113,8 +113,6 @@ def _build_body_and_agentcc_params(
         if val is not NOT_GIVEN:
             agentcc_params[key] = val
 
-    # properties / user_id / request_id are accepted but not sent (the gateway reads no header for
-    # them); build_extra_headers warns once for each. extra_headers are sent as given.
     hdrs = _build_extra_headers(
         extra_headers=extra_headers, properties=properties, user_id=user_id, request_id=request_id
     )

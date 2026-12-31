@@ -66,14 +66,25 @@ def build_extra_headers(
 ) -> dict[str, str]:
     """Build extra headers from AgentCC-specific request params.
 
-    ``properties``, ``user_id`` and ``request_id`` are accepted but not sent: the gateway reads no
-    ``x-agentcc-property-*``, ``x-agentcc-user-id`` or request ``x-agentcc-request-id`` header. Each
-    one logs a warning the first time it is used. ``extra_headers`` are sent as given.
-    """
-    from fi.gateway._header_contract import warn_unsent_request_params
+    ``properties`` and ``request_id`` are recorded in the request's metadata by the gateway (v1.68.0 or
+    later); the request id comes back in the ``x-agentcc-client-request-id`` response header, because
+    ``x-agentcc-request-id`` is the gateway's own. ``user_id`` is accepted but not sent: use ``user``.
+    ``extra_headers`` are sent as given and win over these.
 
-    hdrs: dict[str, str] = dict(extra_headers) if extra_headers else {}
-    warn_unsent_request_params(properties=properties, user_id=user_id, request_id=request_id)
+    A request takes 64 metadata names in all. What ``request_metadata`` and the ``metadata`` of the body
+    leave goes to ``properties`` (each one name), the session's name and path, and ``request_id``, in this
+    order, up to 12 KB of them. The client leaves out the rest with one warning, and also a name that the
+    metadata has itself: that value is kept.
+
+    A property is text. A number or a boolean is left out with a warning; ``request_metadata`` takes them.
+    A proxy may drop a header whose name has ``_`` or ``.``, as nginx does by default, so ``-`` is the safe
+    character in the name of a property. Rules and routes of the gateway on metadata apply to these too.
+    """
+    from fi.gateway._base_client import _put_headers
+    from fi.gateway._header_contract import tracking_headers
+
+    hdrs = tracking_headers(properties=properties, user_id=user_id, request_id=request_id)
+    _put_headers(hdrs, extra_headers)
     return hdrs
 
 

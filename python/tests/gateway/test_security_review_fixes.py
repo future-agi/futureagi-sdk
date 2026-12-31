@@ -93,7 +93,6 @@ def test_concurrent_async_sessions_do_not_leak_into_each_other():
         sessions = {}
 
         async def worker(name: str, first: bool):
-            # the session id is the session header the gateway reads (a session name is not sent)
             async with gw.session(session_id=f"sess-{name}") as sess:
                 sessions[name] = sess
                 if first:

@@ -92,15 +92,19 @@ Changes from upstream:
   `tests/gateway/test_header_contract.py`; the rules are in `_header_contract.py`):
   - parameters whose header the gateway never reads are still accepted (no signature changes) but
     are not sent; the first use of each logs one warning on the `agentcc` logger. They are
-    `properties` (`x-agentcc-property-*`), `user_id` (`x-agentcc-user-id`), `request_id` (request
-    `x-agentcc-request-id`), a session's `name`, `path` and `metadata`
-    (`x-agentcc-session-name`, `x-agentcc-session-path`, `x-agentcc-metadata-{key}`; the session
-    id is still sent), and `create_headers(session_name=, session_path=)`. Headers the caller
-    writes (`default_headers`, `extra_headers`) are sent as given;
-  - `GatewayConfig.to_headers()` (dataclass and Pydantic) no longer sends `x-agentcc-config`,
-    which the gateway never read. Fallback, load balancing, routing, mirroring, gateway retries,
-    guardrails and the cache and timeout fields without a header are key or organisation
-    configuration; setting one logs a warning once per field. `cache.enabled=False` is sent as
+    `user_id` (`x-agentcc-user-id`) and a session's `metadata` (`x-agentcc-metadata-{key}`).
+    `properties`, `request_id` and a session's `name` and `path` are sent since gateway v1.68.0
+    reads them, as far as the 64 metadata names and 12 KB of one request leave room; one warning
+    names the rest. A name that the caller's metadata has itself keeps that value, and a number or a
+    boolean in `properties` is not sent, each with one warning. Headers the caller writes
+    (`default_headers`, `extra_headers`) are sent as given, except labels over the 64 names, which
+    the gateway would answer with a 400;
+  - `GatewayConfig.to_headers()` (dataclass and Pydantic) sends `x-agentcc-config` with the
+    sections gateway v1.68.0 reads (fallback, gateway retries, mirroring), in the gateway's
+    names and within its limits. A client sends them with chat completions only, the only
+    endpoint the gateway applies them to, and warns once on another one. Load balancing,
+    routing, guardrails and the cache and timeout fields without a header are key or
+    organisation configuration; setting one logs a warning once per field. `cache.enabled=False` is sent as
     `Cache-Control: no-store` instead of `x-agentcc-cache-enabled`;
   - `x-agentcc-guardrail-policy` (policy ids, from `GuardrailConfig` and `create_headers`) is no
     longer sent. `create_headers(guardrail_policy=)` and per-request `guardrail_policy=` send

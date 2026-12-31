@@ -82,18 +82,23 @@ class TestAgentCCParamsModule:
         assert result == {}
 
     def test_build_extra_headers_with_properties(self) -> None:
-        """properties has no gateway reader: accepted, not sent."""
         from fi.gateway._agentcc_params import build_extra_headers
 
-        result = build_extra_headers(properties={"env": "prod", "team": "ml"})
-        assert result == {}
+        result = build_extra_headers(properties={"env": "prod", "Team": "ml"})
+        assert result == {"x-agentcc-property-env": "prod", "x-agentcc-property-team": "ml"}
 
     def test_build_extra_headers_with_user_and_request_id(self) -> None:
-        """user_id and request_id have no gateway reader: accepted, not sent."""
+        """user_id is accepted, not sent: the gateway takes the end user from the body."""
         from fi.gateway._agentcc_params import build_extra_headers
 
         result = build_extra_headers(user_id="user-1", request_id="req-1")
-        assert result == {}
+        assert result == {"x-agentcc-request-id": "req-1"}
+
+    def test_extra_headers_win_over_the_parameters(self) -> None:
+        from fi.gateway._agentcc_params import build_extra_headers
+
+        given = {"X-AgentCC-Request-Id": "mine"}
+        assert build_extra_headers(request_id="req-1", extra_headers=given) == given
 
     def test_build_extra_headers_merges_extra_headers(self) -> None:
         from fi.gateway._agentcc_params import build_extra_headers
@@ -150,10 +155,9 @@ class TestCompletionsAgentCCParams:
         assert req.headers.get("x-agentcc-trace-id") == "trace-1"
         assert req.headers.get("x-agentcc-cache-ttl") == "120s"
         assert req.headers.get("X-Guardrail-Policy") == "strict"
-        # user_id, request_id and properties have no gateway reader: not sent
+        assert req.headers.get("x-agentcc-request-id") == "req-99"
+        assert req.headers.get("x-agentcc-property-env") == "prod"
         assert "x-agentcc-user-id" not in req.headers
-        assert "x-agentcc-request-id" not in req.headers
-        assert "x-agentcc-property-env" not in req.headers
 
     @respx.mock
     def test_completions_body_does_not_contain_agentcc_params(self) -> None:
@@ -208,9 +212,9 @@ class TestResponsesAgentCCParams:
         assert req.headers.get("x-agentcc-trace-id") == "t"
         assert req.headers.get("x-agentcc-cache-ttl") == "60s"
         assert req.headers.get("X-Guardrail-Policy") == "log-only"
+        assert req.headers.get("x-agentcc-request-id") == "r1"
+        assert req.headers.get("x-agentcc-property-team") == "backend"
         assert "x-agentcc-user-id" not in req.headers
-        assert "x-agentcc-request-id" not in req.headers
-        assert "x-agentcc-property-team" not in req.headers
 
     @respx.mock
     def test_responses_body_does_not_contain_agentcc_params(self) -> None:

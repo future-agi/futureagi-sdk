@@ -203,7 +203,6 @@ class TestGatewayConfigToHeaders:
         assert "x-agentcc-cache-ttl" not in headers
         assert "x-agentcc-cache-namespace" not in headers
         assert "x-agentcc-cache-force-refresh" not in headers
-        # The gateway reads no x-agentcc-config, so nothing else is sent either
         assert headers == {}
 
     def test_routing_is_not_sent(self) -> None:
@@ -243,7 +242,12 @@ class TestGatewayConfigToHeaders:
             retry=cfg.retry,
             cache=cfg.cache,
         )
-        assert cfg_no_guardrails.to_headers() == {"x-agentcc-cache-ttl": "5m"}
+        headers = cfg_no_guardrails.to_headers()
+        assert json.loads(headers.pop("x-agentcc-config")) == {
+            "fallback": {"targets": [{"provider": "anthropic"}]},
+            "retry": {"max_retries": 3},
+        }
+        assert headers == {"x-agentcc-cache-ttl": "5m"}
         parsed = json.loads(cfg.to_json())
         assert "routing" in parsed
         assert "fallback" in parsed

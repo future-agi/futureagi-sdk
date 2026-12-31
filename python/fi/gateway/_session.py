@@ -17,14 +17,16 @@ class Session:
     """Manages session state across multiple requests.
 
     Tracks a hierarchical path through a workflow, accumulates cost and token
-    counts, and sends its id to the gateway (``x-agentcc-session-id``).
+    counts, and sends its id to the gateway (``x-agentcc-session-id``) with chat, completions,
+    responses, audio and ``files.create`` calls.
 
     Args:
         session_id: Unique identifier. Auto-generated UUID if not provided.
-        name: Optional human-readable label for the session. It stays local (``Session.name``) and is
-            not sent to the gateway; the first request made with a name set logs a warning saying so.
-        path: Hierarchical path, starts at ``/``. It stays local (``Session.path``) and is not sent to
-            the gateway; the first request made below ``/`` logs a warning saying so.
+        name: Optional human-readable label for the session. The gateway records it with these calls.
+        path: Hierarchical path, starts at ``/``. The gateway records a path below ``/`` with these calls.
+            Name and path are two of the 64 metadata names a request takes (``session_name`` and
+            ``session_path``); when ``request_metadata`` has the name itself, or it and ``properties``
+            leave no room, they are not sent and one warning says so.
         metadata: Arbitrary key-value metadata (kept locally, not sent; use ``request_metadata``
             for metadata the gateway records).
     """
@@ -50,6 +52,9 @@ class Session:
         If the current path is ``/research``, calling ``step("summarize")``
         makes it ``/research/summarize``.
         """
+        from fi.gateway._header_contract import enum_value
+
+        name = enum_value(name)
         self._steps.append(name)
         if self.path == "/":
             self.path = f"/{name}"
@@ -65,33 +70,22 @@ class Session:
         """Convert session state to HTTP headers.
 
         Returns:
-            ``{"x-agentcc-session-id": session_id}``, the one session header the gateway reads.
+            ``x-agentcc-session-id``, with ``x-agentcc-session-name`` when the session has a name and
+            ``x-agentcc-session-path`` when it is below ``/``. The gateway (v1.68.0 or later) records
+            name and path in the request's metadata, as ``session_name`` and ``session_path``.
 
-        ``name``, ``path`` and ``metadata`` stay on the session for your own use but are not sent:
-        the gateway reads no ``x-agentcc-session-name``, ``x-agentcc-session-path`` or
-        ``x-agentcc-metadata-{key}`` header. Each logs a warning the first time it would have been.
+        ``metadata`` stays on the session for your own use and is not sent. It logs one warning.
         """
-        from fi.gateway._header_contract import warn_not_sent
+        from fi.gateway._header_contract import tracking_headers, warn_not_sent
 
-        if self.name is not None:
-            warn_not_sent(
-                "session name",
-                "x-agentcc-session-name",
-                "The name stays local, on the Session (Session.name).",
-            )
-        if self.path != "/":
-            warn_not_sent(
-                "session path (Session.step)",
-                "x-agentcc-session-path",
-                "The path stays local, on the Session (Session.path).",
-            )
         if self.metadata:
             warn_not_sent(
                 "session metadata",
                 "x-agentcc-metadata-{key}",
                 "request_metadata (sent as the x-agentcc-metadata JSON header) is the metadata the gateway reads.",
             )
-        return {"x-agentcc-session-id": self.session_id}
+        path = self.path if self.path != "/" else None
+        return {"x-agentcc-session-id": self.session_id, **tracking_headers(session_name=self.name, session_path=path)}
 
     def track_request(self, cost: float = 0.0, tokens: int = 0) -> None:
         """Update internal counters after a completed request.
@@ -143,7 +137,7 @@ class SessionContext:
 
         with client.session(name="research") as sess:
             sess.step("search")
-            client.chat.completions.create(...)  # sends x-agentcc-session-id; the name stays local
+            client.chat.completions.create(...)  # recorded with the session's id, name and path
     """
 
     def __init__(

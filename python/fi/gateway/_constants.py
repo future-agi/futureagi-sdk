@@ -32,8 +32,7 @@ HEADER_CACHE_NAMESPACE = "x-agentcc-cache-namespace"
 HEADER_CACHE_FORCE_REFRESH = "x-agentcc-cache-force-refresh"
 HEADER_CACHE_CONTROL = "Cache-Control"
 HEADER_GUARDRAIL_POLICY = "X-Guardrail-Policy"
-# HEADER_SDK_VERSION and HEADER_CONFIG are kept for compatibility but no longer sent: the gateway
-# reads neither (see _header_contract.py).
+# HEADER_SDK_VERSION is kept for compatibility but no longer sent: the gateway does not read it.
 HEADER_CONFIG = "x-agentcc-config"
 
 # --- Response header names ---

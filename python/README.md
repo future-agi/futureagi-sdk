@@ -518,7 +518,7 @@ print(reply.choices[0].message.content)
 
 - With `stream=True` every chunk has a choice. The last one also has the `usage` and `agentcc_metadata["cost"]`; after the loop they are on `stream.usage` and `stream.agentcc.cost`. With `stream_options={"include_usage": True}` they come in one more chunk, without choices, as from OpenAI.
 - `AsyncGateway` is the async version (`async with AsyncGateway() as gw: ...`).
-- Routing, fallbacks, caching and guardrails: pass `config=fi.gateway.GatewayConfig(...)`.
+- Cache and time limit of a request: pass `config=fi.gateway.GatewayConfig(...)`. For chat completions it also takes fallbacks, gateway retries and mirroring (not with `stream=True`), for example `GatewayConfig(fallback=FallbackConfig(targets=[FallbackTarget("gpt-4o-mini")]))`; these need gateway v1.68.0 or later. Each retry and each mirrored request is one more paid model call, and the client's own `max_retries` repeats the gateway's. Load balancing, conditional routing and guardrail policies are set on the key or organization.
 - A request that a guardrail blocks raises `GuardrailBlockedError`, which is also a `PermissionDeniedError`. An answer that a guardrail blocks raises it too, but with `stream=True` the call has already returned: reading the stream then raises a `StreamError` with the reason in its text. A check that only warns lets the reply through: `reply.agentcc.guardrail_action` is `"warn"` and `reply.agentcc.guardrails_triggered` names the checks.
 - The gateway uses its own virtual keys (`sk-agentcc-*`), not `FI_API_KEY`/`FI_SECRET_KEY`. `AGENTCC_API_KEY` and `AGENTCC_BASE_URL` still work, and the URL may end in `/v1` or not.
 - Code written for `agentcc` keeps working by changing the import: `from fi.gateway import AgentCC`.

@@ -429,7 +429,9 @@ class BaseClient(ABC):
 
         # 5. Config headers (GatewayConfig.to_headers() — Step 10)
         if self._config is not None and hasattr(self._config, "to_headers"):
-            _put_headers(headers, self._config.to_headers())
+            from ._header_contract import headers_for_request
+
+            _put_headers(headers, headers_for_request(self._config.to_headers(), options.method, options.url, stream))
 
         # 6. Per-request AgentCC params
         if agentcc_params:
@@ -447,6 +449,8 @@ class BaseClient(ABC):
 
         # 7. Per-request extra_headers (from options)
         _put_headers(headers, options.headers)
+        from ._header_contract import leave_out_surplus_labels
+        leave_out_surplus_labels(headers, options.url, options.body)
 
         try:
             check_headers(headers, self._api_key)
