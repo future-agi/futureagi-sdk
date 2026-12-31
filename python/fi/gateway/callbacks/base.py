@@ -30,6 +30,7 @@ class StreamInfo:
     agentcc: Any = None  # AgentCCMetadata
     chunk_count: int = 0
     usage: Any = None  # the token counts the stream reported; set for on_stream_end
+    stopped_early: bool = False  # for on_stream_end: the program closed the stream before its end
 
 
 class CallbackHandler:

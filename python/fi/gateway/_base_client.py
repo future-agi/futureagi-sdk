@@ -564,9 +564,9 @@ class BaseClient(ABC):
 
     def _for_callback_stream_info(self, info: Any) -> Any:
         if self._redacts_messages():
-            from fi.gateway.callbacks.base import StreamInfo, redact_agentcc_metadata
+            from fi.gateway.callbacks.base import redact_agentcc_metadata
 
-            return StreamInfo(agentcc=redact_agentcc_metadata(info.agentcc), chunk_count=info.chunk_count, usage=info.usage)
+            return replace(info, agentcc=redact_agentcc_metadata(info.agentcc))
         return info
 
     def _for_callback_stream_payload(self, payload: Any) -> Any:
@@ -1036,9 +1036,10 @@ class SyncBaseClient(BaseClient):
         """A `Stream` over a streaming request, with the same callbacks and session accounting as
         a plain request: `on_request_start` now, `on_stream_start` once the response is in,
         `on_stream_chunk` per event, and when the stream closes `on_stream_end`, `on_request_end`
-        and the session's counters (`on_error` instead if it failed or was closed before its end,
-        and then nothing is added to the session). The session is the one active when the
-        request starts, as for a plain request."""
+        and the session's counters (`on_error` instead if it failed, and then nothing is added to
+        the session). A stream that the program stops before its end did not fail: its
+        `StreamInfo` says `stopped_early`. The session is the one active when the request starts,
+        as for a plain request."""
         from fi.gateway._streaming import Stream
         from fi.gateway.callbacks.base import CallbackResponse, StreamInfo
 
@@ -1059,7 +1060,9 @@ class SyncBaseClient(BaseClient):
             stream_result = _stream_result(stream)
             self._record_cost(cb, stream_result)
             info = self._for_callback_stream_info(
-                StreamInfo(agentcc=stream.agentcc, chunk_count=stream.chunk_count, usage=stream.usage)
+                StreamInfo(
+                    agentcc=stream.agentcc, chunk_count=stream.chunk_count, usage=stream.usage, stopped_early=stream.stopped_early
+                )
             )
             self._dispatch_callback("on_stream_end", cb, info, self._for_callback_stream_payload(stream.completion))
             if self._callbacks:
@@ -1452,7 +1455,9 @@ class AsyncBaseClient(BaseClient):
             stream_result = _stream_result(stream)
             self._record_cost(cb, stream_result)
             info = self._for_callback_stream_info(
-                StreamInfo(agentcc=stream.agentcc, chunk_count=stream.chunk_count, usage=stream.usage)
+                StreamInfo(
+                    agentcc=stream.agentcc, chunk_count=stream.chunk_count, usage=stream.usage, stopped_early=stream.stopped_early
+                )
             )
             self._dispatch_callback("on_stream_end", cb, info, self._for_callback_stream_payload(stream.completion))
             if self._callbacks:

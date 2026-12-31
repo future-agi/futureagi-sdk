@@ -410,7 +410,7 @@ class AgentCC:
         self.close()
 
     def __repr__(self) -> str:
-        return f"AgentCC(base_url={self._base_url!r}, api_key='***')"
+        return f"AgentCC(base_url={self._base_url!r}, api_key={_end_of(self._api_key)!r})"
 
 
 class AsyncAgentCC:
@@ -773,7 +773,12 @@ class AsyncAgentCC:
         await self.aclose()
 
     def __repr__(self) -> str:
-        return f"AsyncAgentCC(base_url={self._base_url!r}, api_key='***')"
+        return f"AsyncAgentCC(base_url={self._base_url!r}, api_key={_end_of(self._api_key)!r})"
+
+
+def _end_of(key: str) -> str:
+    """What a printed client shows of its key: enough to tell one key from another, and nothing of a short key."""
+    return f"...{key[-4:]}" if len(key) > 14 else "***"
 
 
 _Client = TypeVar("_Client")

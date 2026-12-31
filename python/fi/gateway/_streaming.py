@@ -318,11 +318,11 @@ class Stream:
     The HTTP response is closed when the stream ends, however it ends.
 
     `on_chunk` is called with every event; `on_finish` once, when the stream closes. It gets no
-    error only when the stream was read to its end (or, for the Responses API, past its
+    error when the stream was read to its end (or, for the Responses API, past its
     `response.completed` event: an error in the body after that event is still raised to the
-    caller, but the request counts as finished); a failed stream passes its error, and one
-    closed before its end (closed early, a loop that stopped, cancellation, KeyboardInterrupt)
-    passes a `StreamError`, so it is not reported as a finished request. The client uses them
+    caller, but the request counts as finished), and none when the program stopped it before
+    (closed early, a loop that stopped, cancellation, KeyboardInterrupt), which `stopped_early`
+    tells. A failed stream passes its error, and is no finished request. The client uses them
     for callbacks and session accounting; `usage` and `chunk_count` are what was seen by then.
 
     `fold_final_chunk` hides the gateway's final chunk without choices: the chunk before it gets
@@ -350,6 +350,7 @@ class Stream:
         self._error: Exception | None = None
         self.usage: Usage | None = None  # the last usage the stream reported, if any
         self.chunk_count = 0
+        self.stopped_early = False  # set at close: the program ended the stream before its end
         # Chat chunks are reassembled so `on_stream_end` gets the completion they add up to.
         self._accumulator = ChunkAccumulator() if chunk_cls is ChatCompletionChunk else None
 
@@ -518,11 +519,10 @@ class Stream:
 
     def close(self) -> None:
         """Close the underlying HTTP response (once: the stream also closes it when it ends),
-        then report the stream to the client: finished, failed, or closed before its end."""
+        then report the stream to the client: finished, failed, or stopped early."""
         if not self._closed:
             self._closed = True
-            if self._error is None and not self._completed:
-                self._error = StreamError("Stream closed before it finished")
+            self.stopped_early = self._error is None and not self._completed
             try:
                 self._response.close()
             finally:
@@ -561,6 +561,7 @@ class AsyncStream:
         self._error: Exception | None = None
         self.usage: Usage | None = None
         self.chunk_count = 0
+        self.stopped_early = False
         self._accumulator = ChunkAccumulator() if chunk_cls is ChatCompletionChunk else None
 
         self._closed = False
@@ -715,12 +716,11 @@ class AsyncStream:
 
     async def aclose(self) -> None:
         """Close the underlying HTTP response (once: the stream also closes it when it ends),
-        then report the stream to the client: finished, failed, or closed before its end
-        (closed early, or cancelled: `asyncio.CancelledError` still propagates)."""
+        then report the stream to the client: finished, failed, or stopped early (also by a
+        cancellation: `asyncio.CancelledError` still propagates)."""
         if not self._closed:
             self._closed = True
-            if self._error is None and not self._completed:
-                self._error = StreamError("Stream closed before it finished")
+            self.stopped_early = self._error is None and not self._completed
             try:
                 await self._response.aclose()
             finally:
