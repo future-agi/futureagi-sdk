@@ -10,7 +10,7 @@ from __future__ import annotations
 import ast
 import re
 from dataclasses import dataclass, field, replace
-from typing import Any, FrozenSet, Iterable, List, Mapping, Optional, Tuple, Union
+from typing import Any, FrozenSet, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
 _ENTRY_FUNCTIONS = ("evaluate", "main")
 _STANDARD_INPUTS = frozenset({"input", "output", "expected"})
@@ -121,6 +121,13 @@ class EvalInputs:
             if params.get(key) is not None and not any(key in names for names in chosen)
             and any(same_value(params[key], old) for old in self.other_defaults.get(key, ()))
         }
+
+    def as_text_note(self, name: str, mapping: Mapping[str, Any]) -> Optional[str]:
+        """The parameters that expect no text and get a cell of a column, which is one."""
+        keys = [key for key, default in {**self.settings, **self.with_default}.items()
+                if key in mapping and default is not None and not isinstance(default, str)]
+        return (f'Eval template {name!r} gets the mapped value of {quoted(keys)} as text: "false" counts as true, "5" is no number '
+                'and "[1]" no list.') if keys else None
 
     def unlisted(self, keys: Iterable[str]) -> List[str]:
         return [key for key in keys if key not in {*self.names, *self.settings, *_NOT_INPUTS, *(self.others or ())}]
@@ -414,7 +421,7 @@ def version_inputs(version: Optional[Mapping[str, Any]], code: str, language: Op
 
 
 def with_other_defaults(
-    inputs: EvalInputs, versions: Iterable[Any], evaluator_settings: Mapping[str, Any], language: Optional[str]
+    inputs: EvalInputs, versions: Sequence[Any], evaluator_settings: Mapping[str, Any], language: Optional[str], own_code: bool = False
 ) -> EvalInputs:
     """``inputs`` with the defaults that its settings have in ``versions``, and those that the server fills in.
 
@@ -428,8 +435,9 @@ def with_other_defaults(
         known.append({key: _mapping(setting).get("default") for key, setting in schema.items()})
         if not schema and not re.search(r"\bevaluate\b", str(saved.get("code"))):
             known.append(version_inputs(version, "", language).settings)
-    # Code that does not say which names it reads may read each of them.
-    names = {*inputs.names, *inputs.settings, *(inputs.others if inputs.others is not None else (key for some in known for key in some))}
+    # Code that does not say which names it reads may read each of them. In the only version of an evaluator they are its own.
+    may_read = {key for some in known for key in some} if versions or own_code else ()
+    names = {*inputs.names, *inputs.settings, *(may_read if inputs.others is None else inputs.others)}
     return replace(inputs, other_defaults={key: tuple(some[key] for some in known if key in some) for key in names})
 
 

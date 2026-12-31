@@ -46,7 +46,7 @@ FULL_ROW = {"data_injection": {"full_row": True}}
     [
         # Python refuses a call with an argument that the function does not have.
         ("def evaluate(output):\n    return output == 'a'\n", "python", {}, {"output": "answer", "expected": "truth"}, NAMED, "expected"),
-        ("def evaluate(output, limit=3):\n    return output\n", "python", {}, {"output": "answer", "limit": "note"}, {**NAMED, "limit": "id-of-note"}, None),
+        ("def evaluate(output, limit=3):\n    return output\n", "python", {}, {"output": "answer", "limit": "note"}, {**NAMED, "limit": "id-of-note"}, "limit"),
         ("def evaluate(output, context):\n    return context\n", "python", {}, {"output": "answer", "context": "note"}, {**NAMED, "context": "id-of-note"}, None),
         ("def evaluate(output, **kwargs):\n    return kwargs\n", "python", {}, {"output": "answer", "extra": "note"}, {**NAMED, "extra": "id-of-note"}, None),
         ("function evaluate({ output }) { return output; }", "javascript", {}, {"output": "answer", "extra": "note"}, {**NAMED, "extra": "id-of-note"}, None),
@@ -133,6 +133,26 @@ def test_what_the_code_does_not_get_is_named(monkeypatch, caplog, code, language
     add()
     assert sent[-1].json["config"]["mapping"] == NAMED
     assert len(caplog.records) == bool(warned) and (not warned or warned in caplog.text)
+
+
+@pytest.mark.parametrize(
+    ("code", "language", "warned"),
+    [
+        ("def evaluate(output, note=False):\n    return note\n", "python", True),
+        ("def evaluate(output, note=3):\n    return note\n", "python", True),
+        ("def evaluate(output, note=['a']):\n    return note\n", "python", True),
+        ("function evaluate({ output, note = false }) { return note; }", "javascript", True),
+        ("def evaluate(output, note='a'):\n    return note\n", "python", False),
+        ("def evaluate(output, note):\n    return note\n", "python", False),
+    ],
+)
+def test_a_setting_that_a_column_gives_as_text_is_named(monkeypatch, caplog, code, language, warned):
+    detail = {"code": code, "code_language": language, "version_count": 1, "config": {"function_params_schema": {"note": {}}}}
+    sent, add = _add_evaluation(monkeypatch, code, {"output": "answer", "note": "note"}, detail, language=language)
+    add()
+    assert sent[-1].json["config"]["mapping"] == {**NAMED, "note": "id-of-note"}
+    assert len(caplog.records) == warned
+    assert not warned or "gets the mapped value of 'note' as text: \"false\" counts as true" in caplog.text
 
 
 @pytest.mark.parametrize("flag", ["full_row", "fullRow", "dataset_row"])

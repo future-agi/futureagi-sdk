@@ -405,11 +405,9 @@ def _value_notes(
     twice = [key for key in (*inputs.names, *inputs.settings, *(inputs.others or ())) if key in mapping and asked.get(key) is not None]
     if twice:
         notes.append(f"The call gives {quoted(twice)} in mapping and in params. The mapping counts: leave it out there to use the value.")
-    as_text = [key for key, default in {**inputs.settings, **inputs.with_default}.items()
-               if key in mapping and default is not None and not isinstance(default, str)]
+    as_text = inputs.as_text_note(name, mapping)
     if as_text and columns is not None:  # also of a kept mapping, since the code may be newer
-        notes.append(f'Eval template {name!r} gets the mapped value of {quoted(as_text)} as text: "false" counts as true, "5" is no '
-                     'number and "[1]" no list. Give one value for all rows in config={"params": {...}}.')
+        notes.append(as_text + ' Give one value for all rows in config={"params": {...}}.')
     # For an empty text, the server fills in the default of the evaluator.
     replaced = {key: evaluator_settings[key] for key, value in asked.items() if key not in mapping and _is_blank(value)
                 and evaluator_settings.get(key) is not None and not _is_blank(evaluator_settings[key])}
@@ -432,8 +430,11 @@ def _setting_notes(name, inputs: EvalInputs, mapping, params, asked, advice: Opt
                      f"for it. {advice or 'Make a new version of the evaluator with this code, or write the value into the code.'}")
     former = inputs.former_defaults(params, mapping, asked)
     if former:
-        notes.append(f"Eval template {name!r} runs with {_settings_text(former)}, the default of an earlier version of the evaluator, "
-                     "and not with the default in the code. " + (advice or 'Give the value in config={"params": {...}} to choose it.'))
+        # What cannot be read from the code may also have this default today.
+        what = (" from its settings, which can be the default of an earlier version of the evaluator" if inputs.others is None
+                else ", the default of an earlier version of the evaluator, and not with the default in the code")
+        notes.append(f"Eval template {name!r} runs with {_settings_text(former)}{what}. "
+                     + (advice or 'Give the value in config={"params": {...}} to choose it.'))
     kept = inputs.kept_settings(params, mapping, asked, every_value=every_value)
     if kept:
         notes.append(f"Eval template {name!r} runs with {_settings_text(kept)}, which does not come from this call. The default in "
@@ -1085,7 +1086,7 @@ def _template_inputs(evals, metric, template, options, edited=None):
         inputs = code_inputs(edited["code"], _language(edited, template))
         # Only an attached evaluation has values from before, which may be defaults of an older version.
         versions = (yield from _versions(evals, template.id, pin, template, options)) if metric and inputs.settings else []
-        return with_other_defaults(inputs, versions, _evaluator_settings(template), template.code_language)
+        return with_other_defaults(inputs, versions, _evaluator_settings(template), template.code_language, own_code=True)
     inputs = declared_inputs(template)
     code = template.code or (template.config or {}).get("code")
     if inputs is not None or not code:

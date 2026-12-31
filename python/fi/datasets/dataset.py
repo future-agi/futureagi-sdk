@@ -4,7 +4,7 @@ import os
 import re
 import shutil
 from dataclasses import replace as _replace
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Collection, Dict, List, Optional, Tuple, Union
 import time
 import logging
 from urllib.parse import parse_qs, urlparse
@@ -683,10 +683,10 @@ class Dataset(APIKeyAuth):
 
         # A code evaluator does not declare its inputs as required keys, and it scores a row without them
         # instead of failing. Its function says which keys it takes; any other key makes the run fail.
-        needed, whole_row = set(required_keys), False
+        needed, whole_row, filled = set(required_keys), False, ()
         inputs = EvalInputs(accepted=frozenset(required_keys) | frozenset(optional_keys or ()))
         if not required_keys:
-            inputs, whole_row = self._code_evaluator(eval_template, template_id, matched_eval.get("config"), config)
+            inputs, whole_row, filled = self._code_evaluator(eval_template, template_id, matched_eval.get("config"), config)
             needed = set() if whole_row else set(inputs.required)
         mapping = {}
         for key, column_name in required_keys_to_column_names.items():
@@ -726,7 +726,10 @@ class Dataset(APIKeyAuth):
                 "Evaluation '%s': template '%s' runs without a value for %s. Add it to required_keys_to_column_names if "
                 "the score needs it.", name, eval_template, quoted(empty)
             )
-        as_none += inputs.settings_without(mapping)
+        as_none += inputs.settings_without(mapping, filled)
+        as_text = inputs.as_text_note(eval_template, mapping)
+        if as_text:
+            logging.warning("Evaluation '%s': %s Use client.evals.run of fi.platform to give one value for all rows.", name, as_text)
         if as_none:
             logging.warning(
                 "Evaluation '%s': the code of template '%s' runs with None for %s, and not with the default in its function. "
@@ -767,16 +770,17 @@ class Dataset(APIKeyAuth):
 
     def _code_evaluator(
         self, eval_template: str, template_id: Any, template_config: Optional[Dict[str, Any]], config: Optional[Dict[str, Any]]
-    ) -> Tuple[EvalInputs, bool]:
-        """The inputs of an evaluator that declares none, and whether the runner gives it the whole row."""
+    ) -> Tuple[EvalInputs, bool, Collection[str]]:
+        """The inputs of an evaluator that declares none, whether the runner gives it the whole row, and the settings
+        whose defaults the platform fills in."""
         template_config = template_config or {}
         if template_config.get("eval_type_id") in PROMPT_EVALUATORS:
-            return NO_INPUTS, False
+            return NO_INPUTS, False, ()
         whole_row = gets_whole_row(template_config, None)
         code = template_config.get("code")
         if not code:
             own_code = (config or {}).get("code")  # custom_code_evaluation takes the code from the call
-            return code_inputs(own_code if isinstance(own_code, str) else "", None), whole_row
+            return code_inputs(own_code if isinstance(own_code, str) else "", None), whole_row, ()
 
         # This may be the code of a draft. The version that runs decides.
         url = f"{self._base_url}/model-hub/eval-templates/{template_id}"
@@ -788,12 +792,10 @@ class Dataset(APIKeyAuth):
             snapshot = (version or {}).get("config_snapshot")
             whole_row = whole_row or gets_whole_row(detail.get("config"), None) or gets_whole_row(snapshot, None)
             inputs = version_inputs(version, detail.get("code") or code, detail.get("code_language"))
-            # The platform fills in the settings that it knows of the template.
-            known = (detail.get("config") or {}).get("function_params_schema") or {}
-            return _replace(inputs, settings={key: value for key, value in inputs.settings.items() if key not in known}), whole_row
+            return inputs, whole_row, (detail.get("config") or {}).get("function_params_schema") or ()
         except (SDKException, RequestException, AttributeError, KeyError, TypeError) as error:
             logging.warning("The inputs of evaluation template '%s' could not be checked: %s", eval_template, error)
-            return _replace(code_inputs(code, template_config.get("language")), required=frozenset(), settings={}), whole_row
+            return _replace(code_inputs(code, template_config.get("language")), required=frozenset(), settings={}), whole_row, ()
 
     def _get_eval_info(self, url: str) -> Dict[str, Any]:
         return self.request_with_retry(

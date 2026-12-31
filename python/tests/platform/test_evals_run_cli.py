@@ -1144,12 +1144,16 @@ def test_the_default_of_a_setting_that_is_an_input_now_does_not_count(own, is_as
     # With one, the code runs with the older default, and so may code that does not say which names it reads.
     ("def evaluate(output, **kwargs):\n    return kwargs.get('limit', 10)\n", "python", 5, "runs with limit=5, the default of an earlier version of the evaluator"),
     ("function evaluate({ output, ...rest }) { return rest.limit ?? 10; }", "javascript", 5, "runs with limit=5, the default of an earlier version"),
-    ("def evaluate(output, **kwargs):\n    return score(**kwargs)\n", "python", 5, "runs with limit=5, the default of an earlier version"),
-    ("evaluate = lambda output, limit=10: limit\n", "python", 5, "runs with limit=5, the default of an earlier version"),
+    ("def evaluate(output, **kwargs):\n    return score(**kwargs)\n", "python", 5, "runs with limit=5 from its settings, which can be the default of an earlier version of the evaluator"),
+    ("evaluate = lambda output, limit=10: limit\n", "python", 5, "runs with limit=5 from its settings, which can be the default of an earlier version of the evaluator"),
 ])
 def test_the_default_of_a_former_setting_in_kwargs_is_not_silent(code, language, sent, said, attached, is_async, recwarn) -> None:
+    versions = [{"id": "v1", "version_number": 1, "config_snapshot": {"code": "def evaluate(output, limit=5):\n    return limit\n", **FORMER["config"]}},
+                {"id": "v2", "version_number": 2, "is_default": True, "config_snapshot": {"code": code, "language": language}}]
+
     def server():
-        return _CodeEvalServer(code, columns=("output",), language=language, attached=attached, template=FORMER)
+        return _CodeEvalServer(code, columns=("output",), language=language, attached=attached,
+                               template={**FORMER, "version_count": 2}, versions=versions)
 
     for call in ({}, {"mapping": {"output": "output"}}):
         with pytest.warns(UserWarning) as caught:
@@ -1159,6 +1163,13 @@ def test_the_default_of_a_former_setting_in_kwargs_is_not_silent(code, language,
     # A value of the call is the answer.
     recwarn.clear()
     server().run(is_async, mapping={"output": "output"}, config={"params": {"limit": 5}})
+    assert not recwarn.list, [str(w.message) for w in recwarn.list]
+
+
+def test_an_evaluator_with_one_version_has_no_default_of_an_earlier_one(recwarn) -> None:
+    """The platform finds the setting of a function with a decorator, and this package does not."""
+    code = "@same\ndef evaluate(output, limit=5):\n    return limit\n"
+    _CodeEvalServer(code, template=FORMER).run(mapping={"output": "output"})
     assert not recwarn.list, [str(w.message) for w in recwarn.list]
 
 
