@@ -22,8 +22,10 @@ export interface EvalInputs {
   readonly required: ReadonlySet<string>;
   /** The evaluator may or may not work without these. */
   readonly unsure: ReadonlySet<string>;
-  /** The template itself lists these as optional. */
+  /** The template itself lists these as optional, or the code does not use them. */
   readonly optional: ReadonlySet<string>;
+  /** The code compares these with None, so it expects that they can be missing. They are in `unsure` too. */
+  readonly mayBeNone?: ReadonlySet<string>;
   /**
    * Parameters with a default such as "cat", 100 or True, which are not in `names`: the platform counts them as
    * settings. A cell reaches the code as text, so only one with a text as default can take a column.
@@ -92,7 +94,25 @@ function javascriptDefault(source: string): SettingDefault {
   return { isText: /^["'`]/.test(source), value: numberIn(source) };
 }
 
-/** Python code without comments, and with a number in every string: the index of its content in `texts`. */
+/** The code between the braces of an f-string, without quotes. */
+function interpolated(text: string): string {
+  let out = "";
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (depth === 0 && char === "{" && text[i + 1] === "{") i++;
+    else if (char === "{") depth++;
+    else if (char === "}" && depth > 0) depth--;
+    else if (depth > 0 && !/["'\\]/.test(char)) out += char;
+    if (char === "{" || char === "}") out += " ";
+  }
+  return out;
+}
+
+/**
+ * Python code without comments, and with a number in every string: the index of its content in `texts`. The code in an
+ * f-string follows it in brackets.
+ */
 function withoutText(code: string): { code: string; texts: string[] } {
   let out = "";
   const texts: string[] = [];
@@ -103,6 +123,7 @@ function withoutText(code: string): { code: string; texts: string[] } {
       if (end < 0) break;
       i = end - 1;
     } else if (char === '"' || char === "'") {
+      const isFormatted = /(?<!\w)(?:[fF][rR]?|[rR][fF])$/.test(code.slice(Math.max(0, i - 3), i));
       out += `"${texts.length}"`;
       const end = code.startsWith(char.repeat(3), i) ? char.repeat(3) : char;
       const start = i + end.length;
@@ -110,6 +131,7 @@ function withoutText(code: string): { code: string; texts: string[] } {
         if (code[i] === "\\") i++;
       }
       texts.push(code.slice(start, i));
+      if (isFormatted) out += `(${interpolated(code.slice(start, i))})`;
       i += end.length - 1;
     } else {
       out += char;
@@ -155,15 +177,61 @@ function pythonParameters(code: string, start: number): { parameters: Parameter[
   return undefined;
 }
 
+const topLevelFunctions = (code: string, name: string) =>
+  [...code.matchAll(new RegExp(`^(?:async[ \\t]+)?def[ \\t]+${name}[ \\t]*\\(`, "gm"))];
+
+/** Whether a function `name` stands in a block of the module, such as `if` or `try`, and not in a function or a class. */
+function hasFunctionInBlock(code: string, name: string): boolean {
+  const lines = code.split("\n");
+  return lines.some((line, at) => {
+    let indent = new RegExp(`^([ \\t]+)(?:async[ \\t]+)?def[ \\t]+${name}[ \\t]*\\(`).exec(line)?.[1].length ?? 0;
+    if (!indent) return false;
+    for (let i = at - 1; i >= 0 && indent > 0; i--) {
+      const outer = lines[i].search(/\S/);
+      if (outer < 0 || outer >= indent) continue;
+      if (/^\s*(?:async[ \t]+)?(?:def|class)\b/.test(lines[i])) return false;
+      indent = outer;
+    }
+    return true;
+  });
+}
+
+/** Whether the code binds `name` other than by a function at its top level. */
+function bindsOtherwise(code: string, name: string): boolean {
+  if (new RegExp(`(?<![.\\w])${name}[ \\t]*:=|\\b(?:as|class)[ \\t]+${name}(?!\\w)`).test(code)) return true;
+  if (hasFunctionInBlock(code, name)) return true;
+  for (const [, imported] of code.matchAll(/(?:^|[:;])[ \t]*(?:from[ \t]+\S+[ \t]+)?import[ \t]+(\([^)]*\)|[^\n;]*)/gm)) {
+    if (imported.replace(/[()]/g, "").split(",").some((item) => /^\s*([^\s.]*)/.exec(item)?.[1] === name && !/\sas\s/.test(item))) return true;
+  }
+  // Without what is in brackets: `call(evaluate=1)` binds nothing.
+  let depth = 0;
+  let flat = "";
+  for (const char of code) {
+    if (")]}".includes(char)) depth--;
+    if (depth <= 0) flat += char;
+    if ("([{".includes(char)) depth++;
+  }
+  const isTarget = new RegExp(`(?<![.\\w])${name}(?!\\w)(?![ \\t]*[.(\\[])`);
+  return flat.replace(/\\\n/g, " ").split(/[\n;]/).some((line) => {
+    if (isTarget.test(/\bfor\b(.*?)\bin\b/.exec(line)?.[1] ?? "")) return true;
+    return line.split(/(?<![=!<>:])=(?!=)/).slice(0, -1).some((part) => {
+      if (/\blambda\b/.test(part)) return false;
+      // `if a: evaluate = score` on one line; else an annotation follows the name.
+      const isBlock = /^\s*(?:if|elif|else|try|except|finally|with|for|while|def|class|async)\b/.test(part);
+      return isTarget.test(isBlock ? part.slice(part.lastIndexOf(":") + 1) : part.split(":")[0]);
+    });
+  });
+}
+
 /** The top-level function `name`: its parameters and its body. Undefined when it is not there or may be another one. */
 function pythonFunction(code: string, name: string): { parameters: Parameter[]; body: string } | undefined {
-  const last = [...code.matchAll(new RegExp(`^(?:async[ \\t]+)?def[ \\t]+${name}[ \\t]*\\(`, "gm"))].pop();
+  const last = topLevelFunctions(code, name).pop();
   if (!last) return undefined;
   const signature = pythonParameters(code, last.index! + last[0].length);
   if (!signature) return undefined;
-  // A decorator or a second binding of the name may change what is called.
+  // A decorator or another binding of the name may change what is called.
   const decorated = /^@.*$/.test(code.slice(0, last.index).trimEnd().split("\n").pop() ?? "");
-  if (decorated || new RegExp(`^${name}[ \\t]*(?::[^=\\n]*)?=(?!=)`, "m").test(code)) return undefined;
+  if (decorated || bindsOtherwise(code, name)) return undefined;
   const rest = code.slice(signature.end);
   const next = rest.search(/\n(?=[^\s)])/);
   return { parameters: signature.parameters, body: next < 0 ? rest : rest.slice(0, next) };
@@ -171,11 +239,14 @@ function pythonFunction(code: string, name: string): { parameters: Parameter[]; 
 
 function pythonInputs(source: string): EvalInputs {
   const { code, texts } = withoutText(source);
-  const hasEvaluate = /^(?:async[ \t]+)?def[ \t]+evaluate[ \t]*\(/m.test(code);
-  const entry = pythonFunction(code, hasEvaluate ? "evaluate" : "main");
+  // The runner calls `evaluate`, and `main` only when nothing is bound to that name.
+  const called = ["evaluate", "main"].find((name) => topLevelFunctions(code, name).length > 0 || bindsOtherwise(code, name));
+  const entry = called ? pythonFunction(code, called) : undefined;
   if (!entry) return UNREADABLE;
   const names: string[] = [];
   const required = new Set<string>();
+  const optional = new Set<string>();
+  const mayBeNone = new Set<string>();
   const settings = new Map<string, SettingDefault>();
   const accepted = new Set<string>();
   let anyName = false;
@@ -193,13 +264,18 @@ function pythonInputs(source: string): EvalInputs {
         continue;
       }
       names.push(name);
-      if (value === undefined) required.add(name);
+      // The runner passes None for a missing standard input, and an error for any other one.
+      const isStandard = STANDARD_INPUTS.has(name);
+      const word = `(?<![\\w.])${name}(?!\\w)`;
+      if (isStandard && !new RegExp(`${word}(?!\\s*=(?!=))`).test(entry.body)) optional.add(name);
+      else if (isStandard && new RegExp(`${word}\\s*(?:is\\s+not|is|==|!=)\\s*None\\b|\\bNone\\s*(?:is\\s+not|is|==|!=)\\s*${word}(?!\\s*[.(\\[])`).test(entry.body)) mayBeNone.add(name);
+      else if (value === undefined) required.add(name);
     }
   }
   // A name in a text, as in kwargs["row_context"], is not in `code`.
   const readsRow = /(?<![\w.])(?:row_)?context(?!\w)/.test(entry.body) || /["']row_context["']/.test(source);
   return {
-    names, required, unsure: NONE, optional: NONE, settings, accepted: takesAll ? undefined : accepted, readsRow, anyName,
+    names, required, unsure: mayBeNone, mayBeNone, optional, settings, accepted: takesAll ? undefined : accepted, readsRow, anyName,
   };
 }
 
@@ -209,6 +285,10 @@ function javascriptInputs(code: string): EvalInputs {
   if (!entry) return UNREADABLE;
   const names: string[] = [];
   const unsure = new Set<string>();
+  const optional = new Set<string>();
+  const mayBeNone = new Set<string>();
+  // Not the `//` of an address in a text.
+  const plain = code.replace(/\/\*[\s\S]*?\*\/|(?<!:)\/\/[^\n]*/g, "");
   const settings = new Map<string, SettingDefault>();
   let anyName = false;
   for (const part of (entry[1] ?? "").split(",").map((text) => text.trim())) {
@@ -224,12 +304,18 @@ function javascriptInputs(code: string): EvalInputs {
         continue;
       }
       names.push(name);
-      if (value === undefined) unsure.add(name);
+      const isStandard = STANDARD_INPUTS.has(name);
+      if (isStandard && [...plain.matchAll(new RegExp(`\\b${name}\\b`, "g"))].length === 1) {
+        optional.add(name);
+        continue;
+      }
+      if (isStandard && new RegExp(`(?<![.\\w$])${name}\\s*[!=]==?\\s*(?:null|undefined)\\b`).test(plain)) mayBeNone.add(name);
+      if (value === undefined || mayBeNone.has(name)) unsure.add(name);
     }
   }
   const body = code.slice(entry.index + entry[0].length).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, "");
   const readsRow = /(?<![\w$.])(?:row_)?context(?![\w$])/.test(body);
-  return { names, required: NONE, unsure, optional: NONE, settings, readsRow, anyName };
+  return { names, required: NONE, unsure, mayBeNone, optional, settings, readsRow, anyName };
 }
 
 /** Reads the inputs of a code evaluator from its code. */

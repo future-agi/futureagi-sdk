@@ -283,9 +283,9 @@ function ownCodeMapping(name: string, call: OwnCodeCall): { mapping: Record<stri
 
   const missing = inputs.names.filter(key => {
     const isAsked = Object.hasOwn(asked, key) && (asked[key] !== null || !inputs.required.has(key));
-    if (Object.hasOwn(mapping, key) || isAsked) return false;
+    if (Object.hasOwn(mapping, key) || isAsked || (requested && inputs.optional.has(key))) return false;
     const isKeptValue = params[key] != null && (requested || !Object.hasOwn(kept, key));
-    return !isKeptValue && !takesColumn(key);
+    return !isKeptValue && !takesColumn(key) && !inputs.optional.has(key);
   });
   const wanted: Record<string, unknown> = {};
   for (const [key, { isText, value }] of inputs.settings) {
@@ -459,7 +459,9 @@ export async function runDatasetEvals(
       throw new EvalRunError(`Eval template '${name}' does not run code from config: only a code evaluator of your own does`);
     }
     // An attached evaluation keeps what this call does not name: its mapping, version and other settings.
-    let settings = withSettings(current, given);
+    // A null in its params left out a setting that earlier code did not take. It says nothing about the code of this call.
+    const stored = isRecord(current.params) ? Object.fromEntries(Object.entries(current.params).filter(([, value]) => !code || value !== null)) : undefined;
+    let settings = withSettings(stored ? { ...current, params: stored } : current, given);
     const language = code?.language || template.code_language;
     const inputs = code ? codeInputs(code.code, language) : await templateInputs(transport, id, metric?.pinned_version_id, template, options);
     const asked = isRecord(given.params) ? given.params : {};
@@ -485,7 +487,7 @@ export async function runDatasetEvals(
     if (code && inputs) {
       const own = ownCodeMapping(name, {
         inputs, isJavaScript: String(language).toLowerCase() === "javascript", isWholeRow: !needsValues, columns: await columns(),
-        requested: chosen && mapping, kept, asked, params: { ...(isRecord(current.params) ? current.params : {}), ...asked }, settings: defaults,
+        requested: chosen && mapping, kept, asked, params: { ...stored, ...asked }, settings: defaults,
       });
       mapping = own.mapping;
       if (own.taken.length) console.warn(ownCodeTakes(name, own.taken));
@@ -498,7 +500,8 @@ export async function runDatasetEvals(
         // An evaluation that is attached already ran without the declared keys that are only possibly needed.
         const ranBefore = metric !== undefined && declaredInputs(template) !== undefined;
         const mayMiss = ranBefore || inputs.readsRow;
-        const needed = inputs.names.filter(key => !inputs.optional.has(key) && (!mayMiss || inputs.required.has(key)));
+        const mayBeMissing = (key: string) => inputs.optional.has(key) || inputs.mayBeNone?.has(key);
+        const needed = inputs.names.filter(key => !mayBeMissing(key) && (!mayMiss || inputs.required.has(key)));
         mapping = completeMapping(name, await columns(), open, mapping, new Set(needsValues ? needed : []));
         const missing = inputs.names.filter(key => !Object.hasOwn(mapping, key) && !values.has(key));
         if (needsValues && inputs.readsRow && !isMapped && missing.length) console.warn(rowInputs(name, missing));
@@ -506,7 +509,7 @@ export async function runDatasetEvals(
       const doubtful = inputs.names.filter(key => inputs.unsure.has(key) && !Object.hasOwn(mapping, key) && !values.has(key));
       // The code has changed since it was attached when it does not list an input that is mapped.
       const isOutdated = !inputs.anyName && !Object.keys(kept).every(isListed);
-      if (needsValues && inputs.names.length && (requested != null || isOutdated || (metric && !Object.keys(attachedMapping).length))) {
+      if (needsValues && inputs.names.length && (requested != null || isOutdated || !Object.keys(attachedMapping).length)) {
         if (doubtful.length && (isMapped || !inputs.readsRow)) console.warn(doubtfulInputs(name, doubtful));
       } else if (needsValues && inputs.anyName && !inputs.names.length && !Object.keys(mapping).length && requested == null) {
         console.warn(unknownInputs(name));
@@ -523,7 +526,7 @@ export async function runDatasetEvals(
     if (chosen && inputs) {
       const others = Object.keys(mapping).filter(key => !isListed(key));
       // Code that uses **kwargs may read another name, so that is only doubtful while an input is left out.
-      if (others.length && (!inputs.anyName || inputs.names.some(key => !Object.hasOwn(mapping, key)))) console.warn(notListed(name, others));
+      if (others.length && (!inputs.anyName || inputs.names.some(key => !Object.hasOwn(mapping, key) && !inputs.optional.has(key)))) console.warn(notListed(name, others));
     }
     // Own code can be equal to the stored copy while the evaluator has a newer one, so it is always sent.
     const edited = metric !== undefined &&
