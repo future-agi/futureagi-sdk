@@ -251,23 +251,23 @@ def _default_mapping(template_name: str, required_keys: Iterable[Any]) -> Dict[s
 
 
 def _trace_mapping(evals, name, template_id, mapping, config, options):
-    """The mapping to score spans with, a warning about what the evaluator may miss (or None), its inputs (or None) and
-    the settings that the server fills in."""
+    """The mapping to score spans with, and what ``_ConfigWant`` needs to say what the evaluator may miss."""
     template = yield evals.templates.get(template_id, options=options)
     inputs = yield from _template_inputs(evals, None, template, options)
     evaluator_settings = _evaluator_settings(template)
     if inputs is None:
-        return dict(mapping or {}), None, None, {}
+        return dict(mapping or {}), {}
     if mapping is None and declared_inputs(template) is not None:
-        return _default_mapping(name, inputs.names), None, None, {}
+        return _default_mapping(name, inputs.names), {}
     complete, notes = _span_mapping(name, template, inputs, mapping, config)
-    asked = _as_dict((config or {}).get("params"))
-    notes += _value_notes(
-        name, inputs, complete, asked, asked, evaluator_settings, None, mapping is not None, gets_whole_row(template.config, config))
     if declared_inputs(template) is None:
+        asked = _as_dict((config or {}).get("params"))
         sent = [key for key in mapping or () if key in complete]
         notes += _unlisted_note(name, inputs, [*sent, *given_params(config)], {*complete, *asked}, evaluator_settings)
-    return complete, " ".join(notes) or None, inputs, evaluator_settings
+    misplaced = _misplaced_note(config, inputs, evaluator_settings, template.owner == "system")
+    notes += [misplaced] if misplaced else []
+    return complete, {"notes": tuple(notes), "inputs": inputs, "evaluator_settings": evaluator_settings,
+                      "has_mapping": mapping is not None, "whole_span": gets_whole_row(template.config, config)}
 
 
 def _span_mapping(name, template, inputs, mapping, config):
@@ -346,7 +346,7 @@ def _value_notes(
     if lost:
         # A cell is a text, so a column is no way to give a list.
         ways = ["add it to mapping"] if columns is None or all(isinstance(inputs.with_default[key], str) for key in lost) else []
-        ways += ["write the value into the code"] if evaluator_settings else ['give the value in config={"params": {...}}']
+        ways += ["write the value into the code"] if len(_in_params(lost, evaluator_settings)) < len(lost) else ['give the value in config={"params": {...}}']
         notes.append(f"The code of eval template {name!r} runs with None for {quoted(lost)}, and not with the default in the code. "
                      f"If the score needs it, {' or '.join(ways)}.")
     undefined = [key for key in inputs.names if inputs.own_defaults and key in asked and asked[key] is None
@@ -357,8 +357,9 @@ def _value_notes(
     if not has_mapping:  # else the caller left it out
         default_counts(by_column(key for key in (*without, *others) if key not in {*doubtful, *lost}), "Add it to mapping to use the column.")
 
-    # Also when a name is mapped that the code does not list: it may be one of earlier code.
-    if inputs.others is None and not has_mapping and not whole_row:
+    # Also when a name is mapped that the code does not list: it may be one of earlier code. Code that does not say
+    # row_context has no use for the row.
+    if inputs.others is None and not has_mapping and not (whole_row and "row_context" in inputs.contexts):
         if inputs.names or mapping:
             notes.append(f"The code of eval template {name!r} can read inputs that it does not list. It runs with "
                          f"{quoted(mapping) or 'no input'}. Pass mapping with all inputs that it needs.")
@@ -367,18 +368,25 @@ def _value_notes(
                          "Pass mapping, or mapping={} if it needs none.")
 
     around = inputs.contexts - {*mapping, *given, *asked}
-    never_given = inputs.own_defaults and "context" in around  # the runner makes ``context`` for Python code only
     if columns is None:
-        if around and (never_given or not whole_row):
-            flags = {key: True for key in sorted(around) if key in ("span_context", "trace_context", "session_context")}
-            has_inputs = around == {"context"} and not never_given
-            notes.append(f"The code of eval template {name!r} reads {quoted(sorted(around))}, which has "
-                         f"{'only the inputs of the mapping' if has_inputs else 'no value'} here."
-                         + (f' Pass config={{"run_config": {{"data_injection": {flags}}}}}.' if flags else ""))
+        flags = {key: True for key in sorted(around) if key in ("span_context", "trace_context", "session_context")}
+        if flags and not whole_row:
+            takes = accepted is None or not accepted.isdisjoint(flags)
+            notes.append(f"The code of eval template {name!r} reads {quoted(flags)}, which has no value here. "
+                         f'Pass config={{"run_config": {{"data_injection": {flags}}}}}.'
+                         + ("" if takes else f" The function must take {quoted(flags)} or **kwargs."))
+        elif "row_context" in around:
+            notes.append(f"The code of eval template {name!r} reads 'row_context', which a span does not have. Use the inputs of the "
+                         "mapping, or span_context.")
+        elif "context" in around and not whole_row:
+            alone = "which JavaScript code does not get" if inputs.own_defaults else 'and context["row"] has only the inputs of the mapping'
+            notes.append(f"The code of eval template {name!r} reads 'context', {alone}. To read the span, take span_context in the "
+                         'function instead and pass config={"run_config": {"data_injection": {"span_context": True}}}.')
     else:
-        lacks_row = around & {"context", "row_context"} and not whole_row and "row_context" not in {*mapping, *given}
-        if never_given or lacks_row:
-            notes.append(f"Eval template {name!r} runs without the row. {_no_row(inputs)}")
+        is_chosen = has_mapping and bool(inputs.unlisted(mapping))
+        advice = _row_advice(inputs, columns, {*mapping, *given, *asked}, whole_row, is_chosen)
+        if advice:
+            notes.append(f"Eval template {name!r} may run without what it reads. {advice}")
         elsewhere = sorted(around - {"context", "row_context"})
         if elsewhere:
             notes.append(f"The code of eval template {name!r} reads {quoted(elsewhere)}, which a dataset does not have.")
@@ -391,7 +399,7 @@ def _value_notes(
                        'A cell comes as text, where "false" counts as true. Give its value in config={"params": {...}}.')
     as_text = [key for key, default in {**inputs.settings, **inputs.with_default}.items()
                if key in mapping and default is not None and not isinstance(default, str)]
-    if has_mapping and as_text and columns is not None:
+    if as_text and columns is not None:  # also of a kept mapping, since the code may be newer
         notes.append(f'Eval template {name!r} gets the mapped value of {quoted(as_text)} as text: "false" counts as true, "5" is no '
                      'number and "[1]" no list. Give one value for all rows in config={"params": {...}}.')
     # For an empty text, the server fills in the default of the evaluator.
@@ -426,6 +434,46 @@ def _unlisted_note(name, inputs: EvalInputs, keys: Iterable[str], given: Iterabl
     """Names in the call that the code gets, but does not list. ``given`` has all names with a value."""
     others = [key for key in inputs.not_listed(keys, given) if key not in evaluator_settings]
     return [f"The call names {quoted(others)}, which the code of eval template {name!r} does not list. Check the name."] if others else []
+
+
+# What the platform or this client reads in ``config`` or in a dict there. An input may have such a name too.
+_CONFIG_NAMES = frozenset({
+    "agent_mode", "check_internet", "choice_scores", "config", "data_injection", "description", "error_localizer_enabled",
+    "higher_is_better", "kb_id", "knowledge_bases", "mapping", "model", "model_params", "multi_choice", "output", "params",
+    "pass_threshold", "reason_column", "run_config", "summary", "tools",
+})
+
+
+def _misplaced_note(config, inputs: Optional[EvalInputs], evaluator_settings, is_system: bool) -> Optional[str]:
+    """What the call gives in a place where nothing reads it, and the right place for it."""
+    listed = {*evaluator_settings, *((*inputs.names, *inputs.settings, *(inputs.others or ())) if inputs else ())} - _CONFIG_NAMES
+    config = config or {}
+    own, run_config = _as_dict(config.get("config")), _as_dict(config.get("run_config"))
+    wrong: List[str] = []
+    right: Dict[str, Any] = {}
+
+    def look(place: str, values: Mapping[str, Any], in_config: bool = False):
+        for key, value in values.items():
+            if key in listed:
+                right.setdefault("params", {})[key] = value
+            elif key in ("threshold", "passThreshold"):
+                right["pass_threshold"] = value
+            elif in_config and key in ("code", "language", "code_language"):
+                right.setdefault("config", {})[key] = "..." if key == "code" else value
+            else:
+                continue
+            wrong.append(f'{place}["{key}"]')
+
+    look("config", config, in_config=True)
+    look('config["run_config"]', run_config)
+    if not is_system:  # the settings of a built-in evaluator may stand here
+        look('config["config"]', own)
+    for place, values in (('config["config"]', own), ('config["run_config"]', run_config)):
+        for key in ("params", "mapping"):
+            if isinstance(values.get(key), Mapping) and values[key]:
+                right[key] = {**right.get(key, {}), **values[key]}
+                wrong.append(f'{place}["{key}"]')
+    return f"Nothing reads {', '.join(wrong)}. The right place is config={right!r}." if wrong else None
 
 
 def _settings_text(settings: Mapping[str, Any]) -> str:
@@ -654,19 +702,36 @@ class _ConfigWant:
     inputs: Optional[EvalInputs] = None
     # The server fills these in for a new config. One that was made before has the values of that time.
     evaluator_settings: Mapping[str, Any] = field(default_factory=dict)
+    notes: Tuple[str, ...] = ()  # to say with the others
+    has_mapping: bool = False
+    whole_span: bool = False
+
+    def new_config(self) -> Dict[str, Any]:
+        """The config to create. The server would fill in the old default of a setting that is an input now."""
+        config = dict(self.config or {})
+        asked = _as_dict(config.get("params"))
+        former = self.inputs.former_settings({}, self.evaluator_settings, asked, self.mapping) if self.inputs else []
+        return {**config, "params": {**asked, **{key: None for key in former}}} if former else config
 
     def warn_about(self, found: Optional[Mapping[str, Any]] = None) -> None:
-        """Say which settings run with a value that this call does not name: in the config ``found``, else in a new one."""
-        asked = _as_dict((self.config or {}).get("params"))
-        params = {**self.evaluator_settings, **asked}
-        # An evaluator with settings takes no other name in params.
-        advice = None if self.evaluator_settings else 'Give the value in config={"params": {...}}, with another config_name.'
-        if found is not None:
-            params = _as_dict(_as_dict(found.get("config")).get("params"))
-            advice = f"Config {self.name!r} has the settings of the time when it was made. Pass config_name to make another config."
-        if self.inputs is not None:
-            for note in _setting_notes(self.template_name, self.inputs, self.mapping, params, asked, advice, found is not None):
-                warnings.warn(note, UserWarning, stacklevel=4)
+        """Say in one warning what the evaluator does not get as expected: with the config ``found``, else with a new one."""
+        name, inputs, notes = self.template_name, self.inputs, [*self.notes]
+        if inputs is not None:
+            asked = _as_dict((self.config or {}).get("params"))
+            params = {**self.evaluator_settings, **_as_dict(self.new_config().get("params"))}
+            # An evaluator with settings takes no other name in params.
+            advice = None if self.evaluator_settings else 'Give the value in config={"params": {...}}, with another config_name.'
+            if found is not None:
+                params = _as_dict(_as_dict(found.get("config")).get("params"))
+                advice = f"Config {self.name!r} has the settings of the time when it was made. Pass config_name to make another config."
+            notes += _value_notes(
+                name, inputs, self.mapping, params, asked, self.evaluator_settings, None, self.has_mapping, self.whole_span)
+            old = {key: params[key] for key in inputs.names if params.get(key) is not None and key not in {*self.mapping, *asked}}
+            if old:
+                notes.append(f"Eval template {name!r} runs with {_settings_text(old)}, which does not come from this call. {advice}")
+            notes += _setting_notes(name, inputs, self.mapping, params, asked, advice, found is not None)
+        if notes:
+            warnings.warn(" ".join(notes), UserWarning, stacklevel=4)
 
 
 class ScoreTracesTask:
@@ -1108,11 +1173,13 @@ def _open_inputs(inputs: EvalInputs, mapping: Mapping[str, str], given: FrozenSe
     ]
 
 
-def _complete_mapping(name, columns, inputs, mapping, given, needed, is_kept: bool, takes_params: bool) -> Dict[str, str]:
-    """Map open inputs to columns of the same name, and refuse when one of ``needed`` stays without a value.
+def _in_params(keys: Iterable[str], evaluator_settings) -> List[str]:
+    """Those of ``keys`` that the platform takes in ``params``: an evaluator with settings takes no other name there."""
+    return [key for key in keys if not evaluator_settings or key in evaluator_settings]
 
-    ``takes_params`` tells whether the platform takes an input in ``params``.
-    """
+
+def _complete_mapping(name, columns, inputs, mapping, given, needed, is_kept: bool, evaluator_settings, is_code: bool) -> Dict[str, str]:
+    """Map open inputs to columns of the same name, and refuse when one of ``needed`` stays without a value."""
     complete = dict(mapping)
     missing = []
     if _has_inputs(inputs, mapping):
@@ -1132,9 +1199,11 @@ def _complete_mapping(name, columns, inputs, mapping, given, needed, is_kept: bo
         may_miss = [key for key in missing if key not in {*inputs.required, *inputs.unsure, *inputs.with_default}]
         if may_miss:
             message += f" A mapping that leaves out {quoted(may_miss)} runs without it."
-        if takes_params:
-            message += f' {quoted(missing)} can also have one value for all rows, in config={{"params": {{...}}}}.'
-        raise EvalRunError(message + (f" {_no_row(inputs)}" if inputs.reads_row else ""))
+        in_params = _in_params(missing, evaluator_settings) if is_code else []
+        if in_params:
+            message += f' {quoted(in_params)} can also have one value for all rows, in config={{"params": {{...}}}}.'
+        advice = _row_advice(inputs, columns, mapping, whole_row=False)
+        raise EvalRunError(message + (f" {advice}" if advice else ""))
     return complete
 
 
@@ -1214,7 +1283,8 @@ def _own_code_mapping(name, columns, inputs, whole_row, mapping, stored, params,
         lines.append(f'config={{"config": {{"code": ...}}, "params": {in_params!r}}}')
     parts = []
     if without:
-        parts.append(f"needs a column{'' if evaluator_settings else ', or a value in params,'} for {quoted(without)}")
+        in_all = len(_in_params(without, evaluator_settings)) == len(without)
+        parts.append(f"needs a column{', or a value in params,' if in_all else ''} for {quoted(without)}")
     if differs:
         parts.append(f"needs a value for {', '.join(differs)}")
     if extra:
@@ -1248,17 +1318,33 @@ def _own_code_mapping(name, columns, inputs, whole_row, mapping, stored, params,
     raise EvalRunError(message)
 
 
-def _no_row(inputs: EvalInputs) -> str:
-    reads = sorted(inputs.contexts & {"context", "row_context"})
-    if inputs.own_defaults and "context" in reads:
-        return ("JavaScript code does not get context. Map it, or read row_context and pass "
-                'config={"run_config": {"data_injection": {"full_row": True}}}.')
-    alone = " On its own, context has only the inputs of the mapping." if "context" in reads else ""
-    return (
-        f"The code reads {' and '.join(reads)}, but the evaluator does not ask for the row: "
-        'pass config={"run_config": {"data_injection": {"full_row": True}}}. '
-        f"The function must take row_context{'' if inputs.own_defaults else ' or **kwargs'}.{alone}"
-    )
+_FULL_ROW = 'config={"run_config": {"data_injection": {"full_row": True}}}'
+
+
+def _row_advice(inputs: EvalInputs, columns, mapping, whole_row: bool, is_chosen: bool = False) -> Optional[str]:
+    """How the code can get what it reads from ``row_context`` or ``context``, or None when it gets that.
+
+    ``row_context`` is the whole row, for code that asks for it. ``context["row"]`` has only the inputs of the mapping,
+    in Python code only, with ``row_context`` as one of them. ``is_chosen`` tells that the call maps names for ``context``.
+    """
+    has_row = whole_row or "row_context" in mapping
+    never_given = inputs.own_defaults and "context" in inputs.contexts and "context" not in mapping
+    if "row_context" in inputs.contexts and not never_given:
+        if has_row:
+            return None
+        takes_row = inputs.accepted is None or "row_context" in inputs.accepted
+        return (f"The code reads row_context, but the evaluator does not ask for the row: pass {_FULL_ROW}."
+                + ("" if takes_row else " The function must take row_context or **kwargs."))
+    if "context" not in inputs.contexts or "context" in mapping or is_chosen:
+        return None
+    by_column = ("The dataset has a column 'context': to use it, add 'context': 'context' to mapping. "
+                 if _column_ids(columns or (), "context") else "")
+    if never_given:
+        return (f"The code reads context, which JavaScript code does not get. {by_column}To read the row, take row_context in the "
+                f"function instead and pass {_FULL_ROW}.")
+    kwargs = "" if inputs.accepted is None else "take **kwargs in the function and "
+    return (f"The code reads context, and context[\"row\"] has only the inputs of the mapping. {by_column}To read other columns "
+            f"there, {kwargs}pass mapping with each of them, for example {{'gold': 'gold'}} for context[\"row\"][\"gold\"].")
 
 
 def _mapping_hint(columns, key: str) -> str:
@@ -1445,6 +1531,7 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
             # The one in run_config counts first, and here it is the older one.
             settings["run_config"] = {**settings["run_config"], "pass_threshold": threshold}
         template = details[name]
+        is_code = declared_inputs(template) is None and template.owner != "system"
         if new_code and (template.owner == "system" or template.template_type == "composite" or template.eval_type not in (None, "code")):
             raise EvalRunError(f"Eval template {name!r} does not run code from config: only your own code evaluators do")
         if new_code and (settings["config"].get("language") or template.code_language or "python") != _language(edited, template):
@@ -1464,7 +1551,9 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
                     key: value if key in inputs.accepted or key in asked else None
                     for key, value in settings["params"].items()
                     if key in inputs.accepted or key in asked or key in evaluator_settings}
-        given = given_params(settings)
+        # The platform keeps the default of a setting that is an input now, and still fills it in. Nobody chose it.
+        former = inputs.former_settings(settings.get("params") or {}, evaluator_settings, asked) if is_code and inputs else []
+        given = given_params(settings) - {*former}
         if requested_mapping is not None:
             if not isinstance(requested_mapping, Mapping):
                 raise EvalRunError("mapping must be a dict of template input -> dataset column name or ID")
@@ -1482,12 +1571,12 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
             used_mapping, taken = _own_code_mapping(
                 name, columns, inputs, not needs_values,
                 None if requested_mapping is None else used_mapping, attached_mapping,
-                {**(current.get("params") or {}), **asked}, asked, evaluator_settings)
+                {**{key: value for key, value in (current.get("params") or {}).items() if key not in former}, **asked},
+                asked, evaluator_settings)
             if taken:
                 warnings.warn(f"The code in config for {name!r} takes {quoted(taken)}, and the columns with these names are "
                               "used. Pass mapping to choose the columns.", UserWarning, stacklevel=4)
         elif inputs is not None:
-            is_code = declared_inputs(details[name]) is None and template.owner != "system"
             is_kept = is_code and requested_mapping is None
             if _open_inputs(inputs, used_mapping, given, is_kept):
                 if columns is None:
@@ -1496,7 +1585,7 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
                 if metric and declared_inputs(details[name]) is not None:
                     needed &= inputs.required  # it ran without the others before
                 complete = _complete_mapping(
-                    name, columns, inputs, used_mapping, given, needed, is_kept, is_code and not evaluator_settings)
+                    name, columns, inputs, used_mapping, given, needed, is_kept, evaluator_settings, is_code)
                 gained = [key for key in complete if key not in used_mapping]
                 if is_kept and gained and _has_inputs(inputs, used_mapping):
                     warnings.warn(f"The mapping of {name!r} had nothing for {quoted(gained)}, so the columns with these names are "
@@ -1523,8 +1612,12 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
                                   f"its code: {_settings_text(left_out)}. To run with None, give None in config={{\"params\": {{...}}}}.",
                                   UserWarning, stacklevel=4)
                 settings["params"] = {**(settings.get("params") or {}), **lacking}
+        no_value = [key for key in former if key not in used_mapping]  # a column wins over a value
+        if no_value:
+            settings["params"] = {**{key: value for key, value in (settings.get("params") or {}).items() if key not in no_value},
+                                  **{key: None for key in no_value if key in evaluator_settings}}
         settings["mapping"] = used_mapping
-        before = {**current, "mapping": {key: value for key, value in attached_mapping.items() if value}}
+        before ={**current, "mapping": {key: value for key, value in attached_mapping.items() if value}}
         is_edited = settings != before or bool(new_code)
         if inputs is not None:
             params = settings.get("params") or {}
@@ -1538,6 +1631,9 @@ def _dataset_run(evals, datasets, sleep, dataset_id, dataset_name, names, config
                 notes += _unlisted_note(name, inputs, named, {*used_mapping, *given, *asked}, evaluator_settings)
             for note in notes:
                 warnings.warn(note, UserWarning, stacklevel=4)
+        misplaced = _misplaced_note(config, inputs, evaluator_settings, template.owner == "system")
+        if misplaced:
+            warnings.warn(misplaced, UserWarning, stacklevel=4)
 
         if metric:
             selected[name] = metric["id"]
@@ -1673,15 +1769,12 @@ class Evals(EvalsResource):
         project_id = self._scoring_project(project, options)
         template_id = self._scoring_template(eval_template, options)
         try:
-            resolved_mapping, warning, inputs, evaluator_settings = _drive(
+            resolved_mapping, facts = _drive(
                 _trace_mapping(self, eval_template, template_id, mapping, config, options))
         except (APIError, EvalRunError) as exc:
             if mapping is None:
                 raise
-            resolved_mapping, inputs, evaluator_settings = dict(mapping), None, {}
-            warning = f"The mapping for {eval_template!r} could not be checked: {exc}"
-        if warning:
-            warnings.warn(warning, UserWarning, stacklevel=2)
+            resolved_mapping, facts = dict(mapping), {"notes": (f"The mapping for {eval_template!r} could not be checked: {exc}",)}
         eval_name = config_name if config_name is not None else eval_template
         want = _ConfigWant(
             project_id=project_id,
@@ -1691,8 +1784,7 @@ class Evals(EvalsResource):
             config=dict(config) if config is not None else None,
             model=model,
             template_name=eval_template,
-            inputs=inputs,
-            evaluator_settings=evaluator_settings,
+            **facts,
         )
         config_id = self._find_scoring_config(want, options) or self._create_scoring_config(want, options)
 
@@ -1818,7 +1910,7 @@ class Evals(EvalsResource):
                 project=want.project_id,
                 name=want.name,
                 mapping=want.mapping,
-                config=want.config if want.config is not None else {},
+                config=want.new_config(),
                 model=None if want.model is NOT_GIVEN else want.model,
                 options=options,
             )
@@ -1936,15 +2028,12 @@ class AsyncEvals(AsyncEvalsResource):
         project_id = await self._scoring_project(project, options)
         template_id = await self._scoring_template(eval_template, options)
         try:
-            resolved_mapping, warning, inputs, evaluator_settings = await _adrive(
+            resolved_mapping, facts = await _adrive(
                 _trace_mapping(self, eval_template, template_id, mapping, config, options))
         except (APIError, EvalRunError) as exc:
             if mapping is None:
                 raise
-            resolved_mapping, inputs, evaluator_settings = dict(mapping), None, {}
-            warning = f"The mapping for {eval_template!r} could not be checked: {exc}"
-        if warning:
-            warnings.warn(warning, UserWarning, stacklevel=2)
+            resolved_mapping, facts = dict(mapping), {"notes": (f"The mapping for {eval_template!r} could not be checked: {exc}",)}
         eval_name = config_name if config_name is not None else eval_template
         want = _ConfigWant(
             project_id=project_id,
@@ -1954,8 +2043,7 @@ class AsyncEvals(AsyncEvalsResource):
             config=dict(config) if config is not None else None,
             model=model,
             template_name=eval_template,
-            inputs=inputs,
-            evaluator_settings=evaluator_settings,
+            **facts,
         )
         config_id = (await self._find_scoring_config(want, options)) or (
             await self._create_scoring_config(want, options)
@@ -2083,7 +2171,7 @@ class AsyncEvals(AsyncEvalsResource):
                 project=want.project_id,
                 name=want.name,
                 mapping=want.mapping,
-                config=want.config if want.config is not None else {},
+                config=want.new_config(),
                 model=None if want.model is NOT_GIVEN else want.model,
                 options=options,
             )

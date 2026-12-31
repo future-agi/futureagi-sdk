@@ -54,7 +54,7 @@ class EvalInputs:
     contexts: FrozenSet[str] = frozenset()
     # Those of ``names`` that have a default other than None, such as ``labels=["a"]``. None there: it cannot be read.
     with_default: Mapping[str, Any] = field(default_factory=dict)
-    # The defaults that the settings have in any version of the evaluator.
+    # The defaults that a name has in any version of the evaluator, also a name that is an input in this one.
     other_defaults: Mapping[str, Tuple[Any, ...]] = field(default_factory=dict)
     # The only names the function can be called with; the runner fails on any other. None: every name, or not known.
     accepted: Optional[FrozenSet[str]] = None
@@ -99,15 +99,25 @@ class EvalInputs:
             return False
         return self.accepted is None or key in self.accepted
 
+    def former_settings(self, params: Mapping[str, Any], evaluator_settings: Mapping[str, Any], *chosen: Iterable[str]) -> List[str]:
+        """The inputs that were settings in another version, and that the platform would still give the default of that
+        time: from ``params``, or because it still lists them in ``evaluator_settings``."""
+        return [
+            key for key in self.names
+            if (key in params or key in evaluator_settings) and not any(key in names for names in chosen)
+            and (params.get(key) is None or any(same_value(params[key], old) for old in self.other_defaults.get(key, ())))
+        ]
+
+    def unlisted(self, keys: Iterable[str]) -> List[str]:
+        return [key for key in keys if key not in {*self.names, *self.settings, *_NOT_INPUTS, *(self.others or ())}]
+
     def not_listed(self, keys: Iterable[str], given: Iterable[str]) -> List[str]:
         """Those of ``keys`` that the code gets, but does not list. They may be misspelt. ``given`` has all with a value."""
-        if not self.names and not self.settings:
+        # Code that uses ``context`` finds all of the mapping there.
+        if "context" in self.contexts or not self.names and not self.settings:
             return []
-        unlisted = [key for key in keys if key not in {*self.names, *self.settings, *_NOT_INPUTS, *(self.others or ())}]
-        # Code that uses all of its ``**kwargs`` may read another name, so that is only doubtful while an input is left
-        # out. So may code that uses ``context``, which holds all of the mapping.
-        may_read_more = self.others is None or "context" in self.contexts
-        return unlisted if self.without_value(given) or not may_read_more else []
+        # Code that uses all of its ``**kwargs`` may read another name, so that is only doubtful while an input is left out.
+        return self.unlisted(keys) if self.without_value(given) or self.others is not None else []
 
 
 _UNREADABLE = EvalInputs(any_name=True, others=None, readable=False)
@@ -239,8 +249,8 @@ def _python_inputs(code: str) -> EvalInputs:
     others = _read_from(entry, args.kwarg.arg) if args.kwarg else {}
     taken = frozenset(arg.arg for arg, _ in parameters)
     contexts = {name for name in _CONTEXTS & taken if _uses(entry, name, ast.Load)}
-    if others is None:  # a helper may get all of **kwargs and read them
-        contexts.update(name for name in map(_text_of, ast.walk(tree)) if name in _CONTEXTS and name != "context")
+    # As in context["row"]["row_context"], or in a helper that gets all of **kwargs.
+    contexts.update(name for name in map(_text_of, ast.walk(tree)) if name in _CONTEXTS and name != "context")
     return EvalInputs(
         tuple(names), frozenset(required), frozenset(may_be_none), frozenset(unused), settings=settings,
         with_default=with_default, accepted=None if args.kwarg else taken, may_be_none=frozenset(may_be_none),
@@ -404,7 +414,8 @@ def with_other_defaults(
         known.append({key: _mapping(setting).get("default") for key, setting in schema.items()})
         if not schema and not re.search(r"\bevaluate\b", str(saved.get("code"))):
             known.append(version_inputs(version, "", language).settings)
-    return replace(inputs, other_defaults={key: tuple(some[key] for some in known if key in some) for key in inputs.settings})
+    names = (*inputs.names, *inputs.settings)
+    return replace(inputs, other_defaults={key: tuple(some[key] for some in known if key in some) for key in names})
 
 
 def gets_whole_row(template_config: Any, binding_config: Any) -> bool:

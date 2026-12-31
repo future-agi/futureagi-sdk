@@ -625,6 +625,7 @@ def test_own_code_runs_when_the_call_or_a_column_gives_everything(
     assert (sent["mapping"], sent.get("params"), sent["config"]["code"]) == (mapping, params, config["config"]["code"])
     known = (attached or {}).get("mapping", {})
     by_name = {key for key, column in mapping.items() if "mapping" not in call and known.get(key) != column}
+    by_name |= {"strict"} & mapping.keys()  # a boolean that comes as text
     said = " ".join(str(w.message) for w in recwarn.list)
     assert all(repr(key) in said for key in by_name) and bool(said) == bool(by_name)
 
@@ -880,7 +881,7 @@ def test_a_config_reaches_an_evaluation_that_has_the_mapping_already(is_async) -
 
 def test_an_evaluator_that_reads_the_row_without_getting_it_is_told_how_to() -> None:
     code = "def evaluate(output=None, expected=None, **kwargs):\n    return bool(kwargs.get('row_context'))\n"
-    with pytest.warns(UserWarning, match="runs without the row. The code reads row_context.*full_row") as caught:
+    with pytest.warns(UserWarning, match="The code reads row_context.*full_row") as caught:
         assert _CodeEvalServer(code, columns=("q", "a")).run() == {"mapping": {}}
     assert len(caught) == 1
     with pytest.raises(EvalRunError, match="pass config=.*full_row"):
@@ -913,11 +914,13 @@ ONLY_OUTPUT = {"mapping": {"output": "output-id"}}
     ("function evaluate({ output, ...rest }) { return score(rest); }", "javascript", "can read inputs that it does not list"),
     ("const evaluate = ({ output, gold }) => output === gold;", "javascript", "can read inputs that it does not list"),
     # It reads the row and does not get it.
-    ("def evaluate(output, row_context=None):\n    return row_context == output\n", "python", "runs without the row. The code reads row_context"),
-    ("def evaluate(output, context):\n    return context['row'] == output\n", "python", "context has only the inputs of the mapping"),
-    ("def evaluate(output, **kwargs):\n    return kwargs['row_context']['a']\n", "python", "The function must take row_context or **kwargs."),
-    ("function evaluate({ output, context }) { return context?.row?.a; }", "javascript", "JavaScript code does not get context. Map it, or read row_context"),
-    ("function evaluate({ output, row_context }) { return row_context?.a; }", "javascript", "The function must take row_context."),
+    ("def evaluate(output, row_context=None):\n    return row_context == output\n", "python", "The code reads row_context, but the evaluator does not ask for the row: pass config="),
+    ("def evaluate(output, context):\n    return context['row'] == output\n", "python", "take **kwargs in the function and pass mapping with each of them"),
+    ("def evaluate(output, context, **kwargs):\n    return context['row'] == output\n", "python", "To read other columns there, pass mapping with each of them"),
+    ("def evaluate(output, context):\n    return context['row']['row_context'] == output\n", "python", "The function must take row_context or **kwargs."),
+    ("def evaluate(output, **kwargs):\n    return kwargs['row_context']['a']\n", "python", "does not ask for the row: pass config="),
+    ("function evaluate({ output, context }) { return context?.row?.a; }", "javascript", "To read the row, take row_context in the function instead"),
+    ("function evaluate({ output, row_context }) { return row_context?.a; }", "javascript", "The code reads row_context, but the evaluator does not ask"),
     ("def evaluate(output, span_context=None):\n    return span_context == output\n", "python", "reads 'span_context', which a dataset does not have"),
     # An older function in a comment is not the one that runs.
     ("// function evaluate({ output }) { return 1; }\n" + JS_GOLD, "javascript", "runs without a value for 'gold'"),
@@ -984,7 +987,7 @@ def test_a_column_is_no_way_to_give_a_list(code, template, ways) -> None:
 @pytest.mark.parametrize("config", [WHOLE_ROW, {}])
 def test_javascript_code_never_gets_context(config) -> None:
     code = "function evaluate({ output, context, row_context }) { return context?.row ?? row_context; }"
-    with pytest.warns(UserWarning, match="JavaScript code does not get context") as caught:
+    with pytest.warns(UserWarning, match="reads context, which JavaScript code does not get") as caught:
         _CodeEvalServer(code, language="javascript").run(config=config)
     assert len(caught) == 1
 
@@ -1092,6 +1095,59 @@ def test_the_language_of_own_code_is_sent_under_the_name_that_the_platform_reads
     code = "def evaluate(output):\n    return 1.0\n"
     sent = _CodeEvalServer(POSITIONAL, attached=stored).run(config={"config": {"code": code}})
     assert sent["config"] == {"code": code, "language": "python"}
+
+
+FORMER = {"config": {"function_params_schema": {"limit": {"type": "integer", "default": 5}}}}
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+@pytest.mark.parametrize("own", [False, True])
+def test_the_default_of_a_setting_that_is_an_input_now_does_not_count(own, is_async, recwarn) -> None:
+    """The platform keeps it for the evaluator and for the evaluations, and still hands it over."""
+    limit, none = ("def evaluate(output, limit%s):\n    return limit\n" % default for default in ("", "=None"))
+
+    def run(code, attached, columns=("output",), **call):
+        server = _CodeEvalServer(POSITIONAL if own else code, columns=columns, attached=attached, template={"version_count": 1, **FORMER})
+        if own:
+            call["config"] = {**_own(code), **call.get("config", {})}
+        sent = server.run(is_async, **call)
+        return sent and (sent["mapping"], sent.get("params"))
+
+    old = {**ONLY_OUTPUT, "params": {"limit": 5}}
+    with_column = {"output": "output-id", "limit": "limit-id"}
+    # An input without a default takes the column with its name.
+    assert run(limit, old, ("output", "limit"))[0] == with_column
+    assert run(limit, None, ("output", "limit"))[0] == with_column
+    with pytest.raises(EvalRunError, match="'limit'"):
+        run(limit, old)
+    # One with None gets None, also on a new dataset. A value of this call and one that was chosen before stay.
+    if not own:
+        assert run(none, old) == (ONLY_OUTPUT["mapping"], {"limit": None})
+        assert run(none, None, mapping={"output": "output"}) == (ONLY_OUTPUT["mapping"], {"limit": None})
+        assert run(none, {**ONLY_OUTPUT, "params": {"limit": 9}}) is None
+    assert run(none, old, config={"params": {"limit": None}}) == (ONLY_OUTPUT["mapping"], {"limit": None})
+    assert run(none, old, config={"params": {"limit": 5}}) in (None, (ONLY_OUTPUT["mapping"], {"limit": 5}))
+
+
+@pytest.mark.parametrize("config,wrong,right", [
+    ({"strict": False}, 'config["strict"]', {"params": {"strict": False}}),
+    ({"run_config": {"strict": False, "threshold": 0.9}}, 'config["run_config"]["strict"], config["run_config"]["threshold"]',
+     {"params": {"strict": False}, "pass_threshold": 0.9}),
+    ({"config": {"params": {"strict": False}}}, 'config["config"]["params"]', {"params": {"strict": False}}),
+    ({"code": "x"}, 'config["code"]', {"config": {"code": "..."}}),
+])
+def test_what_nothing_reads_is_named_with_its_place(config, wrong, right) -> None:
+    server = _CodeEvalServer("def evaluate(output, strict=True):\n    return strict\n", columns=("output",))
+    with pytest.warns(UserWarning) as caught:
+        server.run(config=config)
+    assert [str(w.message) for w in caught] == [f"Nothing reads {wrong}. The right place is config={right!r}."]
+
+
+def test_a_config_in_the_right_place_is_not_questioned(recwarn) -> None:
+    config = {"params": {"strict": False}, "pass_threshold": 0.9, "reason_column": True,
+              "run_config": {"model": "m", "pass_threshold": 0.4}, "config": {"output": "score"}}
+    _CodeEvalServer("def evaluate(output, model, strict=True):\n    return strict\n", columns=("output", "model")).run(config=config)
+    assert not recwarn.list, [str(w.message) for w in recwarn.list]
 
 
 def test_the_refusal_for_an_input_with_a_default_says_how_to_run_without_it() -> None:

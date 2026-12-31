@@ -160,7 +160,9 @@ def _code_evaluator(code: str) -> Dict[str, Any]:
     ("def evaluate(output, reference): ...", {"mapping": OUTPUT, "config": WHOLE_SPAN}, OUTPUT, "must take span_context or **kwargs"),
     # What the code reads and does not get.
     ("def evaluate(output, span_context=None): return span_context", {}, OUTPUT, "reads 'span_context', which has no value here. Pass config="),
-    ("def evaluate(output, context): return context", {"mapping": OUTPUT}, OUTPUT, "reads 'context', which has only the inputs of the mapping"),
+    ("def evaluate(output, context): return context", {"mapping": OUTPUT}, OUTPUT, "reads 'context', and context[\"row\"] has only the inputs of the mapping"),
+    ("def evaluate(output, row_context=None): return row_context", {"mapping": OUTPUT}, OUTPUT, "reads 'row_context', which a span does not have"),
+    ("def evaluate(output, strict=True): return strict", {"config": {"strict": False}}, OUTPUT, "The right place is config={'params': {'strict': False}}"),
     ("def evaluate(output, labels=['a']): return labels", {"mapping": OUTPUT}, OUTPUT, "runs with None for 'labels', and not with the default"),
     ("def evaluate(output, **kwargs): return kwargs['gold']", {}, OUTPUT, "without a value for 'gold'"),
     ("def evaluate(output, **kwargs): return kwargs['gold']", {"mapping": OUTPUT}, OUTPUT, "without a value for 'gold'"),
@@ -253,6 +255,7 @@ def test_score_traces_keeps_a_mapping_that_cannot_be_checked() -> None:
     ("def evaluate(output, limit=5, strict=True): ...", {}, {"limit": 5, "strict": False}, "strict=False"),
     ("def evaluate(output, limit=5): ...", {}, None, "'limit'"),
     ("def evaluate(output, limit=5): ...", {}, {"limit": None}, "limit=None"),
+    ("def evaluate(output, limit=None): ...", {}, {"limit": 5}, "Eval template 'is_json' runs with limit=5, which does not come"),
     ("def evaluate(output, limit=5): ...", {}, {"limit": 9}, "limit=9, which does not come from this call"),
     ("def evaluate(output, limit=5): ...", {"config": {"params": {"limit": 9}}}, {"limit": 9}, None),
     ("def evaluate(output, limit=5): ...", {"mapping": {**OUTPUT, "limit": "limit"}}, None, None),
