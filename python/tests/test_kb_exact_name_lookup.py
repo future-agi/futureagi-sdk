@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fi.kb import KnowledgeBase
+from fi.kb.types import KnowledgeBaseConfig
 from fi.utils.errors import InvalidAuthError, SDKException
 
 KB_PATH = "/model-hub/knowledge-base/"
@@ -201,6 +202,59 @@ def test_delete_kb_deletes_nothing_when_no_name_exists(kb_server, ids):
         client.delete_kb(kb_names=["gone", "beta"], kb_ids=ids)
     with pytest.raises(SDKException, match="'gone' not found"):
         client.delete_kb(kb_names=["gone"], kb_ids=ids)
+    assert writes == []
+
+
+@pytest.mark.parametrize("target", [
+    {"kb_ids": []}, {"kb_ids": ""}, {"kb_ids": " "}, {"kb_ids": [""]}, {"kb_ids": [None]}, {"kb_ids": [RECORDS[4]["id"], ""]},
+    {"kb_names": []}, {"kb_names": ()}, {"kb_names": ""}, {"kb_names": [""]}, {"kb_names": ["omega", " "]},
+    {"kb_ids": [], "kb_names": []}, {"kb_ids": "", "kb_names": None}, {"kb_ids": None, "kb_names": []},
+], ids=str)
+def test_delete_kb_with_an_empty_target_sends_nothing(kb_server, monkeypatch, target):
+    client, _base_url, writes = kb_server(RECORDS)
+    client.kb = opened = KnowledgeBaseConfig(id=RECORDS[0]["id"], name="alpha")
+
+    def no_request(*args, **kwargs):
+        raise AssertionError("a request was sent")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(client, "request", no_request)
+        with pytest.raises(SDKException, match="No Knowledge Base was given to delete.*Nothing was deleted"):
+            client.delete_kb(**target)
+    assert writes == []
+    assert client.kb is opened
+
+
+@pytest.mark.parametrize("target", [{}, {"kb_ids": None}, {"kb_names": None}, {"kb_ids": None, "kb_names": None}], ids=str)
+def test_delete_kb_without_a_target_deletes_the_open_one(kb_server, target):
+    client, _base_url, writes = kb_server(RECORDS)
+    client.kb = KnowledgeBaseConfig(id=RECORDS[0]["id"], name="alpha")
+
+    client.delete_kb(**target)
+    assert writes == [("DELETE", KB_PATH, {"kb_ids": [RECORDS[0]["id"]]})]
+    assert client.kb is None
+
+
+@pytest.mark.parametrize("target", [{"kb_names": "omega", "kb_ids": []}, {"kb_names": [], "kb_ids": RECORDS[4]["id"]}], ids=str)
+def test_delete_kb_with_one_empty_target_deletes_only_the_other(kb_server, target):
+    client, _base_url, writes = kb_server(RECORDS)
+    client.kb = opened = KnowledgeBaseConfig(id=RECORDS[0]["id"], name="alpha")
+
+    client.delete_kb(**target)
+    assert writes == [("DELETE", KB_PATH, {"kb_ids": [RECORDS[4]["id"]]})]
+    assert client.kb is opened
+
+
+def test_a_name_is_looked_up_among_all_matches(kb_server):
+    """The server lists every match in one answer. A match far down counts as much as the first."""
+    rows = [{"id": f"00000000-0000-4000-8000-{i:012d}", "name": f"docs-{i}"} for i in range(250)]
+    client, _base_url, writes = kb_server([{**rows[0], "name": "docs"}, *rows[1:], {**rows[0], "name": "docs-last"}])
+    client.delete_kb(kb_names="docs-last")
+    assert len(writes) == 1
+
+    client, _base_url, writes = kb_server([{**rows[0], "name": "docs"}, *rows[1:-1], {**rows[-1], "name": "docs"}])
+    with pytest.raises(SDKException, match="Multiple Knowledge Bases found"):
+        client.delete_kb(kb_names="docs")
     assert writes == []
 
 

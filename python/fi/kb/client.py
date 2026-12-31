@@ -45,6 +45,22 @@ def _error_message(value, fallback: str = "") -> str:
         return str(value)
 
 
+_NO_DELETE_TARGET = (
+    "No Knowledge Base was given to delete: kb_ids or kb_names is empty, or has an empty entry. Nothing was deleted. "
+    "Call delete_kb() without arguments to delete the open Knowledge Base."
+)
+
+
+def _delete_targets(values: Optional[Union[str, Sequence[str]]]) -> List[str]:
+    """The IDs or names given to a delete. An empty entry of a list names nothing, so it is an error."""
+    if values is None or values == "":
+        return []
+    entries = [values] if isinstance(values, str) else list(values)
+    if any(entry is None or not str(entry).strip() for entry in entries):
+        raise SDKException(_NO_DELETE_TARGET)
+    return [str(entry) for entry in entries]
+
+
 class _KnowledgeBaseNotFound(SDKException):
     """The server has no Knowledge Base with exactly this name."""
 
@@ -301,17 +317,21 @@ class KnowledgeBase(APIKeyAuth):
                 Of several names, one that does not exist is left out with a warning. Nothing is deleted when
                 none of them exists, or when a name cannot be looked up or belongs to more than one Knowledge Base.
 
+        Only without kb_ids and kb_names (or with None for both) the open Knowledge Base is deleted. An empty
+        text, an empty list, or a list with an empty entry is an error, and nothing is deleted.
         """
         try:
+            if kb_ids is not None and not isinstance(kb_ids, (str, list)):
+                raise SDKException("kb_ids must be a string or a list of strings.")
+            ids_list, names_list = _delete_targets(kb_ids), _delete_targets(kb_names)
+            has_target = kb_ids is not None or kb_names is not None
+            if has_target and not ids_list and not names_list:
+                raise SDKException(_NO_DELETE_TARGET)
+
             # Resolve provided kb_names into ids (if any)
             resolved_ids: list[str] = []
 
-            if kb_names is not None:
-                names_list = (
-                    [kb_names]
-                    if isinstance(kb_names, str)
-                    else kb_names  # assume list
-                )
+            if names_list:
                 missing: List[SDKException] = []
                 for name in names_list:
                     try:
@@ -329,16 +349,10 @@ class KnowledgeBase(APIKeyAuth):
                     logging.warning("%s It is left out of this delete.", error)
 
             # Handle legacy kb_ids arg
-            if kb_ids is not None:
-                if isinstance(kb_ids, str):
-                    resolved_ids.append(kb_ids)
-                elif isinstance(kb_ids, list):
-                    resolved_ids.extend([str(kb_id) for kb_id in kb_ids])
-                else:
-                    raise SDKException("kb_ids must be a string or a list of strings.")
+            resolved_ids.extend(ids_list)
 
-            # Fallback to cached KB if nothing else provided
-            if not resolved_ids and self.kb and self.kb.id:
+            # The open Knowledge Base, only for a call that names no target
+            if not has_target and self.kb and self.kb.id:
                 resolved_ids.append(str(self.kb.id))
 
             if not resolved_ids:

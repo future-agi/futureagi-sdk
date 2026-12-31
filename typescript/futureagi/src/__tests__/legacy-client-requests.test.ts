@@ -289,10 +289,14 @@ test.each([undefined, 2])('PATCH retries only with a per-request attempt count (
     });
 });
 
+/** The answer to the lookup of the name "library". */
+const LIBRARY = { result: { table_data: [{ id: 'kb-id', name: 'library' }] } };
+
 describe('KnowledgeBase.updateKb', () => {
     test.each(['cached IDs', 'count only'])('accepts new IDs when an earlier file disappears (%s)', async source => {
         const pages: number[] = [];
         await withApi((req, body) => {
+            if (req.method === 'GET') return LIBRARY;
             if (req.method === 'POST') {
                 expect(req.url).toBe(`/${Routes.knowledge_base_files}`);
                 const { kb_id, page_number } = JSON.parse(body.toString());
@@ -326,6 +330,7 @@ describe('KnowledgeBase.updateKb', () => {
     async function withDeletingFile(run: (kb: KnowledgeBase, file: string, stored: Map<string, string>) => Promise<void>, options: { losesUploads?: boolean; listing?: number } = {}) {
         const stored = new Map([['id-a', 'Completed'], ['id-b', 'Completed']]);
         await withApi((req, _body, res) => {
+            if (req.method === 'GET') return LIBRARY;
             if (req.method === 'DELETE') {
                 stored.set('id-a', 'Deleting');
                 return { status: true, result: 'Deleting selected files' };
@@ -452,6 +457,92 @@ describe('KnowledgeBase.updateKb', () => {
     });
 });
 
+describe('KnowledgeBase that holds an open Knowledge Base', () => {
+    type Sent = { method?: string; url?: string; body: any };
+    /** A client whose open Knowledge Base is "library" (old-id), and a server with the given rows. */
+    async function withOpenKb(rows: { id: string; name: string }[], run: (kb: KnowledgeBase, sent: Sent[]) => Promise<void>) {
+        const sent: Sent[] = [];
+        await withApi((req, body) => {
+            sent.push({ method: req.method, url: req.url, body: body.length ? JSON.parse(body.toString()) : undefined });
+            if (req.method !== 'GET') return { status: true, result: {} };
+            const search = new URL(req.url!, 'http://localhost').searchParams.get('search') ?? '';
+            return { result: { table_data: rows.filter(row => row.name.includes(search)) } };
+        }, async fiBaseUrl => {
+            const kb = new KnowledgeBase(undefined, { ...credentials, fiBaseUrl });
+            kb.kb = { name: 'library', id: 'old-id', files: ['file-a'] };
+            try {
+                await run(kb, sent);
+            } finally {
+                await kb.close();
+            }
+        });
+    }
+
+    test.each([
+        [{}], [null], [{ kbIds: undefined }], [{ kbNames: undefined }], [{ kbIds: null }], [{ kb_ids: ['other-id'] }],
+        [{ kbIds: [] }], [{ kbIds: '' }], [{ kbIds: ' ' }], [{ kbIds: [''] }], [{ kbIds: [undefined] }], [{ kbIds: ['other-id', ''] }],
+        [{ kbNames: [] }], [{ kbNames: '' }], [{ kbNames: [''] }], [{ kbNames: ['other', ' '] }], [{ kbIds: [], kbNames: [] }],
+    ])('deleteKb(%j) names no Knowledge Base and sends nothing', async target => {
+        await withOpenKb([{ id: 'other-id', name: 'other' }], async (kb, sent) => {
+            await expect(kb.deleteKb(target as any)).rejects.toThrow(/No Knowledge Base was given to delete.*Nothing was deleted/);
+            expect(sent).toEqual([]);
+            expect(kb.kb?.id).toBe('old-id');
+        });
+    });
+
+    test('deleteKb() without an argument deletes the open one', async () => {
+        await withOpenKb([], async (kb, sent) => {
+            await kb.deleteKb();
+            expect(sent.map(({ method, body }) => [method, body])).toEqual([['DELETE', { kb_ids: ['old-id'] }]]);
+            expect(kb.kb).toBeUndefined();
+        });
+    });
+
+    test.each([
+        [{ kbNames: 'other', kbIds: [] }], [{ kbNames: '', kbIds: 'other-id' }], [{ kbNames: undefined, kbIds: ['other-id'] }],
+    ])('deleteKb(%j) deletes only the one that is named', async target => {
+        await withOpenKb([{ id: 'other-id', name: 'other' }], async (kb, sent) => {
+            await kb.deleteKb(target);
+            expect(sent.filter(({ method }) => method === 'DELETE').map(({ body }) => body)).toEqual([{ kb_ids: ['other-id'] }]);
+            expect(kb.kb?.id).toBe('old-id');
+        });
+    });
+
+    const operations: [string, (kb: KnowledgeBase) => Promise<unknown>][] = [
+        ['updateKb', kb => kb.updateKb({ kbName: 'library', newName: 'archive' })],
+        ['deleteFilesFromKb', kb => kb.deleteFilesFromKb({ kbName: 'library', fileNames: ['a.txt'] })],
+    ];
+
+    test.each(operations)('%s asks the server who has the name now', async (_name, operation) => {
+        await withOpenKb([{ id: 'new-id', name: 'library' }, { id: 'old-id', name: 'library-old' }], async (kb, sent) => {
+            await operation(kb);
+            expect(sent.filter(({ method }) => method === 'PATCH' || method === 'DELETE').map(({ body }) => body.kb_id)).toEqual(['new-id']);
+            expect(kb.kb?.id).toBe('new-id');
+        });
+    });
+
+    test.each(operations)('%s changes nothing when the name is gone or belongs to two', async (_name, operation) => {
+        for (const rows of [[], [{ id: 'old-id', name: 'library' }, { id: 'new-id', name: 'library' }]]) {
+            await withOpenKb(rows, async (kb, sent) => {
+                await expect(operation(kb)).rejects.toBeInstanceOf(SDKException);
+                expect(sent.map(({ method }) => method)).toEqual(['GET']);
+            });
+        }
+    });
+
+    test('a name is looked up among all matches, also when there are many', async () => {
+        const rows = Array.from({ length: 250 }, (_, i) => ({ id: `id-${i}`, name: `docs-${i}` }));
+        await withOpenKb(rows, async (kb, sent) => {
+            await kb.deleteKb({ kbNames: 'docs-249' });
+            expect(sent[sent.length - 1]!.body).toEqual({ kb_ids: ['id-249'] });
+        });
+        await withOpenKb([{ id: 'first', name: 'docs' }, ...rows, { id: 'last', name: 'docs' }], async (kb, sent) => {
+            await expect(kb.deleteKb({ kbNames: 'docs' })).rejects.toThrow(/Multiple Knowledge Bases/);
+            expect(sent.map(({ method }) => method)).toEqual(['GET']);
+        });
+    });
+});
+
 test('deleteKb sends no DELETE if a requested name is ambiguous', async () => {
     const methods: (string | undefined)[] = [];
     await withApi(req => {
@@ -476,6 +567,7 @@ describe.each(['create', 'update'])('KnowledgeBase %s', operation => {
         const names = ['first.txt', 'second.txt'];
         const ids = ['file-a', 'file-b'];
         await withApi(async (req, body) => {
+            if (operation === 'update' && req.method === 'GET') return LIBRARY;
             expect(req.method).toBe(operation === 'create' ? 'POST' : 'PATCH');
             const form = await new Response(new Uint8Array(body), {
                 headers: { 'Content-Type': req.headers['content-type']! },
