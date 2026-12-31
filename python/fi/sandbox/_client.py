@@ -1,7 +1,7 @@
 """Sync and async Sandbox clients built on the shared `fi.platform` transport.
 
 Target service & credentials:
-    Targets the Future AGI platform (`FI_BASE_URL`) using workspace credentials
+    Targets the Future AGI platform (`FI_BASE_URL`) using a personal API key
     (`FI_API_KEY` and `FI_SECRET_KEY`). Distinct from Omega local or server
     runtime workflows. Without `client=`, the address and the credentials are those
     of `FutureAGIClient()`.

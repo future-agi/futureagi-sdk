@@ -434,7 +434,7 @@ kb_client.delete_kb(kb_ids=[kb.kb.id])
 
 ### 🧪 Sandboxes (Python, TypeScript, and CLI)
 
-Create isolated sandboxes and run commands via Python (`fi.sandbox` / `FutureAGIClient`), TypeScript (`@future-agi/sdk`), or the `futureagi sandbox` CLI:
+Create isolated sandboxes and run commands via Python (`fi.sandbox` / `FutureAGIClient`), TypeScript (`@future-agi/sdk`), or the `futureagi sandbox` CLI. `FI_API_KEY` and `FI_SECRET_KEY` must be a personal API key, which you create in the app under Build > Keys:
 
 ```python
 import os
@@ -659,9 +659,13 @@ Just a few lines of code and your data starts flowing. No complex setup, no leng
 | Surface | Target Service | Credentials |
 |---|---|---|
 | Datasets, Experiments & Evaluations (`fi.datasets`, `fi.platform`, `futureagi evals`) | Future AGI platform (`FI_BASE_URL`) | Workspace API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
-| Sandboxes (`fi.sandbox`, `futureagi sandbox`) | Future AGI platform (`FI_BASE_URL`) | Workspace API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
+| Sandboxes (`fi.sandbox`, `futureagi sandbox`) | Future AGI platform (`FI_BASE_URL`) | Personal API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
 
-Platform dataset experiments, evaluations, and sandboxes always run against the Future AGI platform using your workspace key pair. They are separate from Omega local score comparison and Omega server runtime commands.
+Sandboxes need a personal API key, which you create in the app under Build > Keys. With full access, which is the default, it works for every row of this table. The key `system_org_key` that is already listed there is the key of the organization and does not work for sandboxes. Only owners and admins see this page.
+
+Sandboxes refuse the default key of the organization with the error `403 omega_key_not_admitted`, and the key of a viewer with `403 omega_viewer_not_admitted`.
+
+Platform dataset experiments, evaluations, and sandboxes always run against the Future AGI platform using your key pair. They are separate from Omega local score comparison and Omega server runtime commands.
 
 ---
 
