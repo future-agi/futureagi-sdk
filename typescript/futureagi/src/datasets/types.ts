@@ -108,7 +108,11 @@ export interface Cell {
 
 // Row interface for dataset tables
 export interface Row {
-    /** Id a new row is sent with. A downloaded row has a new one here, so it can be added again as another row. */
+    /**
+     * Id a new row is sent with. The server stores a row with the same id once, so a repeated call adds nothing. A
+     * downloaded row has an id of its own here, and `addRows` adds it as another row each time. Set your own id to
+     * make a repeated call safe.
+     */
     id: string;
     /** The server's id of a downloaded row. */
     row_id?: string;
