@@ -48,25 +48,51 @@ else:
 
             return cls._resources
 
+    # The resources of version 0.9.0. One that came later gives way to a class that has used its name before.
+    _FIRST_RESOURCES = frozenset(
+        "account agents alerts annotation_queues annotations context_credentials contexts dashboards datasets "
+        "error_clusters evals experiments file_knowledge_bases gateway knowledge_bases models optimizations projects "
+        "prompts provider_keys scores sessions simulation skill_consumption skills spans sql traces usage workspaces".split()
+    )
+
     class _LazyResourceSet(ResourceSet):
         def _init_resources(self, transport: Any) -> None:
             self._transport = transport
-            for base in type(self).__mro__:
+            mine = type(self)
+            for base in mine.__mro__:
                 if base in (_SyncClientBase, _AsyncClientBase):
-                    return  # the resources of this package are made at their first use
+                    break
                 if "_resources" in base.__dict__:
                     for name, cls in base._resources.items():
                         setattr(self, name, cls(transport))
                     return
 
+            # The resources of this package are made at their first use, by `__getattr__`. Python does not get there for
+            # a name that the class of a program has too, nor when that class looks names up or sets them in its own way.
+            def taken(name: str) -> bool:
+                return name in self.__dict__ or any(name in base.__dict__ for base in mine.__mro__)
+
+            own_way = any(
+                getattr(mine, hook) is not getattr(_LazyResourceSet, hook)
+                for hook in ("__getattr__", "__getattribute__", "__setattr__")
+            )
+            if own_way:
+                now = [name for name in mine._resources if name in _FIRST_RESOURCES or not taken(name)]
+            else:
+                now = [name for name in _FIRST_RESOURCES if taken(name)]
+            for name in now:
+                if getattr(getattr(mine, name, None), "fset", True) is not None:  # not a property that cannot be set
+                    setattr(self, name, mine._resources[name](transport))
+
         def __getattr__(self, name: str) -> Any:
-            if name.startswith("_"):
-                raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
-            cls = type(self)._resources.get(name)
+            cls = None if name.startswith("_") else type(self)._resources.get(name)
             if cls is not None:
                 instance = cls(self._transport)
                 setattr(self, name, instance)
                 return instance
+            following = getattr(super(), "__getattr__", None)  # of a class that stands behind the client
+            if following is not None:
+                return following(name)
             raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
 
         def __dir__(self) -> list[str]:
