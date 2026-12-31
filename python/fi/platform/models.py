@@ -12,7 +12,18 @@ from __future__ import annotations
 import warnings
 
 # typing aliases (not `X | None`): pydantic evaluates these at runtime, and the SDK supports Python 3.9
-from typing import Any, ClassVar, Dict, FrozenSet, Iterator, List, Optional
+from typing import (
+    Any,
+    ClassVar,
+    Dict,
+    FrozenSet,
+    ItemsView,
+    Iterator,
+    KeysView,
+    List,
+    Optional,
+    ValuesView,
+)
 
 from pydantic import BaseModel, Field, RootModel, ValidationInfo, model_validator
 
@@ -36,6 +47,34 @@ class _Model(BaseModel):
             if missing:
                 warnings.warn(f"{type(self).__name__}: the server did not send {', '.join(sorted(missing))}", ResponseShapeWarning, stacklevel=2)
         return self
+
+
+class _DictModel(_Model):
+    """An answer, or a part of one, that was a plain `dict` in futureagi 0.9.0. `r["name"]` still reads it, next to
+    `r.name`, and so do `in`, `get`, `keys`, `values` and `items`: they hold the fields the server sent, by its names."""
+
+    def _sent(self) -> Dict[str, Any]:
+        fields = type(self).model_fields.items()
+        sent = {field.alias or name: getattr(self, name) for name, field in fields if name in self.model_fields_set}
+        return {**sent, **(self.model_extra or {})}
+
+    def __getitem__(self, key: str) -> Any:
+        return self._sent()[key]
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._sent()
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self._sent().get(key, default)
+
+    def keys(self) -> KeysView[str]:
+        return self._sent().keys()
+
+    def values(self) -> ValuesView[Any]:
+        return self._sent().values()
+
+    def items(self) -> ItemsView[str, Any]:
+        return self._sent().items()
 
 
 class AddEvalConfigsResponse(_Model):
@@ -2221,7 +2260,7 @@ class DebugAnalysisWay(_Model):
     call_ids: Optional[List[Optional[str]]] = Field(default=None)
 
 
-class DecisionConnection(_Model):
+class DecisionConnection(_DictModel):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['is_available', 'label', 'model_name', 'provider'])
     model_name: Optional[str] = Field(default=None)
     provider: Optional[str] = Field(default=None)
@@ -2504,7 +2543,7 @@ class EvalExecutionResponseResult(_Model):
     ran_working_copy: Optional[bool] = Field(default=None)
 
 
-class EvalGroup(_Model):
+class EvalGroup(_DictModel):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['name'])
     id: Optional[str] = Field(default=None)
     name: Optional[str] = Field(default=None)
@@ -2517,7 +2556,7 @@ class EvalGroup(_Model):
     is_sample: Optional[bool] = Field(default=None)
 
 
-class EvalGroupMember(_Model):
+class EvalGroupMember(_DictModel):
     eval_template_id: Optional[str] = Field(default=None)
     name: Optional[str] = Field(default=None)
     description: Optional[str] = Field(default=None)
@@ -2720,6 +2759,51 @@ class EvalsGroupsGetResult(_Model):
     required_keys: Optional[List[Optional[str]]] = Field(default=None)
     models: Optional[List[Optional[Any]]] = Field(default=None)
     function_params_requirements: Optional[Any] = Field(default=None)
+
+    @property
+    def id(self) -> Any:
+        """None, as in futureagi 0.9.0: use `eval_group.id`."""
+        return (self.model_extra or {}).get('id')
+
+    @property
+    def name(self) -> Any:
+        """None, as in futureagi 0.9.0: use `eval_group.name`."""
+        return (self.model_extra or {}).get('name')
+
+    @property
+    def organization(self) -> Any:
+        """None, as in futureagi 0.9.0: use `eval_group.organization`."""
+        return (self.model_extra or {}).get('organization')
+
+    @property
+    def workspace(self) -> Any:
+        """None, as in futureagi 0.9.0: use `eval_group.workspace`."""
+        return (self.model_extra or {}).get('workspace')
+
+    @property
+    def created_at(self) -> Any:
+        """None, as in futureagi 0.9.0: use `eval_group.created_at`."""
+        return (self.model_extra or {}).get('created_at')
+
+    @property
+    def updated_at(self) -> Any:
+        """None, as in futureagi 0.9.0: use `eval_group.updated_at`."""
+        return (self.model_extra or {}).get('updated_at')
+
+    @property
+    def description(self) -> Any:
+        """None, as in futureagi 0.9.0: use `eval_group.description`."""
+        return (self.model_extra or {}).get('description')
+
+    @property
+    def created_by(self) -> Any:
+        """None, as in futureagi 0.9.0: use `eval_group.created_by`."""
+        return (self.model_extra or {}).get('created_by')
+
+    @property
+    def is_sample(self) -> Any:
+        """None, as in futureagi 0.9.0: use `eval_group.is_sample`."""
+        return (self.model_extra or {}).get('is_sample')
 
 
 class EvaluationColumn(_Model):
@@ -3019,7 +3103,7 @@ class EvidenceTurn(_Model):
     at: Optional[str] = Field(default=None)
 
 
-class ExperimentCreateV2Result(_Model):
+class ExperimentCreateV2Result(_DictModel):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['dataset_id', 'experiment_id', 'id', 'message', 'name', 'status'])
     id: Optional[str] = Field(default=None)
     experiment_id: Optional[str] = Field(default=None)
@@ -4212,7 +4296,7 @@ class HarnessControlStep(_Model):
     arguments: Optional[Any] = Field(default=None)
 
 
-class HarnessConversationBlockingInput(_Model):
+class HarnessConversationBlockingInput(_DictModel):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['kind', 'message_id'])
     schema_version: Optional[int] = Field(default=None)
     source: Optional[str] = Field(default=None)  # one of: chat, build
@@ -4236,7 +4320,7 @@ class HarnessConversationBlockingInput(_Model):
     expires_at: Optional[str] = Field(default=None)
 
 
-class HarnessConversationBlockingInputEvidence(_Model):
+class HarnessConversationBlockingInputEvidence(_DictModel):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['line', 'path'])
     path: Optional[str] = Field(default=None)
     line: Optional[int] = Field(default=None)
@@ -4843,7 +4927,7 @@ class HarnessEnvironmentSettings(_Model):
     security: Optional[Any] = Field(default=None)
     artifacts: Optional[Any] = Field(default=None)
     scenario_count: Optional[int] = Field(default=None)
-    seed: Optional[str] = Field(default=None)
+    seed: Optional[int] = Field(default=None)
     enable_tool_evaluation: Optional[bool] = Field(default=None)
     allow_production_scenarios: Optional[bool] = Field(default=None)
     workspace_id: Optional[str] = Field(default=None)
@@ -6126,7 +6210,7 @@ class ModelHubSuccessMessageResult(_Model):
     success: Optional[str] = Field(default=None)
 
 
-class ModelListEntry(_Model):
+class ModelListEntry(_DictModel):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['model_name', 'type'])
     model_name: Optional[str] = Field(default=None)
     label: Optional[str] = Field(default=None)
@@ -6412,7 +6496,7 @@ class ProviderBreakdown(_Model):
     provider: Optional[str] = Field(default=None)
 
 
-class QueueAddItemsError(_Model):
+class QueueAddItemsError(_DictModel):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['error'])
     error: Optional[str] = Field(default=None)
     source_type: Optional[str] = Field(default=None)
@@ -6420,7 +6504,7 @@ class QueueAddItemsError(_Model):
     code: Optional[str] = Field(default=None)
 
 
-class QueueAddItemsResult(_Model):
+class QueueAddItemsResult(_DictModel):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['added', 'duplicates', 'errors', 'queue_status'])
     added: Optional[int] = Field(default=None)
     duplicates: Optional[int] = Field(default=None)
@@ -6522,7 +6606,7 @@ class QueueAnnotatorNested(_Model):
     roles: Optional[List[Optional[str]]] = Field(default=None)
 
 
-class QueueArchiveResult(_Model):
+class QueueArchiveResult(_DictModel):
     __required__: ClassVar[FrozenSet[str]] = frozenset(['archived', 'deleted', 'queue_id'])
     deleted: Optional[bool] = Field(default=None)
     archived: Optional[bool] = Field(default=None)
@@ -10201,6 +10285,9 @@ WorkspaceManagementListResult.model_rebuild()
 _EvalTaskListResultResponse.model_rebuild()
 _EvalTaskListRowResponse.model_rebuild()
 
+# Names of futureagi 0.9.0
+ModelHubPaginatedResponse = ModelListResponse
+
 __all__ = [
     'AddEvalConfigsResponse',
     'AgentBuildPreflightCheck',
@@ -10761,6 +10848,7 @@ __all__ = [
     'MetricObservationCondition',
     'MetricStats',
     'ModalityBreakdown',
+    'ModelHubPaginatedResponse',
     'ModelHubSuccessMessageResult',
     'ModelListEntry',
     'ModelListResponse',

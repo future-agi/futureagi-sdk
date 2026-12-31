@@ -1,7 +1,8 @@
+import warnings
 from enum import Enum
 from typing import Any, Dict, Optional, Tuple, Union
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 
 # Seconds for the connection and the answer, a ``(connect, read)`` pair, or ``None`` for no limit.
@@ -16,6 +17,11 @@ class HttpMethod(Enum):
     PATCH = "PATCH"
 
 
+# The body is a field named `json`, so that copies, dumps and `exclude` know it by that name. Pydantic has an old method
+# with this name and would say so when the class is made.
+warnings.filterwarnings("ignore", message='Field name "json" in "RequestConfig" shadows an attribute', category=UserWarning)
+
+
 class RequestConfig(BaseModel):
     """Configuration for an HTTP request"""
 
@@ -26,34 +32,23 @@ class RequestConfig(BaseModel):
     params: Optional[Dict[str, Any]] = {}
     files: Optional[Dict[str, Any]] = Field(default={}, repr=False)
     data: Optional[Dict[str, Any]] = Field(default={}, repr=False)
-    json_body: Optional[Dict[str, Any]] = Field(default_factory=dict, alias="json", repr=False)
+    json: Optional[Dict[str, Any]] = Field(default={}, repr=False, validation_alias=AliasChoices("json", "json_body"))  # type: ignore[assignment]
     timeout: Optional[int] = None
     retry_attempts: int = 3
     retry_delay: float = 1.0
     # Whether a GET waits and is sent again after HTTP 429. A write never is.
     wait_on_rate_limit: bool = True
 
-    # Use `json_body` with `alias="json"` so RequestConfig does not trigger
-    # Pydantic field-name shadowing warnings while remaining compatible with
-    # `RequestConfig(json=...)` and `config.json`.
-    model_config = ConfigDict(protected_namespaces=(), populate_by_name=True)
+    model_config = ConfigDict(protected_namespaces=())
 
     @property
-    def json(self) -> Optional[Dict[str, Any]]:  # type: ignore[override]
-        """The JSON request body."""
-        return self.json_body
+    def json_body(self) -> Optional[Dict[str, Any]]:
+        """Another name of ``json``."""
+        return self.json
 
-    @json.setter
-    def json(self, value: Optional[Dict[str, Any]]) -> None:
-        self.json_body = value
-
-    def model_dump(self, *, by_alias: bool = True, **kwargs: Any) -> Dict[str, Any]:
-        """Serialize with the request's wire keys by default."""
-        return super().model_dump(by_alias=by_alias, **kwargs)
-
-    def model_dump_json(self, *, by_alias: bool = True, **kwargs: Any) -> str:
-        """Serialize to JSON with the request's wire keys by default."""
-        return super().model_dump_json(by_alias=by_alias, **kwargs)
+    @json_body.setter
+    def json_body(self, value: Optional[Dict[str, Any]]) -> None:
+        self.json = value
 
 
 class ModelProvider(str, Enum):

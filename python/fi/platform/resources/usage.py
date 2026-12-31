@@ -230,15 +230,19 @@ class Usage(UsageResource):
         *,
         period: str | None | NotGiven = NOT_GIVEN,
         period_end: str | None | NotGiven = NOT_GIVEN,
+        workspace_id: str | None | NotGiven = NOT_GIVEN,
         extra_query: dict[str, Any] | None = None,
         options: RequestOptions | None = None,
     ) -> models.UsageOverviewResult:
-        """Return usage, or identify a deployment without GET /usage/v2/usage-overview/."""
+        """Return usage, or identify a deployment without GET /usage/v2/usage-overview/.
+
+        ``workspace_id`` is only for servers before release 1.68.0. Newer ones answer it with a ``BadRequestError``,
+        because this report is for the whole organization: use ``workspace_breakdown`` there."""
         try:
             return super().overview(
                 period=period,
                 period_end=period_end,
-                extra_query=extra_query,
+                extra_query={"workspace_id": workspace_id, **(extra_query or {})},
                 options=options,
             )
         except NotFoundError as exc:
@@ -592,15 +596,19 @@ class AsyncUsage(AsyncUsageResource):
         *,
         period: str | None | NotGiven = NOT_GIVEN,
         period_end: str | None | NotGiven = NOT_GIVEN,
+        workspace_id: str | None | NotGiven = NOT_GIVEN,
         extra_query: dict[str, Any] | None = None,
         options: RequestOptions | None = None,
     ) -> models.UsageOverviewResult:
-        """Return usage, or identify a deployment without GET /usage/v2/usage-overview/."""
+        """Return usage, or identify a deployment without GET /usage/v2/usage-overview/.
+
+        ``workspace_id`` is only for servers before release 1.68.0. Newer ones answer it with a ``BadRequestError``,
+        because this report is for the whole organization: use ``workspace_breakdown`` there."""
         try:
             return await super().overview(
                 period=period,
                 period_end=period_end,
-                extra_query=extra_query,
+                extra_query={"workspace_id": workspace_id, **(extra_query or {})},
                 options=options,
             )
         except NotFoundError as exc:

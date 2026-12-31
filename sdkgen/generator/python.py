@@ -129,6 +129,62 @@ def py_type(schema: dict | None, *, for_input: bool) -> str:
 # models.py
 # --------------------------------------------------------------------------- #
 
+# What programs written for futureagi 0.9.0 use and the contract no longer says.
+READ_AS_DICT = {  # answers, and parts of answers, that were plain dicts
+    "DecisionConnection",
+    "EvalGroup",
+    "EvalGroupMember",
+    "ExperimentCreateV2Result",
+    "HarnessConversationBlockingInput",
+    "HarnessConversationBlockingInputEvidence",
+    "ModelListEntry",
+    "QueueAddItemsError",
+    "QueueAddItemsResult",  # with refused items: 0.9.0 expected texts there and gave the JSON as it was
+    "QueueArchiveResult",
+}
+KEPT_FIELD_TYPES = {("HarnessEnvironmentSettings", "seed"): "int"}  # sent as decimal text; int loses no digit
+KEPT_MODEL_NAMES = {"ModelHubPaginatedResponse": "ModelListResponse"}
+KEPT_EMPTY_FIELDS = {  # None in every answer: the part that is named here has the values
+    "EvalsGroupsGetResult": (
+        "eval_group",
+        ("id", "name", "organization", "workspace", "created_at", "updated_at", "description", "created_by", "is_sample"),
+    ),
+}
+UNUSED_ARGS = {  # the server never read them: accepted with a warning, not sent
+    "evals.tasks.create": (("start_time", "end_time"), 'To limit a task in time, pass filters={"date_range": [start, end]}.'),
+}
+
+DICT_MODEL = '''\
+class _DictModel(_Model):
+    """An answer, or a part of one, that was a plain `dict` in futureagi 0.9.0. `r["name"]` still reads it, next to
+    `r.name`, and so do `in`, `get`, `keys`, `values` and `items`: they hold the fields the server sent, by its names."""
+
+    def _sent(self) -> Dict[str, Any]:
+        fields = type(self).model_fields.items()
+        sent = {field.alias or name: getattr(self, name) for name, field in fields if name in self.model_fields_set}
+        return {**sent, **(self.model_extra or {})}
+
+    def __getitem__(self, key: str) -> Any:
+        return self._sent()[key]
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._sent()
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self._sent().get(key, default)
+
+    def keys(self) -> KeysView[str]:
+        return self._sent().keys()
+
+    def values(self) -> ValuesView[Any]:
+        return self._sent().values()
+
+    def items(self) -> ItemsView[str, Any]:
+        return self._sent().items()
+
+
+'''
+
 
 def emit_models(spec: dict, ops: list[Op]) -> str:
     declared_models = declared_response_models(ops)
@@ -145,7 +201,8 @@ def emit_models(spec: dict, ops: list[Op]) -> str:
         "from __future__ import annotations\n\n",
         "import warnings\n\n",
         "# typing aliases (not `X | None`): pydantic evaluates these at runtime, and the SDK supports Python 3.9\n",
-        "from typing import Any, ClassVar, Dict, FrozenSet, Iterator, List, Optional\n\n",
+        "from typing import (\n    Any,\n    ClassVar,\n    Dict,\n    FrozenSet,\n    ItemsView,\n    Iterator,\n",
+        "    KeysView,\n    List,\n    Optional,\n    ValuesView,\n)\n\n",
         "from pydantic import BaseModel, Field, RootModel, ValidationInfo, model_validator\n\n",
         "from ._errors import ResponseShapeWarning\n",
         "from ._wire import RESPONSE_CONFIG, WireResponse\n\n\n",
@@ -165,6 +222,8 @@ def emit_models(spec: dict, ops: list[Op]) -> str:
         "                warnings.warn(f\"{type(self).__name__}: the server did not send {', '.join(sorted(missing))}\", ResponseShapeWarning, stacklevel=2)\n",
         "        return self\n\n\n",
     ]
+    if READ_AS_DICT.intersection(names):
+        out.append(DICT_MODEL)
     for name in names:
         definition = spec["definitions"][name]
         props = definition.get("properties", {})
@@ -191,7 +250,7 @@ def emit_models(spec: dict, ops: list[Op]) -> str:
                 "        return self.root.items()\n\n\n",
             ])
             continue
-        base = "WireResponse" if name in wire else "_Model"
+        base = "WireResponse" if name in wire else "_DictModel" if name in READ_AS_DICT else "_Model"
         out.append(f"class {name}({base}):\n")
         if not props:
             out.append("    pass\n\n\n")
@@ -213,6 +272,7 @@ def emit_models(spec: dict, ops: list[Op]) -> str:
             out.append(f"    __added_required__: ClassVar[FrozenSet[str]] = frozenset({added!r})\n")
         for prop_name, prop in props.items():
             py = ("list[Any]" if prop.get("type") == "array" else "Any") if is_method_field(prop) else py_type(prop, for_input=False)
+            py = KEPT_FIELD_TYPES.get((name, prop_name), py)
             fname = field_name(prop_name)
             alias = f", alias={prop_name!r}" if fname != prop_name else ""
             comment = f"  # one of: {', '.join(map(str, prop['enum']))}" if "enum" in prop else ""
@@ -229,9 +289,16 @@ def emit_models(spec: dict, ops: list[Op]) -> str:
                     '                raise ValueError(f"missing required field(s): {\', \'.join(missing)}")\n',
                     '        return self\n',
                 ])
+        part, fields = KEPT_EMPTY_FIELDS.get(name, ("", ()))
+        for field in (field for field in fields if field not in props):
+            out.append(f'\n    @property\n    def {field}(self) -> Any:\n        """None, as in futureagi 0.9.0: use `{part}.{field}`."""\n')
+            out.append(f"        return (self.model_extra or {{}}).get({field!r})\n")
         out.append("\n\n")
     out.append("\n".join(f"{n}.model_rebuild()" for n in names) + "\n")
-    out.append("\n__all__ = [\n" + "".join(f"    {n!r},\n" for n in names) + "]\n")
+    kept = {old: new for old, new in KEPT_MODEL_NAMES.items() if new in names}
+    if kept:
+        out.append("\n# Names of futureagi 0.9.0\n" + "".join(f"{old} = {new}\n" for old, new in kept.items()))
+    out.append("\n__all__ = [\n" + "".join(f"    {n!r},\n" for n in sorted([*names, *kept])) + "]\n")
     return "".join(out)
 
 
@@ -321,6 +388,8 @@ def _method(op: Op, *, is_async: bool) -> str:
     if op.method_name in _RESERVED_METHODS:
         raise CatalogError(f"{op.id}: method name {op.method_name!r} is reserved by the hand-written client")
     args, named = _signature(op)
+    unused, instead = UNUSED_ARGS.get(op.id, ((), ""))
+    args.extend(f"{name}: str | None | NotGiven = NOT_GIVEN" for name in unused)  # not in the reference pages
     ret, model = _return_annotation(op, is_async=is_async)
     stability = op.surfaces["sdk"]["stability"]
     lines = [f"    {'async ' if is_async and not op.pagination else ''}def {op.method_name}({', '.join(args)}) -> {ret}:\n"]
@@ -328,6 +397,8 @@ def _method(op: Op, *, is_async: bool) -> str:
     lines.append(f'        """{doc}\n\n        {op.method} {op.path}\n        """\n')
     if stability != "stable":
         lines.append(f"        _stability({op.id!r}, {stability!r})\n")
+    if unused:
+        lines.append(f"        _unused_arguments({op.id!r}, {instead!r}, {', '.join(f'{name}={name}' for name in unused)})\n")
     if op.params_in("header"):
         headers = ", ".join(f"{p.name!r}: {a}" for p, a in named if p.location == "header")
         required = tuple(p.name for p in op.params_in("header") if p.required)
@@ -401,7 +472,8 @@ def emit_resources(ops: list[Op]) -> str:
         "from .. import models\n",
         "from .._pagination import AsyncPager, SyncPager\n",
         "from .._resource import Resource\n",
-        "from .._stability import _stability\n",
+        "from .._stability import _stability",
+        ", _unused_arguments\n" if any(op.id in UNUSED_ARGS for op in sdk_ops(ops)) else "\n",
         "from .._transport import (\n    NOT_GIVEN,\n    AsyncTransport,\n    FileInput,\n    NotGiven,\n    RequestOptions,\n    SyncTransport,\n",
         "    operation_options,\n" if any(op.params_in("header") for op in sdk_ops(ops)) else "",
         "    with_idempotency_key,\n",
@@ -443,7 +515,8 @@ def emit_resource_index(ops: list[Op]) -> str:
         '        _resources = {**Client._resources, "datasets": MyDatasets}\n',
         '"""\n\n',
         "from __future__ import annotations\n\n",
-        "from typing import Dict\n\n",
+        "from typing import TYPE_CHECKING, Dict\n\n",
+        "from .. import _client\n",
         "from .._resource import ResourceSet\n",
     ]
     for ns in roots:
@@ -456,6 +529,10 @@ def emit_resource_index(ops: list[Op]) -> str:
             out.append(f"    {ns[0]}: {public_class(ns, is_async=is_async)}\n")
         mapping = ", ".join(f"{ns[0]!r}: {public_class(ns, is_async=is_async)}" for ns in roots)
         out.append(f"    _resources: Dict[str, type] = {{{mapping}}}\n")
+    out.append("\n\n# The base class of each client exists before this module is loaded: it becomes the class above.\n")
+    out.append("if not TYPE_CHECKING:\n")
+    for prefix, base in (("", "_SyncClientBase"), ("Async", "_AsyncClientBase")):
+        out.append(f"    {prefix}Resources = _client.load_into(_client.{base}, {prefix}Resources)\n")
     out.append("\n\n__all__ = [\n    'AsyncResources',\n    'Resources',\n")
     for is_async in (False, True):
         for ns in roots:
