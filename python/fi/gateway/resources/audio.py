@@ -11,6 +11,7 @@ from fi.gateway._agentcc_params import (
 )
 from fi.gateway._base_client import RequestOptions
 from fi.gateway._constants import NOT_GIVEN
+from fi.gateway._uploads import open_upload
 from fi.gateway.types.audio import Transcription, Translation
 
 # ---------------------------------------------------------------------------
@@ -88,7 +89,8 @@ class Transcriptions:
             headers=extra_hdrs,
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )
-        return self._client._get_base_client()._request_with_retry(opts, Transcription, agentcc_params)
+        with open_upload(opts):
+            return self._client._get_base_client()._request_with_retry(opts, Transcription, agentcc_params)
 
 
 class AsyncTranscriptions:
@@ -161,7 +163,8 @@ class AsyncTranscriptions:
             headers=extra_hdrs,
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )
-        return await self._client._get_base_client()._request_with_retry(opts, Transcription, agentcc_params)
+        with open_upload(opts):
+            return await self._client._get_base_client()._request_with_retry(opts, Transcription, agentcc_params)
 
 
 # ---------------------------------------------------------------------------
@@ -369,7 +372,8 @@ class Translations:
             headers=extra_hdrs,
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )
-        return self._client._get_base_client()._request_with_retry(opts, Translation, agentcc_params)
+        with open_upload(opts):
+            return self._client._get_base_client()._request_with_retry(opts, Translation, agentcc_params)
 
 
 class AsyncTranslations:
@@ -441,7 +445,8 @@ class AsyncTranslations:
             headers=extra_hdrs,
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )
-        return await self._client._get_base_client()._request_with_retry(opts, Translation, agentcc_params)
+        with open_upload(opts):
+            return await self._client._get_base_client()._request_with_retry(opts, Translation, agentcc_params)
 
 
 # ---------------------------------------------------------------------------
