@@ -115,6 +115,26 @@ def _not_json(token: str) -> Any:
     raise ValueError(f"{token} is not a JSON value")
 
 
+def _with_problems(message: str | None, problems: Any) -> str | None:
+    """`message` with the `problems` a refusal lists (`[{field, message}]`), so that the text gives each reason once,
+    with the scenario and field the server names."""
+    reasons = [
+        (" ".join(where for where in (problem.get("scenario"), problem.get("field")) if where and isinstance(where, str)), problem["message"])
+        for problem in (problems if isinstance(problems, list) else [])
+        if isinstance(problem, dict) and isinstance(problem.get("message"), str) and problem["message"]
+    ]
+    texts = [text for _, text in reasons]
+    # Some refusals already carry one reason, or all of them joined with a space, as their message.
+    if message in (*texts, " ".join(texts)):
+        message = None
+    # Others have a reason inside a longer sentence.
+    listed = "; ".join(dict.fromkeys(f"{where}: {text}" if where else text for where, text in reasons if text not in (message or "")))
+    if not message or not listed:
+        return message or listed or None
+    message = message.rstrip()
+    return f"{message}{' ' if message.endswith(('.', '!', '?', ':')) else '. '}{listed}"
+
+
 def error_from_response(response: httpx.Response, *, strict_json: bool = False) -> APIError:
     """The typed error for a non-2xx answer. With `strict_json` (the operation's policy), a
     body holding NaN or Infinity is read as text: the status and subclass stay, but no
@@ -128,6 +148,7 @@ def error_from_response(response: httpx.Response, *, strict_json: bool = False) 
         message = body.get("message") or body.get("error") or body.get("detail")
         if message is not None and not isinstance(message, str):
             message = json.dumps(message, default=str)  # DRF field errors: {"field": ["..."]}
+        message = _with_problems(message, body.get("problems"))
     if not isinstance(message, str):
         message = f"HTTP {response.status_code}"
     cls = _BY_STATUS.get(response.status_code) or (InternalServerError if response.status_code >= 500 else APIError)
