@@ -323,7 +323,6 @@ def _signature(op: Op) -> tuple[list[str], list[tuple[Param, str]]]:
             null = "" if op.rejects_optional_null(p) else " | None"
             args.append(f"{arg_name(p)}: {py}{null} | NotGiven = NOT_GIVEN")
         named.append((p, arg_name(p)))
-    args.extend(f"{name}: str | None | NotGiven = NOT_GIVEN" for name in UNUSED_ARGS.get(op.id, ((), ""))[0])
     if op.surfaces["sdk"].get("idempotency_key"):
         args.append("idempotency_key: str | None = None")
     # Escape hatches: fields the contract does not (yet) describe, and per-call request options.
@@ -338,6 +337,8 @@ def _method(op: Op, *, is_async: bool) -> str:
     if op.method_name in _RESERVED_METHODS:
         raise CatalogError(f"{op.id}: method name {op.method_name!r} is reserved by the hand-written client")
     args, named = _signature(op)
+    unused, instead = UNUSED_ARGS.get(op.id, ((), ""))
+    args.extend(f"{name}: str | None | NotGiven = NOT_GIVEN" for name in unused)  # not in the reference pages
     ret, model = _return_annotation(op, is_async=is_async)
     stability = op.surfaces["sdk"]["stability"]
     lines = [f"    {'async ' if is_async and not op.pagination else ''}def {op.method_name}({', '.join(args)}) -> {ret}:\n"]
@@ -345,8 +346,7 @@ def _method(op: Op, *, is_async: bool) -> str:
     lines.append(f'        """{doc}\n\n        {op.method} {op.path}\n        """\n')
     if stability != "stable":
         lines.append(f"        _stability({op.id!r}, {stability!r})\n")
-    if op.id in UNUSED_ARGS:
-        unused, instead = UNUSED_ARGS[op.id]
+    if unused:
         lines.append(f"        _unused_arguments({op.id!r}, {instead!r}, {', '.join(f'{name}={name}' for name in unused)})\n")
     if op.params_in("header"):
         headers = ", ".join(f"{p.name!r}: {a}" for p, a in named if p.location == "header")

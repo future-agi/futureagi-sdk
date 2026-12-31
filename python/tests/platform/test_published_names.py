@@ -10,7 +10,6 @@ from typing import Any
 
 import httpx
 import pytest
-
 from fi.platform import AsyncClient, Client, models
 
 ID = "11111111-1111-4111-8111-111111111111"
