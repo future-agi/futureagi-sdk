@@ -97,7 +97,7 @@ class _AsyncClientSandboxes:
         self,
         *,
         body: Optional[Mapping[str, Any]] = None,
-        template: Optional[str] = "python",
+        template: Optional[str] = None,
         image: Optional[str] = None,
         size: Optional[str] = None,
         cpu: Optional[int] = None,

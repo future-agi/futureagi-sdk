@@ -54,10 +54,16 @@ def _ids(items: Any) -> str:
 
 def _format_activity_line(entry: Dict[str, Any]) -> str:
     ts = entry.get("timestamp") or entry.get("at") or entry.get("created_at") or ""
-    event = entry.get("event") or entry.get("type") or entry.get("action") or "activity"
+    event = entry.get("verb") or entry.get("event") or entry.get("type") or entry.get("action") or "activity"
     detail = entry.get("message") or entry.get("detail") or entry.get("command") or ""
-    parts = [p for p in (str(ts), str(event), str(detail)) if p]
+    if isinstance(detail, dict):
+        detail = json.dumps(detail, ensure_ascii=False)
+    parts = [p for p in (str(ts), str(event), str(entry.get("outcome") or ""), str(detail)) if p]
     return "  ".join(parts) if parts else json.dumps(entry, sort_keys=True)
+
+
+def _state(record: Dict[str, Any], default: str = "") -> str:
+    return str(record.get("state") or record.get("status") or default)
 
 
 def _next_step(error: BaseException, args: argparse.Namespace) -> str:
@@ -92,7 +98,7 @@ def _cmd_list(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
     else:
         for sb in data.get("sandboxes") or []:
             if isinstance(sb, dict):
-                out.line(f"{sb.get('id', '')}\t{sb.get('status', '')}")
+                out.line(f"{sb.get('id', '')}\t{_state(sb)}")
             else:
                 out.line(str(sb))
     return 0
@@ -113,7 +119,7 @@ def _cmd_create(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
     elif getattr(args, "format", None) == "id":
         out.line(sb_id)
     else:
-        out.line(f"{sb_id}\t{record.get('status', 'running')}")
+        out.line(f"{sb_id}\t{_state(record, 'active')}")
     return 0
 
 
@@ -244,7 +250,7 @@ def _cmd_state_change(action: str) -> Callable[[argparse.Namespace, Sandboxes, _
         if out.json:
             out.record(res)
         else:
-            out.line(f"{args.id}: {res.get('status', action)}")
+            out.line(f"{args.id}: {_state(res, action)}")
         return 0
 
     return _run
@@ -378,7 +384,7 @@ def _cmd_snapshot_list(args: argparse.Namespace, api: Sandboxes, out: _Output) -
     else:
         for snap in snaps:
             if isinstance(snap, dict):
-                out.line(f"{snap.get('id', '')}\t{snap.get('status', '')}")
+                out.line(f"{snap.get('id', '')}\t{snap.get('createdAt') or _state(snap)}")
             else:
                 out.line(str(snap))
     return 0
@@ -389,7 +395,7 @@ def _cmd_snapshot_restore(args: argparse.Namespace, api: Sandboxes, out: _Output
     if out.json:
         out.record(res)
     else:
-        out.line(f"{args.id}: restored {args.snapshot_id}")
+        out.line(f"{args.id}: restored {args.snapshot_id} as {res.get('id', '')}")
     return 0
 
 
@@ -456,8 +462,8 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     p.add_argument("--limit", type=int, default=None, help="maximum sandboxes to return")
 
     p = add("create", "create a new sandbox", _cmd_create)
-    p.add_argument("--template", default="python", help="sandbox template (default: python)")
-    p.add_argument("--image", default=None, help="container image override")
+    p.add_argument("--template", default=None, help="sandbox template (default: the server's; see `sandbox templates`)")
+    p.add_argument("--image", default=None, help="container image, instead of a template")
     p.add_argument("--size", default=None, help="sandbox size preset")
     p.add_argument("--cpu", type=int, default=None, help="vCPU count")
     p.add_argument("--memory-mb", type=int, default=None, dest="memory_mb", help="memory limit in MiB")

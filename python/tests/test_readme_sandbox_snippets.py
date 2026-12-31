@@ -26,6 +26,9 @@ SOURCES = [REPO / "README.md", REPO / "python" / "README.md", *sorted((REPO / "d
 # Fences may carry a title (the generated docs use "```python Python").
 FENCE = re.compile(r"^```python[^\n]*\n(.*?)^```", re.S | re.M)
 USES_SANDBOX = re.compile(r"\b(?:Async)?Sandbox\b|\.sandboxes\.")
+# What the service takes in a create; it refuses any other field and template.
+CREATE_FIELDS = {"name", "template", "image", "size", "limits", "network", "idleTtlSeconds", "metadata", "envs"}
+TEMPLATES = {"base", "python-data", "node-web", "browser", "desktop", "omega-agent"}
 
 
 def _snippets() -> List[Tuple[str, str]]:
@@ -63,6 +66,9 @@ class _MockSandboxApi:
             return httpx.Response(404, json={"detail": f"unmocked {request.method} {path}"}, request=request)
         sb_id, is_exec = m.group(1), m.group(2)
         if request.method == "POST" and sb_id is None:
+            body = json.loads(request.content or b"{}")
+            assert body.keys() <= CREATE_FIELDS, body
+            assert body.get("template", "base") in TEMPLATES, body
             self.created += 1
             return httpx.Response(201, json={"sandbox": {"id": f"sbx-doc-{self.created}"}}, request=request)
         if request.method == "POST" and is_exec:

@@ -464,16 +464,18 @@ import asyncio
 from fi.sandbox import AsyncSandbox
 
 async def main():
-    async with AsyncSandbox.create(template="python") as sbx:
+    async with AsyncSandbox.create() as sbx:
         res = await sbx.commands.run("python3 -c 'print(6 * 7)'")
         print(res.stdout)
 
-    sbx = await AsyncSandbox.create(template="python")  # awaiting works too
+    sbx = await AsyncSandbox.create(env={"GREETING": "hello"})  # awaiting works too
     async with sbx:
-        print((await sbx.exec("echo hello")).stdout)
+        print((await sbx.exec("echo $GREETING")).stdout)
 
 asyncio.run(main())
 ```
+
+A sandbox gets the server's default template, unless you pass `template=` or `image=`. `Sandbox.templates()`, or `futureagi sandbox templates`, lists the templates and sizes the server has.
 
 ```typescript
 import { FutureAGIClient, Sandbox } from "@future-agi/sdk";
