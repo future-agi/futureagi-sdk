@@ -2,8 +2,9 @@ import { isRecord } from "../errors";
 import type { DatasetTableColumn, EvalTemplateDetailResponseResult } from "../models";
 import type { RequestOptions, Transport } from "../transport";
 import {
-  codeInputs, declaredInputs, defaultSettings, doubtfulInputs, type EvalInputs, getsWholeRow, quoted, rowInputs,
-  settingsWithSource, templateCode, unknownInputs,
+  codeInputs, declaredInputs, defaultSettings, doubtfulInputs, type EvalInputs, evaluatorSettings, getsWholeRow,
+  inputsWithValue, NOT_INPUTS, notListed, notTaken, ownCodeReadsRow, ownCodeTakes, quoted, rowInputs, settingsWithSource,
+  templateCode, unknownInputs,
 } from "../eval-inputs";
 import { DatasetsResource } from "./base";
 import type { Evals, TraceScoreStatus } from "./evals";
@@ -24,6 +25,10 @@ export interface EvalRunParams {
   /**
    * Settings of the evaluation, e.g. `{ run_config: { pass_threshold: 0.8 } }`. A `mapping` in it works like the
    * parameter. For an evaluation that is attached already, they are saved with it, and it keeps those not named here.
+   *
+   * `{ config: { code } }` runs that code in place of the code of your evaluator. All that the code takes needs a value
+   * then: a column of the same name, `mapping`, or `{ params: { strict: true } }`. Without one the call is refused with
+   * the line to write, before anything is changed.
    */
   config?: Record<string, unknown>;
   model?: string;
@@ -75,6 +80,8 @@ export class EvalRunError extends Error {
   }
 }
 
+const RUNNING: ReadonlySet<string> = new Set(["NotStarted", "Queued", "Running", "Processing"]);
+
 interface Metric {
   id: string;
   name: string;
@@ -100,6 +107,8 @@ function checkedConfig(config: unknown): Record<string, unknown> {
   for (const key of ["run_config", "params", "config"]) {
     if (config[key] != null && !isRecord(config[key])) throw new EvalRunError(`config.${key} must be an object`);
   }
+  const code = isRecord(config.config) ? config.config.code : undefined;
+  if (code != null && typeof code !== "string") throw new EvalRunError("config.config.code must be the code as a string");
   const run = isRecord(config.run_config) ? config.run_config : {};
   if (run.pass_threshold != null) checkedThreshold(run.pass_threshold, "config.run_config.pass_threshold");
   if (config.pass_threshold != null) checkedThreshold(config.pass_threshold, "config.pass_threshold");
@@ -137,21 +146,26 @@ async function runningVersion(
   return version;
 }
 
-/** The code that `config` gives, which runs in place of that of the evaluator. */
-function ownCode(config: Record<string, unknown> | undefined): string | undefined {
-  const code = isRecord(config?.config) ? config.config.code : undefined;
-  return typeof code === "string" && code ? code : undefined;
+interface OwnCode {
+  code: string;
+  /** Undefined for the language of the evaluator. */
+  language?: unknown;
 }
 
-/** The inputs of `own` code, else of the version that will run, or undefined when nothing tells them. */
+/** The code that `config` gives, which runs in place of that of the evaluator. */
+function ownCode({ config }: Record<string, unknown>): OwnCode | undefined {
+  if (!isRecord(config) || typeof config.code !== "string" || !config.code) return undefined;
+  return { code: config.code, language: config.language || config.code_language };
+}
+
+/** The inputs of the version that will run, or undefined when nothing tells them. */
 export async function templateInputs(
   transport: Transport, id: string, pin: string | undefined, template: EvalTemplateDetailResponseResult,
-  options?: RequestOptions, own?: string,
+  options?: RequestOptions,
 ): Promise<EvalInputs | undefined> {
   const code = templateCode(template);
   const declared = declaredInputs(template);
   if (declared || !code) return declared;
-  if (own) return codeInputs(own, template.code_language);
   const version = await runningVersion(transport, id, pin, template, options);
   const saved = isRecord(version?.config_snapshot) ? version.config_snapshot : {};
   return typeof saved.code === "string" && saved.code
@@ -183,19 +197,22 @@ function resolveColumns(columns: Columns, mapping: unknown): Record<string, stri
   }));
 }
 
-/** The inputs that still need a column: all of them without a mapping, else those it may not leave out. */
-function openInputs(inputs: EvalInputs, mapping: Record<string, string>): string[] {
+/**
+ * The inputs that still need a column: all of them without a mapping, else those it may not leave out. Those in `given`
+ * have a value already.
+ */
+function openInputs(inputs: EvalInputs, mapping: Record<string, string>, given: ReadonlySet<string>): string[] {
   const isMapped = Object.keys(mapping).some(key => inputs.anyName || inputs.names.includes(key));
-  return inputs.names.filter(key => !Object.hasOwn(mapping, key) && (inputs.required.has(key) || !isMapped));
+  return inputs.names.filter(key => !Object.hasOwn(mapping, key) && !given.has(key) && (inputs.required.has(key) || !isMapped));
 }
 
-/** Maps open inputs to columns of the same name, and refuses when one of `needed` stays without a value. */
+/** Maps the `open` inputs to columns of the same name, and refuses when one of `needed` stays without a value. */
 function completeMapping(
-  name: string, columns: Columns, inputs: EvalInputs, mapping: Record<string, string>, needed: ReadonlySet<string>,
+  name: string, columns: Columns, open: string[], mapping: Record<string, string>, needed: ReadonlySet<string>,
 ): Record<string, string> {
   const complete = { ...mapping };
   const missing: string[] = [];
-  for (const key of openInputs(inputs, mapping)) {
+  for (const key of open) {
     const ids = columnIds(columns, key);
     if (ids.length === 1) complete[key] = ids[0];
     else if (needed.has(key) || (ids.length && needed.size)) missing.push(key);
@@ -209,6 +226,111 @@ function completeMapping(
     );
   }
   return complete;
+}
+
+/** An object as it is written in code, with "<value>" for one that is not known. */
+const written = (object: Record<string, unknown>): string => {
+  const entries = Object.entries(object).map(([key, value]) =>
+    `${/^[A-Za-z_$][\w$]*$/.test(key) ? key : JSON.stringify(key)}: ${JSON.stringify(value === undefined ? "<value>" : value)}`);
+  return entries.length ? `{ ${entries.join(", ")} }` : "{}";
+};
+
+const isBlank = (value: unknown): boolean => typeof value === "string" && !value.trim();
+
+/** What decides the values that code in the call runs with. */
+interface OwnCodeCall {
+  inputs: EvalInputs;
+  isJavaScript: boolean;
+  isWholeRow: boolean;
+  columns: Columns;
+  /** The mapping of the call, or undefined to keep the one that is `kept` with the evaluation. */
+  requested?: Record<string, string>;
+  kept: Record<string, string>;
+  /** `config.params` of the call, and the same with those that the evaluation has. */
+  asked: Record<string, unknown>;
+  params: Record<string, unknown>;
+  /** The settings of the evaluator, with the defaults that the server fills in. */
+  settings: ReadonlyMap<string, unknown>;
+}
+
+/**
+ * The mapping for code that the call gives, and which columns it takes without being asked. A wrong guess would be a
+ * wrong score, so the call is refused when something that the code takes has no value, and when the platform would run
+ * a setting with another value than the default in the code.
+ */
+function ownCodeMapping(name: string, call: OwnCodeCall): { mapping: Record<string, string>; taken: string[] } {
+  const { inputs, columns, requested, kept, asked, params, settings } = call;
+  if (!requested && (inputs.isUnreadable || (inputs.anyName && !call.isWholeRow))) {
+    throw new EvalRunError(
+      `The code in config for '${name}' does not tell all its inputs. Nothing was changed. ` +
+        "Pass mapping with each input, or mapping: {} if it needs none.",
+    );
+  }
+  const mapping: Record<string, string> = { ...requested };
+  const taken: string[] = [];
+  const takesColumn = (key: string): boolean => {
+    const ids = columnIds(columns, key);
+    const old = Object.hasOwn(kept, key) ? kept[key] : undefined;
+    if (!requested && old) {
+      mapping[key] = old;
+      return true;
+    }
+    if (ids.length !== 1 || (old && old !== ids[0])) return false;
+    mapping[key] = ids[0];
+    taken.push(key);
+    return true;
+  };
+
+  const missing = inputs.names.filter(key => {
+    const isAsked = Object.hasOwn(asked, key) && (asked[key] !== null || !inputs.required.has(key));
+    if (Object.hasOwn(mapping, key) || isAsked) return false;
+    const isKeptValue = params[key] != null && (requested || !Object.hasOwn(kept, key));
+    return !isKeptValue && !takesColumn(key);
+  });
+  const wanted: Record<string, unknown> = {};
+  for (const [key, { isText, value }] of inputs.settings) {
+    if (Object.hasOwn(mapping, key) || Object.hasOwn(asked, key)) continue;
+    const filled = settings.get(key);
+    const runs = params[key] ?? filled;
+    // A cell is a text, so only a text takes the column with its name.
+    if (!requested && (Object.hasOwn(kept, key) || (isText && (runs == null || runs === filled))) && takesColumn(key)) continue;
+    if (runs == null && call.isJavaScript) continue; // the function uses its own default
+    if (runs == null || (runs === filled && runs !== value)) wanted[key] = value;
+  }
+  // An evaluator with settings takes no other name in params.
+  const unknown = settings.size ? [...new Set([...Object.keys(wanted), ...Object.keys(asked)])].filter(key => !settings.has(key)) : [];
+  // The function fails on a value that it does not take.
+  const unused = Object.keys(asked).filter(key => asked[key] != null && inputs.accepted && !inputs.accepted.has(key));
+  // For an empty text, the server fills in the default of the evaluator.
+  const blank = [...inputs.settings.keys()].filter(key =>
+    settings.has(key) && !Object.hasOwn(mapping, key) && isBlank({ ...asked, ...wanted }[key]) && !isBlank(settings.get(key)));
+  if (!missing.length && !Object.keys(wanted).length && !unused.length && !unknown.length && !blank.length) return { mapping, taken };
+
+  const reasons = [
+    missing.length && `needs a ${settings.size ? "column" : "column or a value"} for ${quoted(missing)}`,
+    Object.keys(wanted).length && `needs a value for ${quoted(Object.keys(wanted))}, because the platform does not use the default in this code`,
+    unused.length && `does not take ${quoted(unused)}: leave it out of params`,
+  ].filter(Boolean);
+  const columnName = (id: string) => columns.find(col => col?.id === id)?.name ?? id;
+  const lines: string[] = [];
+  if (missing.length) {
+    const full = [...Object.keys(mapping), ...missing].map(key => [key, columnName(mapping[key] ?? kept[key] ?? "<column>")]);
+    lines.push(`mapping: ${written(Object.fromEntries(full))}`);
+  }
+  const cannotPass = new Set([...unknown, ...unused, ...blank]);
+  if (Object.keys(wanted).some(key => !cannotPass.has(key))) {
+    const values = Object.entries({ ...asked, ...wanted }).filter(([key]) => !cannotPass.has(key));
+    lines.push(`config: { config: { code }, params: ${written(Object.fromEntries(values))} }`);
+  }
+  const names = columns.map(col => col?.name).filter((col): col is string => Boolean(col));
+  throw new EvalRunError([
+    `The code in config for '${name}' ${reasons.join("; it ") || "cannot run with these params"}. Nothing was changed.`,
+    lines.length && `Pass ${lines.join(", ")}.`,
+    unknown.length && `The platform takes only the settings of the evaluator (${quoted(settings.keys())}) in params, not ${quoted(unknown)}: ` +
+      "write the value in the code itself, map it to a column, or make a new version of the evaluator with this code.",
+    blank.length && `The platform uses the default of the evaluator for an empty text in params, so write the value of ${quoted(blank)} in the code itself.`,
+    missing.length && `Columns: ${quoted(names) || "none"}.`,
+  ].filter(Boolean).join(" "));
 }
 
 function mappingOf(config: unknown): Record<string, string> {
@@ -333,47 +455,84 @@ export async function runDatasetEvals(
     const metric = matches[0];
     const current = isRecord(metric?.config) ? metric.config : {};
     const attachedMapping = mappingOf(current);
-    // An attached evaluation keeps what this call does not name: its mapping, version and other settings.
-    const settings = withSettings(current, given);
-    const inputs = await templateInputs(transport, id, metric?.pinned_version_id, template, options, code);
-    let mapping = requested == null ? attachedMapping : resolveColumns(await columns(), requested);
-    if (requested == null) {
-      // The attached mapping belongs to the code before: an input that the new code does not take would make it fail.
-      const isTaken = (key: string) => !code || !inputs || inputs.anyName || inputs.names.includes(key) || inputs.settings.has(key);
-      // The server prefers a column to a value, so a value of this call takes the place of the column.
-      const values = isRecord(given.params) ? given.params : {};
-      mapping = Object.fromEntries(Object.entries(mapping).filter(([key]) => isTaken(key) && !Object.hasOwn(values, key)));
+    if (code && (template.owner === "system" || template.template_type === "composite" || (template.eval_type ?? "code") !== "code")) {
+      throw new EvalRunError(`Eval template '${name}' does not run code from config: only a code evaluator of your own does`);
     }
-    if (inputs) {
+    // An attached evaluation keeps what this call does not name: its mapping, version and other settings.
+    let settings = withSettings(current, given);
+    const language = code?.language || template.code_language;
+    const inputs = code ? codeInputs(code.code, language) : await templateInputs(transport, id, metric?.pinned_version_id, template, options);
+    const asked = isRecord(given.params) ? given.params : {};
+    const defaults = evaluatorSettings(template);
+    // The function fails on every other name. What is stored may belong to earlier code of the evaluator.
+    const accepted = template.owner === "system" ? undefined : inputs?.accepted;
+    const isTaken = (key: string) => !accepted || accepted.has(key);
+    const isUsed = (key: string) => isTaken(key) || Object.hasOwn(asked, key);
+    if (isRecord(settings.params) && !Object.keys(settings.params).every(isUsed)) {
+      // The server fills in the default of a setting of the evaluator again, unless null is sent for it.
+      const values = Object.entries(settings.params).filter(([key]) => isUsed(key) || defaults.has(key));
+      settings = { ...settings, params: Object.fromEntries(values.map(([key, value]) => [key, isUsed(key) ? value : null])) };
+    }
+    // The server prefers a column to a value, so a value of this call takes the place of the column.
+    const kept = Object.fromEntries(Object.entries(attachedMapping).filter(([key]) => isTaken(key) && asked[key] == null));
+    const chosen = requested == null ? undefined : resolveColumns(await columns(), requested);
+    const notAccepted = Object.keys(chosen ?? {}).filter(key => !isTaken(key));
+    if (notAccepted.length) console.warn(notTaken(name, notAccepted));
+    let mapping = chosen ? Object.fromEntries(Object.entries(chosen).filter(([key]) => isTaken(key))) : kept;
+    const needsValues = !getsWholeRow(template.config, { ...current, ...settings });
+    const isCode = inputs !== undefined && !declaredInputs(template) && inputs.names.length + inputs.settings.size > 0;
+    const isListed = (key: string) => !isCode || inputs.names.includes(key) || inputs.settings.has(key) || NOT_INPUTS.has(key);
+    if (code && inputs) {
+      const own = ownCodeMapping(name, {
+        inputs, isJavaScript: String(language).toLowerCase() === "javascript", isWholeRow: !needsValues, columns: await columns(),
+        requested: chosen && mapping, kept, asked, params: { ...(isRecord(current.params) ? current.params : {}), ...asked }, settings: defaults,
+      });
+      mapping = own.mapping;
+      if (own.taken.length) console.warn(ownCodeTakes(name, own.taken));
+      if (needsValues && inputs.readsRow && !Object.hasOwn(mapping, "row_context")) console.warn(ownCodeReadsRow(name));
+    } else if (inputs) {
+      const values = inputsWithValue(template, settings);
       const isMapped = Object.keys(mapping).length > 0;
-      const needsValues = !getsWholeRow(template.config, { ...current, ...settings });
-      if (openInputs(inputs, mapping).length) {
+      const open = openInputs(inputs, mapping, values);
+      if (open.length) {
         // An evaluation that is attached already ran without the declared keys that are only possibly needed.
         const ranBefore = metric !== undefined && declaredInputs(template) !== undefined;
         const mayMiss = ranBefore || inputs.readsRow;
         const needed = inputs.names.filter(key => !inputs.optional.has(key) && (!mayMiss || inputs.required.has(key)));
-        mapping = completeMapping(name, await columns(), inputs, mapping, new Set(needsValues ? needed : []));
-        const missing = inputs.names.filter(key => !Object.hasOwn(mapping, key));
+        mapping = completeMapping(name, await columns(), open, mapping, new Set(needsValues ? needed : []));
+        const missing = inputs.names.filter(key => !Object.hasOwn(mapping, key) && !values.has(key));
         if (needsValues && inputs.readsRow && !isMapped && missing.length) console.warn(rowInputs(name, missing));
       }
-      const doubtful = inputs.names.filter(key => inputs.unsure.has(key) && !Object.hasOwn(mapping, key));
-      if (needsValues && inputs.names.length && (requested != null || (metric && !Object.keys(attachedMapping).length))) {
+      const doubtful = inputs.names.filter(key => inputs.unsure.has(key) && !Object.hasOwn(mapping, key) && !values.has(key));
+      // The code has changed since it was attached when it does not list an input that is mapped.
+      const isOutdated = !inputs.anyName && !Object.keys(kept).every(isListed);
+      if (needsValues && inputs.names.length && (requested != null || isOutdated || (metric && !Object.keys(attachedMapping).length))) {
         if (doubtful.length && (isMapped || !inputs.readsRow)) console.warn(doubtfulInputs(name, doubtful));
       } else if (needsValues && inputs.anyName && !inputs.names.length && !Object.keys(mapping).length && requested == null) {
         console.warn(unknownInputs(name));
       }
-      const open = needsValues ? defaultSettings(inputs, template, mapping, params.config, metric && current) : [];
-      const all = open.length ? await columns() : [];
-      const withColumn = open.filter(key => columnIds(all, key).length === 1);
+      const byDefault = needsValues ? defaultSettings(inputs, template, mapping, params.config, metric && current) : [];
+      const all = byDefault.length ? await columns() : [];
+      const withColumn = byDefault.filter(key => columnIds(all, key).length === 1);
       if (withColumn.length) {
-        const taken = withColumn.filter(key => !isMapped && inputs.settings.get(key));
+        const taken = withColumn.filter(key => !isMapped && inputs.settings.get(key)?.isText);
         console.warn(settingsWithSource(name, taken, withColumn.filter(key => !taken.includes(key)), "dataset column"));
         mapping = { ...mapping, ...Object.fromEntries(taken.map(key => [key, columnIds(all, key)[0]])) };
       }
     }
+    if (chosen && inputs) {
+      const others = Object.keys(mapping).filter(key => !isListed(key));
+      // Code that uses **kwargs may read another name, so that is only doubtful while an input is left out.
+      if (others.length && (!inputs.anyName || inputs.names.some(key => !Object.hasOwn(mapping, key)))) console.warn(notListed(name, others));
+    }
     // Own code can be equal to the stored copy while the evaluator has a newer one, so it is always sent.
     const edited = metric !== undefined &&
       (code !== undefined || !sameMapping(attachedMapping, mapping) || JSON.stringify({ ...settings, mapping: 0 }) !== JSON.stringify({ ...current, mapping: 0 }));
+    const unused = [...defaults].filter(([key, value]) => value != null && !isTaken(key)).map(([key]) => [key, null]);
+    if (unused.length && (edited || !metric)) {
+      // The server fills in the defaults of these, and the function fails on them.
+      settings = { ...settings, params: { ...Object.fromEntries(unused), ...(isRecord(settings.params) ? settings.params : {}) } };
+    }
     // The version the evaluation is bound to, or null when it follows the evaluator: so does one whose version is deleted.
     const pin = metric?.pinned_version_id;
     const isKept = edited && pin && String((await runningVersion(transport, id, pin, template, options))?.id) === String(pin);
@@ -416,12 +575,20 @@ export async function runDatasetEvals(
   for (;;) {
     const metrics = new Map((await attached()).map(m => [m.id, m]));
     let pending = false;
+    const stopped: Metric[] = [];
     for (const check of checks) {
       const metric = metrics.get(check.metric.id);
       if (!metric || metric.template_id !== check.id) return result("failed");
-      if (["NotStarted", "Queued", "Running", "Processing"].includes(metric.status)) pending = true;
-      else if (metric.status !== "Completed") return result("failed");
+      if (RUNNING.has(metric.status)) pending = true;
+      else if (metric.status !== "Completed") stopped.push(metric);
       check.metric = metric;
+    }
+    if (stopped.length) {
+      // After a failed run, the list says "Failed" until the next run has ended. The table has the state of that run.
+      const table = (await datasets.get(datasetId, { column_config_only: true }, options)).column_config ?? [];
+      const states = stopped.map(metric => table.find(col => col?.id && col.id === metric.column_id)?.status ?? "");
+      if (!states.every(state => RUNNING.has(state) || state === "Completed")) return result("failed");
+      pending = true;
     }
     if (!pending) break;
     const remaining = deadline - Date.now();

@@ -13,6 +13,7 @@ const TRACE = "0af76519-16cd-43dd-8448-eb211c80319c";
 
 const BOTH = "def evaluate(output=None, expected=None, **kwargs):\n    return output == expected\n";
 const POSITIONAL = "def evaluate(output, expected):\n    return output == expected\n";
+const SETTINGS = "def evaluate(output, expected, limit=3, strict=False):\n    return output == expected\n";
 const OPTIONAL = "def evaluate(output, expected=None, max_words=100):\n    return bool(output)\n";
 const ANY_NAME = "def evaluate(**kwargs):\n    return bool(kwargs)\n";
 const WHOLE_ROW = { run_config: { data_injection: { full_row: true } } };
@@ -37,15 +38,26 @@ interface Setup {
   others?: Json[];
   /** The server refuses to change an evaluation. */
   refuses?: boolean;
+  /** The states of a run, in the list of evaluations and in the table, at each look. */
+  states?: { list: string[]; table: string[] };
 }
 
 /** A dataset with the columns `output` and `answer` (or others) and one evaluator, `quality`. */
-function server(code: string | null, { columns = ["output", "answer"], language = "python", attached, pin, template, versions = [], others = [], refuses }: Setup = {}) {
-  const metrics: Json[] = attached ? [{ id: "metric", name: "quality", template_id: "template", config: attached, pinned_version_id: pin ?? null }] : [];
+function server(code: string | null, { columns = ["output", "answer"], language = "python", attached, pin, template, versions = [], others = [], refuses, states }: Setup = {}) {
+  const metrics: Json[] = attached ? [{ id: "metric", name: "quality", template_id: "template", config: attached, pinned_version_id: pin ?? null, column_id: "score" }] : [];
   metrics.push(...others);
   const changes: Array<[string, Json]> = [];
+  const looks = { list: 0, table: 0 };
+  const isStarted = () => changes.some(([step]) => step === "start_evals_process");
   const detail = { id: "template", required_keys: [], config: { required_keys: [] }, code, code_language: language, version_count: 1, ...template };
-  const answer = (path: string, body: Json): unknown => {
+  const answer = (path: string, body: Json, isScored: boolean): unknown => {
+    if (states && isStarted()) {
+      if (path.endsWith("/get_evals_list/")) return { evals: [{ ...metrics[0], status: states.list[looks.list++] }] };
+      if (isScored) {
+        return { metadata: { is_exact: true, total_rows: 1, has_more: false }, table: [{ row_id: "row", score: { status: "pass", cell_value: "0.6" } }] };
+      }
+      if (path.endsWith("/get-dataset-table/")) return { column_config: [{ id: "score", name: "quality", status: states.table[looks.table++] }] };
+    }
     if (path.endsWith("/get_evals_list/")) return { evals: metrics };
     if (path.endsWith("/eval-templates/list/")) return { items: [{ name: "quality", id: "template", owner: "user" }] };
     if (path.endsWith("/detail/")) return detail;
@@ -59,18 +71,18 @@ function server(code: string | null, { columns = ["output", "answer"], language 
     apiKey: "k", secretKey: "s", baseUrl: "https://backend.test", maxRetries: 0,
     fetch: async (url, init) => refuses && url.includes("/edit_and_run_user_eval/")
       ? new Response(JSON.stringify({ status: false, message: "Unknown function params: nope" }), { status: 400 })
-      : new Response(JSON.stringify({ status: true, result: answer(new URL(url).pathname, init.body ? JSON.parse(String(init.body)) : {}) }), {
+      : new Response(JSON.stringify({ status: true, result: answer(new URL(url).pathname, init.body ? JSON.parse(String(init.body)) : {}, url.includes("exact_snapshot")) }), {
         headers: { "content-type": "application/json" },
       }),
   });
   /** Starts the evaluator and returns the config that reached the server, or undefined when none was sent. */
-  const run = async (params: Json = {}): Promise<unknown> => {
+  const run = async (params: Json = {}, wantsResult = false): Promise<unknown> => {
     changes.length = 0;
-    await client.evals.run({ dataset: DATASET, evalTemplates: "quality", wait: false, ...params });
+    const result = await client.evals.run({ dataset: DATASET, evalTemplates: "quality", wait: false, ...params });
     expect(changes[changes.length - 1][0]).toBe("start_evals_process");
-    return changes.find(([step]) => step !== "start_evals_process")?.[1].config;
+    return wantsResult ? result : changes.find(([step]) => step !== "start_evals_process")?.[1].config;
   };
-  return { run, changes };
+  return { run, changes, looks };
 }
 
 describe("evals.run", () => {
@@ -141,14 +153,14 @@ describe("evals.run", () => {
     };
     const mapping = { output: "output", expected: "answer" };
     const sent = { output: "output-id", expected: "answer-id" };
-    expect(await server(POSITIONAL, { attached }).run({ mapping })).toEqual({ ...attached, mapping: sent });
+    expect(await server(SETTINGS, { attached }).run({ mapping })).toEqual({ ...attached, mapping: sent });
     // Settings of the call are added to them, also when the mapping is the same.
     const config = { run_config: { pass_threshold: 0.5 }, params: { strict: true } };
     const changed = { ...attached, run_config: { pass_threshold: 0.5, agent_mode: "quick" }, params: { limit: 7, strict: true } };
-    expect(await server(POSITIONAL, { attached }).run({ mapping, config })).toEqual({ ...changed, mapping: sent });
+    expect(await server(SETTINGS, { attached }).run({ mapping, config })).toEqual({ ...changed, mapping: sent });
     const same = { ...attached, mapping: sent };
-    expect(await server(POSITIONAL, { attached: same }).run({ mapping, config })).toEqual({ ...changed, mapping: sent });
-    expect(await server(POSITIONAL, { attached: same }).run({ mapping, config: { run_config: { pass_threshold: 0.9 } } })).toBeUndefined();
+    expect(await server(SETTINGS, { attached: same }).run({ mapping, config })).toEqual({ ...changed, mapping: sent });
+    expect(await server(SETTINGS, { attached: same }).run({ mapping, config: { run_config: { pass_threshold: 0.9 } } })).toBeUndefined();
     expect(warnings()).toEqual([]);
   });
 
@@ -202,11 +214,11 @@ describe("evals.run", () => {
 
     test("a threshold alone counts, and all the rest stays", async () => {
       const versions = [
-        { id: "v2", version_number: 2, is_default: true, config_snapshot: { code: POSITIONAL } },
-        { id: "v1", version_number: 1, is_default: false, config_snapshot: { code: POSITIONAL } },
+        { id: "v2", version_number: 2, is_default: true, config_snapshot: { code: SETTINGS } },
+        { id: "v1", version_number: 1, is_default: false, config_snapshot: { code: SETTINGS } },
       ];
       for (const pin of [undefined, "v1"]) {
-        const { run, changes } = server(POSITIONAL, { attached, pin, versions, template: { version_count: 2 } });
+        const { run, changes } = server(SETTINGS, { attached, pin, versions, template: { version_count: 2 } });
         expect(await run({ config: strict })).toEqual({ ...attached, run_config: { pass_threshold: 0.9, agent_mode: "quick" } });
         expect(changes[0][0]).toBe("edit_and_run_user_eval");
         expect(changes[0][1]).toHaveProperty("pinned_version_id", pin ?? null);
@@ -214,7 +226,7 @@ describe("evals.run", () => {
     });
 
     test("a threshold outside of run_config is not hidden by an older one in it", async () => {
-      const sent = await server(POSITIONAL, { attached }).run({ config: { pass_threshold: 0.9 } });
+      const sent = await server(SETTINGS, { attached }).run({ config: { pass_threshold: 0.9 } });
       expect(sent).toEqual({ ...attached, pass_threshold: 0.9, run_config: { pass_threshold: 0.9, agent_mode: "quick" } });
     });
 
@@ -226,13 +238,13 @@ describe("evals.run", () => {
 
     test("one that is equal to the stored settings changes nothing", async () => {
       for (const config of [{}, { run_config: { pass_threshold: 0.4 } }, { params: { limit: 7 }, config: judgePrompt }, attached]) {
-        expect(await server(POSITIONAL, { attached }).run({ config })).toBeUndefined();
+        expect(await server(SETTINGS, { attached }).run({ config })).toBeUndefined();
       }
     });
 
     test("two evaluations in one call take it, and each keeps its own settings", async () => {
       const second = { id: "second", name: "other", template_id: "template", pinned_version_id: null, config: { mapping, run_config: { pass_threshold: 0.8, check_internet: true } } };
-      const { run, changes } = server(POSITIONAL, { attached, others: [second] });
+      const { run, changes } = server(SETTINGS, { attached, others: [second] });
       await run({ evalTemplates: ["quality", "other"], config: strict });
       expect(changes.map(([step]) => step)).toEqual(["edit_and_run_user_eval", "edit_and_run_user_eval", "start_evals_process"]);
       expect(changes[0][1].config).toEqual({ ...attached, run_config: { pass_threshold: 0.9, agent_mode: "quick" } });
@@ -247,6 +259,22 @@ describe("evals.run", () => {
       const config = { params: { word: "b" } };
       const stored = { mapping: { output: "output-id", word: "answer-id" }, params: { word: "a" } };
       expect(await server(code, { attached: stored }).run({ config })).toEqual({ mapping: { output: "output-id" }, ...config });
+    });
+
+    test.each([
+      ["python", POSITIONAL],
+      ["javascript", "function evaluate({ output, expected }) { return output === expected; }"],
+    ])("a value for an input that has no default takes the place of a column, and stays: %s", async (language, code) => {
+      const config = { params: { expected: "1" } };
+      const sent = { ...config, mapping: { output: "output-id" } };
+      // Attached with the column of its name or another one, attached without a mapping, and not attached.
+      for (const old of [{ mapping: { output: "output-id", expected: "expected-id" } }, { mapping }, { mapping: {} }, undefined]) {
+        for (const columns of [["output", "expected", "answer"], ["output", "answer"]]) {
+          expect(await server(code, { language, columns, attached: old }).run({ config })).toEqual(sent);
+          expect(await server(code, { language, columns, attached: sent }).run()).toBeUndefined();
+        }
+      }
+      expect(warnings()).toEqual([]);
     });
 
     test.each([
@@ -296,9 +324,246 @@ describe("evals.run", () => {
     test("takes only its own inputs from the mapping that is attached", async () => {
       const attached = { mapping: { output: "output-id", expected: "old-id" } };
       expect(await server(POSITIONAL, { attached }).run({ config })).toEqual({ ...config, mapping });
-      const any = { config: { code: "def evaluate(**kwargs):\n    return float(len(kwargs) > 1)\n" } };
-      expect(await server(POSITIONAL, { attached }).run({ config: any })).toEqual({ ...any, ...attached });
+      expect(warnings()).toEqual([expect.stringContaining("'quality' takes the columns with the names of its inputs: 'answer'.")]);
     });
+
+    const COLUMNS = ["output", "expected", "gold"];
+    const ATTACHED = { mapping: { output: "output-id", expected: "expected-id" } };
+    const evaluator = (settings: Json) => ({
+      config: { function_params_schema: Object.fromEntries(Object.entries(settings).map(([key, value]) => [key, { default: value }])) },
+    });
+    const js = (parameters: string) => `function evaluate({ ${parameters} }) { return 0.6; }`;
+    const py = (parameters: string) => `def evaluate(${parameters}):\n    return 0.6\n`;
+
+    test.each([
+      ["javascript", js("output, gold")],
+      ["javascript", js("output, gold = null")],
+      ["python", py("output, gold")],
+      ["python", py("output, gold=None")],
+      ["python", py("output, gold: Optional[str] = None")],
+      ["python", py('output, gold: str = ""')],
+    ])("takes the column with the name of a new input, with a warning: %s %s", async (language, code) => {
+      const params = { config: { config: { code } } };
+      for (const attached of [undefined, ATTACHED]) {
+        const { run } = server(POSITIONAL, { language, columns: COLUMNS, attached });
+        expect(await run(params)).toEqual({ ...params.config, mapping: { output: "output-id", gold: "gold-id" } });
+      }
+      expect(warnings()).toEqual([expect.stringContaining("names of its inputs: 'output', 'gold'."), expect.stringContaining("names of its inputs: 'gold'.")]);
+      // Without such a column, the call says what to write, and that runs.
+      for (const attached of [undefined, ATTACHED]) {
+        const { run, changes } = server(POSITIONAL, { language, attached });
+        const error: any = await run(params).catch((e) => e);
+        expect(error).toBeInstanceOf(EvalRunError);
+        expect(error.message).toContain(code.includes('""')
+          ? 'needs a value for \'gold\', because the platform does not use the default in this code. Nothing was changed. Pass config: { config: { code }, params: { gold: "" } }.'
+          : 'needs a column or a value for \'gold\'. Nothing was changed. Pass mapping: { output: "output", gold: "<column>" }. Columns: \'output\', \'answer\'.');
+        expect(changes).toEqual([]);
+        expect(await run({ ...params, mapping: { output: "output", gold: "answer" } })).toMatchObject({ mapping: { output: "output-id", gold: "answer-id" } });
+        expect(await run({ config: { ...params.config, params: { gold: "Paris" } } })).toMatchObject({ mapping: { output: "output-id" }, params: { gold: "Paris" } });
+      }
+    });
+
+    test("an input that has no default does not run on null", async () => {
+      const call = (parameters: string) => server(POSITIONAL).run({ config: { config: { code: py(parameters) }, params: { gold: null } } });
+      await expect(call("output, gold")).rejects.toThrow("needs a column or a value for 'gold'");
+      expect(await call("output, gold=None")).toMatchObject({ mapping: { output: "output-id" }, params: { gold: null } });
+    });
+
+    test.each([
+      // [the settings of the evaluator, the parameters of the code, what the call says, params that make it run]
+      [{}, "output, strict: bool = True", "needs a value for 'strict', because", { strict: true }],
+      [{}, "output, factor: float = 1_0.5, word = 'it\\'s'", "needs a value for 'factor', 'word', because", { factor: 10.5, word: "it's" }],
+      [{ limit: 5 }, "output, limit=10", "needs a value for 'limit', because", { limit: 10 }],
+    ])("a setting is not guessed: evaluator %j, code (%s)", async (settings, parameters, message, params) => {
+      const code = py(parameters);
+      for (const attached of [undefined, { ...ATTACHED, params: settings }]) {
+        const { run, changes } = server(POSITIONAL, { attached, template: evaluator(settings) });
+        const error: any = await run({ config: { config: { code } } }).catch((e) => e);
+        expect(error).toBeInstanceOf(EvalRunError);
+        expect(error.message).toContain(`The code in config for 'quality' ${message}`);
+        const entries = Object.entries(params).map(([key, value]) => `${key}: ${JSON.stringify(value)}`);
+        expect(error.message).toContain(`Nothing was changed. Pass config: { config: { code }, params: { ${entries.join(", ")} } }.`);
+        expect(changes).toEqual([]);
+        const sent = { config: { code }, params, mapping: { output: "output-id" } };
+        expect(await run({ config: { config: { code }, params } })).toEqual(sent);
+        // The evaluation has these values from now on.
+        expect(await server(POSITIONAL, { attached: sent, template: evaluator(settings) }).run({ config: { config: { code } } })).toEqual(sent);
+      }
+    });
+
+    test("a setting of the evaluator that the code does not take is sent as null, so that the platform leaves it out", async () => {
+      const template = evaluator({ limit: 5, word: "a" });
+      const config = { config: { code: py("output, word='a'") } };
+      const sent = { ...config, mapping: { output: "output-id" }, params: { limit: null } };
+      expect(await server(POSITIONAL, { template }).run({ config })).toEqual(sent);
+      const attached = { ...ATTACHED, params: { limit: 5, word: "a" } };
+      expect(await server(POSITIONAL, { template, attached }).run({ config })).toEqual({ ...sent, params: { limit: null, word: "a" } });
+      // Later calls keep it, also without the code. A value for it in the call is a mistake.
+      const versions = [{ id: "v2", version_number: 2, config_snapshot: { code: py("output, word='a'") } }];
+      const later = server(POSITIONAL, { template, attached: sent, pin: "v2", versions });
+      expect(await later.run()).toBeUndefined();
+      expect(await later.run({ config: { run_config: { pass_threshold: 0.9 } } })).toMatchObject({ params: { limit: null } });
+      const { run, changes } = server(POSITIONAL, { template });
+      await expect(run({ config: { ...config, params: { limit: 7 } } })).rejects.toThrow("does not take 'limit': leave it out of params. Nothing was changed.");
+      expect(changes).toEqual([]);
+    });
+
+    test("a value in params counts next to a mapping that leaves the input out", async () => {
+      const params = { gold: "Paris" };
+      const mapping = { output: "output" };
+      const config = { config: { code: py("output, gold") }, params };
+      expect(await server(POSITIONAL).run({ config, mapping })).toEqual({ ...config, mapping: { output: "output-id" } });
+      expect(await server(py("output, gold")).run({ config: { params }, mapping })).toEqual({ params, mapping: { output: "output-id" } });
+      expect(warnings()).toEqual([]);
+    });
+
+    test("a setting that is the same in both, or that the evaluation has changed, runs", async () => {
+      const config = { config: { code: py("output, limit=5, word='a'") } };
+      const template = evaluator({ limit: 5, word: "a" });
+      expect(await server(POSITIONAL, { template }).run({ config })).toEqual({ ...config, mapping: { output: "output-id" } });
+      const params = { limit: 7, word: "a" };
+      expect(await server(POSITIONAL, { template, attached: { ...ATTACHED, params } }).run({ config })).toEqual({ ...config, params, mapping: { output: "output-id" } });
+    });
+
+    test("JavaScript has its own defaults, except for a setting that the evaluator has too", async () => {
+      const template = evaluator({ limit: 5 });
+      const call = (parameters: string) => server(js("output"), { language: "javascript", template }).run({ config: { config: { code: js(parameters) } } });
+      expect(await call("output, strict = true, tags = []")).toMatchObject({ mapping: { output: "output-id" } });
+      await expect(call("output, limit = 10")).rejects.toThrow("needs a value for 'limit', because");
+    });
+
+    test("names that the platform would refuse in params are refused before", async () => {
+      const code = py("output, limit=5, strict=True");
+      const { run, changes } = server(POSITIONAL, { template: evaluator({ limit: 5 }) });
+      for (const params of [undefined, { strict: true }]) {
+        await expect(run({ config: { config: { code }, params } })).rejects.toThrow(
+          "Nothing was changed. The platform takes only the settings of the evaluator ('limit') in params, not 'strict': " +
+            "write the value in the code itself, map it to a column, or make a new version of the evaluator with this code.");
+      }
+      expect(changes).toEqual([]);
+      expect(await run({ config: { config: { code } }, mapping: { output: "output", strict: "answer" } })).toMatchObject({ mapping: { output: "output-id", strict: "answer-id" } });
+    });
+
+    test("an empty text is not sent in place of a default that the platform would fill in", async () => {
+      const code = py("output, word=''");
+      const { run, changes } = server(POSITIONAL, { template: evaluator({ word: "a" }) });
+      for (const params of [undefined, { word: "" }]) {
+        const error: any = await run({ config: { config: { code }, params } }).catch((e) => e);
+        expect(error.message).toContain("for an empty text in params, so write the value of 'word' in the code itself.");
+        expect(error.message).not.toContain("Pass config");
+      }
+      expect(changes).toEqual([]);
+      const same = server(POSITIONAL, { template: evaluator({ word: "" }) });
+      expect(await same.run({ config: { config: { code } } })).toEqual({ config: { code }, mapping: { output: "output-id" } });
+    });
+
+    test.each([
+      ["def evaluate(**kwargs):\n    return float(len(kwargs) > 1)\n", "python"],
+      ["def evaluate(output=None, **kwargs):\n    return kwargs['gold']\n", "python"],
+      ["def evaluate(output:\n", "python"],
+      ["function evaluate({ output, ...rest }) { return rest.gold; }", "javascript"],
+      ["const evaluate = ({ output }) => 1;", "javascript"],
+    ])("needs a mapping when it does not tell its inputs: %j", async (code, language) => {
+      const config = { config: { code } };
+      const { run, changes } = server(POSITIONAL, { language, attached: ATTACHED });
+      await expect(run({ config })).rejects.toThrow("does not tell all its inputs. Nothing was changed. Pass mapping with each input, or mapping: {}");
+      expect(changes).toEqual([]);
+      expect(await run({ config, mapping: { output: "output", gold: "answer" } })).toEqual({ ...config, mapping: { output: "output-id", gold: "answer-id" } });
+    });
+
+    test("a mapping of the call is completed too, but not against the one that is attached", async () => {
+      const config = { config: { code: py("output, expected=None") } };
+      const call = { config, mapping: { output: "output" } };
+      const run = (expected: string) => server(POSITIONAL, { columns: COLUMNS, attached: { mapping: { output: "output-id", expected } } }).run(call);
+      expect(await run("expected-id")).toEqual({ ...config, ...ATTACHED });
+      await expect(run("gold-id")).rejects.toThrow('Pass mapping: { output: "output", expected: "gold" }.');
+    });
+
+    test.each([
+      [{ owner: "system" }], [{ template_type: "composite" }], [{ eval_type: "llm" }],
+    ])("is refused for an evaluator that would not run it: %j", async (template) => {
+      const { run, changes } = server(POSITIONAL, { template });
+      await expect(run({ config })).rejects.toThrow("'quality' does not run code from config: only a code evaluator of your own does");
+      expect(changes).toEqual([]);
+    });
+
+    test("in another language than the evaluator is read in its own", async () => {
+      const config = { config: { code: js("answer"), language: "javascript" } };
+      expect(await server(POSITIONAL).run({ config })).toEqual({ ...config, mapping });
+    });
+
+    test("must be a string", async () => {
+      await expect(server(POSITIONAL).run({ config: { config: { code: ["def"] } } })).rejects.toThrow("config.config.code must be the code as a string");
+    });
+  });
+
+  describe("an evaluator that has changed since it was attached", () => {
+    const attached = { mapping: { output: "output-id", expected: "answer-id" }, params: { limit: 5, factor: 1 }, run_config: { pass_threshold: 0.4 } };
+    const code = "def evaluate(output, factor=1):\n    return 0.5 * factor\n";
+    const template = { config: { function_params_schema: { factor: { default: 1 } } } };
+    const sent = { ...attached, mapping: { output: "output-id" }, params: { factor: 1 } };
+
+    test("gets only what its code takes now", async () => {
+      expect(await server(code, { attached, template }).run()).toEqual(sent);
+      expect(await server(code, { attached, template }).run({ mapping: { output: "answer" } })).toEqual({ ...sent, mapping: { output: "answer-id" } });
+      const run_config = { pass_threshold: 0.9 };
+      expect(await server(code, { attached, template }).run({ config: { run_config } })).toEqual({ ...sent, run_config });
+      expect(await server(code, { attached: sent, template }).run()).toBeUndefined();
+      expect(warnings()).toEqual([]);
+    });
+
+    test("a new input of JavaScript code that has no value gives a warning", async () => {
+      const mapping = { output: "output-id", expected: "expected-id" };
+      const run = (parameters: string) =>
+        server(`function evaluate({ ${parameters} }) { return 1; }`, { language: "javascript", attached: { mapping } }).run();
+      expect(await run("output, expected")).toBeUndefined();
+      expect(await run("output, expected, gold")).toBeUndefined();
+      expect(warnings()).toEqual([]);
+      expect(await run("output, gold")).toBeUndefined();
+      expect(warnings()).toEqual([expect.stringContaining("runs without a value for 'gold'. Add it to mapping")]);
+    });
+
+    test("keeps all of it when the code takes every name", async () => {
+      expect(await server("def evaluate(output, **kwargs):\n    return bool(kwargs)\n", { attached }).run()).toBeUndefined();
+    });
+
+    test("an evaluation of an older version does not get the settings that are new", async () => {
+      const versions = [
+        { id: "v2", version_number: 2, is_default: true, config_snapshot: { code } },
+        { id: "v1", version_number: 1, is_default: false, config_snapshot: { code: "def evaluate(output):\n    return 0.5\n" } },
+      ];
+      const old = { mapping: { output: "output-id" }, run_config: { pass_threshold: 0.4 } };
+      const { run } = server(code, { attached: old, pin: "v1", versions, template: { ...template, version_count: 2 } });
+      expect(await run()).toBeUndefined();
+      expect(await run({ config: { run_config: { pass_threshold: 0.9 } } })).toEqual({ ...old, run_config: { pass_threshold: 0.9 }, params: { factor: null } });
+    });
+  });
+
+  test("a name in the mapping that the code does not take or list gives a warning", async () => {
+    const mapping = { output: "output", expectd: "answer" };
+    expect(await server("def evaluate(output, expected=None):\n    return 1\n").run({ mapping })).toEqual({ mapping: { output: "output-id" } });
+    expect(await server(BOTH).run({ mapping })).toEqual({ mapping: { output: "output-id", expectd: "answer-id" } });
+    expect(warnings()).toEqual([
+      expect.stringContaining("'quality' does not take 'expectd', so it is left out of the mapping."),
+      expect.stringContaining("The mapping names 'expectd', which the code of eval template 'quality' does not list."),
+    ]);
+    // Code that reads **kwargs may take it, when all that it lists has a column.
+    await server("def evaluate(output=None, **kwargs):\n    return kwargs['expectd']\n").run({ mapping });
+    expect(warnings()).toHaveLength(2);
+  });
+
+  test.each([
+    // [what the list of evaluations says at each look, what the table says, the result]
+    ["a run after a failed one ends well", ["Failed", "Failed", "Completed"], ["NotStarted", "Running"], "completed"],
+    ["a run after a failed one fails too", ["Failed", "Failed"], ["Running", "Failed"], "failed"],
+    ["the list is a moment behind", ["Failed", "Completed"], ["Completed"], "completed"],
+    ["the first run fails", ["Running", "Failed"], ["Failed"], "failed"],
+    ["a server without the state in the table", ["Failed"], [], "failed"],
+  ])("%s", async (_what, list, table, status) => {
+    const { run, looks } = server(POSITIONAL, { attached: { mapping: { output: "output-id", expected: "answer-id" } }, states: { list, table } });
+    const result = await run({ wait: true, pollIntervalMs: 1, timeoutMs: 1000 }, true);
+    expect(result).toMatchObject({ status, rows: status === "completed" ? [{ scores: { quality: 0.6 } }] : [] });
+    expect(looks).toEqual({ list: list.length, table: table.length || 1 });
   });
 
   describe("a parameter with a text, number or boolean default", () => {

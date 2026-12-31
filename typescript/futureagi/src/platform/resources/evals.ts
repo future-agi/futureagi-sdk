@@ -20,7 +20,7 @@ import type * as models from "../models";
 import type { RequestOptions } from "../transport";
 import { EvalsResource, ProjectsResource, TracesResource } from "./base";
 import {
-  declaredInputs, defaultSettings, doubtfulInputs, getsWholeRow, quoted, settingsWithSource, unknownInputs,
+  declaredInputs, defaultSettings, doubtfulInputs, getsWholeRow, inputsWithValue, quoted, settingsWithSource, unknownInputs,
 } from "../eval-inputs";
 import { EvalRunError, type EvalRunParams, type EvalRunResult, runDatasetEvals, templateInputs } from "./dataset-evals";
 
@@ -495,17 +495,18 @@ export class Evals extends EvalsResource {
       if (!inputs) return mapping ?? {};
       if (!mapping && declaredInputs(template)) return defaultMapping(name, [...inputs.names]);
       const isInSpan = (key: string) => OUTPUT_KEYS.has(key) || INPUT_KEYS.has(key);
-      let complete = mapping ?? defaultMapping(name, inputs.names.filter(isInSpan));
+      const given = inputsWithValue(template, config);
+      let complete = mapping ?? defaultMapping(name, inputs.names.filter((key) => isInSpan(key) && !given.has(key)));
       if (getsWholeRow(template.config, config)) return complete;
 
       const settings = defaultSettings(inputs, template, complete, config).filter(isInSpan);
       if (settings.length > 0) {
-        const taken = settings.filter((key) => !mapping && inputs.settings.get(key));
+        const taken = settings.filter((key) => !mapping && inputs.settings.get(key)?.isText);
         console.warn(settingsWithSource(name, taken, settings.filter((key) => !taken.includes(key)), "span field"));
         complete = { ...complete, ...defaultMapping(name, taken) };
       }
 
-      const missing = inputs.names.filter((key) => !Object.hasOwn(complete, key) && !inputs.optional.has(key));
+      const missing = inputs.names.filter((key) => !Object.hasOwn(complete, key) && !inputs.optional.has(key) && !given.has(key));
       const certain = missing.filter((key) => inputs.required.has(key));
       if (certain.length > 0) {
         throw new ScoreTracesError(
