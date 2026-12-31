@@ -40,7 +40,8 @@ logger = logging.getLogger(__name__)
 # nothing happened either: the server may answer it after work (and billing) started, and
 # most endpoints ignore Idempotency-Key. So a 429 is retried for the same methods, plus a
 # POST or PATCH whose Idempotency-Key the generated code set for an operation the server
-# dedupes (see _mark_replay_safe); a caller's own key does not count.
+# dedupes (see _mark_replay_safe); a caller's own key does not count. A POST that only
+# reads (Operation.reads_only) counts as a read here.
 RETRY_RATE_LIMITED = {429}
 RETRY_IDEMPOTENT = {408, 500, 502, 503, 504}
 IDEMPOTENT_METHODS = {"GET", "HEAD", "OPTIONS", "PUT", "DELETE"}
@@ -75,8 +76,8 @@ NOT_GIVEN = NotGiven()
 
 
 def _can_retry(op: "Operation", status: int | None, attempt: int, max_retries: int, replay_safe: bool = False) -> bool:
-    """`replay_safe` (a generated, server-deduped Idempotency-Key is on the request, or the request is now a GET
-    after a redirect) widens the 429 case only."""
+    """`replay_safe` (a generated, server-deduped Idempotency-Key is on the request, the POST only reads, or the
+    request is now a GET after a redirect) widens the 429 case only."""
     if attempt >= max_retries:
         return False
     if status is None:  # transport error: the request may have reached the server
@@ -122,6 +123,8 @@ class Operation:
     # True: NaN, Infinity and -Infinity (which Python's json reads but JSON does not allow)
     # make the body a non-JSON response, as JavaScript's JSON.parse does.
     strict_json: bool = False
+    # A POST that only reads (`sdk.reads_only` in the catalog): a 429 is retried, as for a GET.
+    reads_only: bool = False
 
 
 def _header_token(value: str, name: str) -> str:
@@ -576,25 +579,23 @@ def _never_sendable(config: Config, exc: httpx.TransportError, request: httpx.Re
     return unusable_header_text(exc, request.headers)
 
 
+# A wait of up to a minute is kept as the server asks for it. For a longer one the call is tried again after 30 seconds:
+# a job that went through a short maintenance with futureagi 0.9.0 must not end at the first answer.
+_LONGEST_WAIT_SECONDS = 60.0
 _MAX_RETRY_AFTER_SECONDS = 30.0
 
 
 def _parse_retry_after(response: httpx.Response | None) -> float | None:
-    """The wait the server asks for. A date later than the longest wait is left out: the normal backoff applies."""
+    """The wait the server asks for. A date more than 30 seconds ahead is left out: the normal backoff applies."""
     if response is None:
         return None
     return retry_after_seconds(response.headers.get("retry-after"), latest=_MAX_RETRY_AFTER_SECONDS)
 
 
-def _retry_after_exceeds_budget(response: httpx.Response | None) -> bool:
-    parsed = _parse_retry_after(response)
-    return parsed is not None and parsed > _MAX_RETRY_AFTER_SECONDS
-
-
 def _backoff(attempt: int, response: httpx.Response | None) -> float:
     parsed = _parse_retry_after(response)
     if parsed is not None:
-        return min(parsed, _MAX_RETRY_AFTER_SECONDS)
+        return parsed if parsed <= _LONGEST_WAIT_SECONDS else _MAX_RETRY_AFTER_SECONDS
     return min(0.5 * 2**attempt, 8.0) * (0.75 + random.random() / 2)
 
 
@@ -620,7 +621,7 @@ class SyncTransport:
         url, method = self.config.base_url + _url(op, path), op.method
         payload = _payload(op, body, files)
         headers, timeout, retries = self.config.headers(options), self.config.timeout_for(options), self.config.retries_for(options)
-        replay_safe = _replay_safe(options, headers)  # judged on the headers every attempt sends
+        replay_safe = op.reads_only or _replay_safe(options, headers)  # judged on the headers every attempt sends
         attempt = redirects = 0
         while True:
             self.config.validate_http_client(self._http)
@@ -661,7 +662,6 @@ class SyncTransport:
             if (
                 _can_retry(op, response.status_code, attempt, retries, replay_safe or method in IDEMPOTENT_METHODS)
                 and not _reports_completed_batch(response)
-                and not _retry_after_exceeds_budget(response)
             ):
                 time.sleep(_backoff(attempt, response))
                 attempt += 1
@@ -705,7 +705,7 @@ class AsyncTransport:
         url, method = self.config.base_url + _url(op, path), op.method
         payload = _payload(op, body, files)
         headers, timeout, retries = self.config.headers(options), self.config.timeout_for(options), self.config.retries_for(options)
-        replay_safe = _replay_safe(options, headers)  # judged on the headers every attempt sends
+        replay_safe = op.reads_only or _replay_safe(options, headers)  # judged on the headers every attempt sends
         attempt = redirects = 0
         while True:
             self.config.validate_http_client(self._http)
@@ -746,7 +746,6 @@ class AsyncTransport:
             if (
                 _can_retry(op, response.status_code, attempt, retries, replay_safe or method in IDEMPOTENT_METHODS)
                 and not _reports_completed_batch(response)
-                and not _retry_after_exceeds_budget(response)
             ):
                 await asyncio.sleep(_backoff(attempt, response))
                 attempt += 1

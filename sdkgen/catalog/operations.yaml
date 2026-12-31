@@ -337,7 +337,7 @@ operations:
   description: List evaluation templates using the supplied filters.
   operation: {method: POST, path: /model-hub/eval-templates/list/}
   surfaces:
-    sdk: {}
+    sdk: {reads_only: true}
     mcp:
       name: list_eval_templates
       group: evaluations
@@ -1051,7 +1051,7 @@ operations:
     a widget.
   operation: {method: POST, path: /tracer/dashboard/query/}
   surfaces:
-    sdk: {}
+    sdk: {reads_only: true}
     mcp: {name: query_dashboard_metrics, group: dashboards, access: read}
 
 - id: dashboards.metrics.list
@@ -2430,7 +2430,8 @@ operations:
   description: Start or reuse a personal read-only SQL job in a project. Supply SQL and a time window of at most 31 days; reuse defaults to true. The 202 response is a job snapshot, not a page of rows. Poll sql.get_result using its id.
   operation: {method: POST, path: /tracer/sql-query/run/, response_status: 202}
   surfaces:
-    sdk: {declared_response_fields: true, declared_optional_nullability: true}
+    # The server answers 429 before it creates the job, and runs the SQL read-only.
+    sdk: {declared_response_fields: true, declared_optional_nullability: true, reads_only: true}
     mcp: {name: run_sql, group: observability, access: read}
 
 - id: sql.get_result
