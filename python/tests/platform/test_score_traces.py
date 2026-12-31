@@ -249,9 +249,12 @@ def test_score_traces_keeps_a_mapping_that_cannot_be_checked() -> None:
 @pytest.mark.parametrize("is_async", [False, True])
 @pytest.mark.parametrize("code,call,params,lacking", [
     ("def evaluate(output, limit=5, strict=True): ...", {}, {"limit": 5}, "'strict'"),
-    ("def evaluate(output, limit=5, strict=True): ...", {}, {"limit": 5, "strict": False}, None),
+    ("def evaluate(output, limit=5, strict=True): ...", {}, {"limit": 5, "strict": True}, None),
+    ("def evaluate(output, limit=5, strict=True): ...", {}, {"limit": 5, "strict": False}, "strict=False"),
     ("def evaluate(output, limit=5): ...", {}, None, "'limit'"),
     ("def evaluate(output, limit=5): ...", {}, {"limit": None}, "limit=None"),
+    ("def evaluate(output, limit=5): ...", {}, {"limit": 9}, "limit=9, which does not come from this call"),
+    ("def evaluate(output, limit=5): ...", {"config": {"params": {"limit": 9}}}, {"limit": 9}, None),
     ("def evaluate(output, limit=5): ...", {"mapping": {**OUTPUT, "limit": "limit"}}, None, None),
     ("def evaluate(output): ...", {}, None, None),
 ])

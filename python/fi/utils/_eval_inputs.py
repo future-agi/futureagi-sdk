@@ -81,14 +81,17 @@ class EvalInputs:
         """The settings that would run with ``None``, and their defaults, when only ``given`` have a value."""
         return {} if self.own_defaults else {key: value for key, value in self.settings.items() if not any(key in names for names in given)}
 
-    def kept_settings(self, params: Mapping[str, Any], *chosen: Iterable[str]) -> Mapping[str, Any]:
+    def kept_settings(self, params: Mapping[str, Any], *chosen: Iterable[str], every_value: bool = False) -> Mapping[str, Any]:
         """The values in ``params`` that nobody can have meant for this code: not in ``chosen``, and the default of
-        another version of the evaluator, or None where Python code has a default."""
-        return {
-            key: params[key] for key, default in self.settings.items()
-            if key in params and not any(key in names for names in chosen) and not same_value(params[key], default)
-            and (not self.own_defaults if params[key] is None else any(same_value(params[key], old) for old in self.other_defaults.get(key, ())))
-        }
+        another version of the evaluator, or None where Python code has a default. ``every_value`` counts any other one."""
+        kept = {}
+        for key, default in self.settings.items():
+            if key not in params or any(key in names for names in chosen) or same_value(params[key], default):
+                continue
+            is_old_default = any(same_value(params[key], old) for old in self.other_defaults.get(key, ()))
+            if not self.own_defaults if params[key] is None else (every_value and default is not None) or is_old_default:
+                kept[key] = params[key]
+        return kept
 
     def takes(self, key: str, whole_row: bool = False) -> bool:
         """Whether a value for ``key`` can be sent. With ``whole_row`` the runner fills the context by itself."""

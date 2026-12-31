@@ -349,9 +349,8 @@ def _value_notes(
     if not has_mapping:  # else the caller left it out
         default_counts(by_column(key for key in (*without, *others) if key not in {*doubtful, *lost}), "Add it to mapping to use the column.")
 
-    # Somebody who knows the code has mapped a name that it does not list.
-    is_known = inputs.readable and bool({*mapping, *given} - {*inputs.names, *inputs.settings, *inputs.contexts})
-    if inputs.others is None and not has_mapping and not whole_row and not is_known:
+    # Also when a name is mapped that the code does not list: it may be one of earlier code.
+    if inputs.others is None and not has_mapping and not whole_row:
         if inputs.names or mapping:
             notes.append(f"The code of eval template {name!r} can read inputs that it does not list. It runs with "
                          f"{quoted(mapping) or 'no input'}. Pass mapping with all inputs that it needs.")
@@ -392,17 +391,18 @@ def _value_notes(
     return notes
 
 
-def _setting_notes(name, inputs: EvalInputs, mapping, params, asked, advice: Optional[str] = None) -> List[str]:
+def _setting_notes(name, inputs: EvalInputs, mapping, params, asked, advice: Optional[str] = None, is_reused: bool = False) -> List[str]:
     """The settings of the code that run with another value than its default, although this call does not say so.
 
-    ``params`` has all values that the run gets.
+    ``params`` has all values that the run gets. With ``is_reused`` they are those of a scoring config that the call only
+    finds by its name, so every other value is named.
     """
     notes: List[str] = []
     as_none = inputs.settings_without(mapping, params)
     if as_none:
         notes.append(f"The code of eval template {name!r} runs with None for {quoted(as_none)}, because the platform has no value "
                      f"for it. {advice or 'Make a new version of the evaluator with this code, or write the value into the code.'}")
-    kept = inputs.kept_settings(params, mapping, asked)
+    kept = inputs.kept_settings(params, mapping, asked, every_value=is_reused)
     if kept:
         notes.append(f"Eval template {name!r} runs with {_settings_text(kept)}, which does not come from this call. The default in "
                      f"the code is {_settings_text({key: inputs.settings[key] for key in kept})}. "
@@ -653,7 +653,7 @@ class _ConfigWant:
             params = _as_dict(_as_dict(found.get("config")).get("params"))
             advice = f"Config {self.name!r} has the settings of the time when it was made. Pass config_name to make another config."
         if self.inputs is not None:
-            for note in _setting_notes(self.template_name, self.inputs, self.mapping, params, asked, advice=advice):
+            for note in _setting_notes(self.template_name, self.inputs, self.mapping, params, asked, advice, found is not None):
                 warnings.warn(note, UserWarning, stacklevel=4)
 
 
@@ -1085,13 +1085,14 @@ def _open_inputs(inputs: EvalInputs, mapping: Mapping[str, str], given: FrozenSe
     """The inputs that still need a column: all of them without a mapping, else those it may not leave out.
 
     ``given`` has the inputs with a value in ``config["params"]``. ``is_kept`` tells that ``mapping`` is not of this
-    call: the evaluator may have got an input after it was made.
+    call: the evaluator may have got an input after it was made. One with a default of None may also have been left out
+    on purpose, so it is only named, see ``_value_notes``.
     """
     mapped = _has_inputs(inputs, mapping)
     return [
         key for key in inputs.names
         if key not in mapping and key not in given
-        and (key in inputs.required or not mapped or (is_kept and key not in inputs.optional | inputs.may_be_none | inputs.with_default))
+        and (key in inputs.required or not mapped or (is_kept and key in inputs.unsure - inputs.may_be_none))
     ]
 
 

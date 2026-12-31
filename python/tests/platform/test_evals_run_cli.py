@@ -896,6 +896,10 @@ ONLY_OUTPUT = {"mapping": {"output": "output-id"}}
 @pytest.mark.parametrize("code,language,said", [
     # The evaluator got the input ``gold`` after it was attached, and no column has its name.
     (JS_GOLD, "javascript", "runs without a value for 'gold'"),
+    # One with a default of None may have been left out on purpose, so its column is named and not taken.
+    (JS_GOLD.replace("gold }", "gold = null }"), "javascript", "has a default for 'gold', and there is a column"),
+    (GOLD, "python", "has a default for 'gold', and there is a column"),
+    (GOLD.replace("gold=None", "gold: Optional[str] = None"), "python", "Add it to mapping to use the column"),
     # The platform gives Python code None, whatever default it has.
     ("def evaluate(output, labels=['Paris']):\n    return output in labels\n", "python", "runs with None for 'labels', and not with the default"),
     ("def evaluate(output, expected='a'):\n    return output == expected\n", "python", "runs with None for 'expected'"),
@@ -930,21 +934,30 @@ def test_an_attached_evaluation_says_what_its_code_does_not_get(code, language, 
 @pytest.mark.parametrize("is_async", [False, True])
 @pytest.mark.parametrize("config", [None, {"pass_threshold": 0.4}])
 @pytest.mark.parametrize("code,language", [
-    (GOLD, "python"), (GOLD.replace("=None", ""), "python"), (GOLD.replace("gold=None", "gold: Optional[str] = None"), "python"),
-    (JS_GOLD, "javascript"), (JS_GOLD.replace("gold }", "gold = null }"), "javascript"),
+    (GOLD.replace("=None", ""), "python"), (JS_GOLD, "javascript"),
 ])
-def test_an_input_that_came_later_takes_the_column_with_its_name(code, language, config, is_async, recwarn) -> None:
+def test_an_input_without_a_default_that_came_later_takes_the_column_with_its_name(code, language, config, is_async, recwarn) -> None:
     server = _CodeEvalServer(code, columns=("output", "gold"), language=language, attached=ONLY_OUTPUT)
     call = {"config": config} if config else {}
     sent = {**(config or {}), "mapping": {"output": "output-id", "gold": "gold-id"}}
     assert server.run(is_async, **call) == sent
     [said] = [str(w.message) for w in recwarn.list]
     assert "The mapping of 'quality' had nothing for 'gold', so the columns with these names are used and saved with it" in said
-    # It is said once, and a mapping of the call counts as it is.
+    # It is said once.
     recwarn.clear()
     assert _CodeEvalServer(code, columns=("output", "gold"), language=language, attached=sent).run(is_async) is None
-    if code == GOLD:
-        assert server.run(is_async, mapping={"output": "output"}) is not None
+    assert not recwarn.list
+
+
+def test_a_name_of_earlier_code_in_the_mapping_does_not_answer_for_code_that_takes_all() -> None:
+    code = "def evaluate(output, **kwargs):\n    return score(**kwargs)\n"
+    server = _CodeEvalServer(code, columns=("output", "expected", "gold"), attached={"mapping": IDS})
+    with pytest.warns(UserWarning, match="can read inputs that it does not list. It runs with 'output', 'expected'. Pass mapping"):
+        assert server.run() is None
+
+
+def test_a_mapping_in_the_call_may_leave_out_an_input_with_none_as_default(recwarn) -> None:
+    assert _CodeEvalServer(GOLD, columns=("output", "gold"), attached=ONLY_OUTPUT).run(mapping={"output": "output"}) is None
     assert not recwarn.list
 
 
