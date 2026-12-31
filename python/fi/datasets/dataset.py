@@ -34,7 +34,8 @@ from fi.utils.constants import (
     PAGE_SIZE,
 )
 from fi.utils.errors import (
-    InvalidAuthError, 
+    ChangedWriteError,
+    InvalidAuthError,
     DatasetNotFoundError, 
     DatasetError, 
     DatasetAuthError, 
@@ -1375,6 +1376,8 @@ class Dataset(APIKeyAuth):
         while retries < max_retries:
             try:
                 return self.request(config=config, response_handler=response_handler)
+            except ChangedWriteError as e:
+                raise _wrapped_error(str(e), e)
             except (ConnectionError, Timeout) as e:
                 # Transport-level only. 5xx/parse errors must not re-send a
                 # non-idempotent POST (would duplicate server-side writes).

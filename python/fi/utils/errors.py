@@ -71,6 +71,11 @@ class SDKException(Exception):
 
 
 # Custom Dataset Exceptions
+class ChangedWriteError(SDKException, ValueError):
+    """A redirect was not followed because it would turn a write into another request. ``.code`` is
+    ``insecure_http_origin``, as for the other requests that are refused; ``fi.datasets`` raises a ``DatasetError``."""
+
+
 class DatasetError(SDKException):
     """Base exception for all dataset operations."""
 

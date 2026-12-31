@@ -9,7 +9,7 @@ from fi.api.auth import APIKeyAuth, ResponseHandler
 from fi.utils._user_agent import handwritten_user_agent, merge_headers
 from fi.api.types import HttpMethod, RequestConfig
 from fi.kb.types import KnowledgeBaseConfig, StatusType
-from fi.utils.errors import FileNotFoundException, InvalidAuthError, SDKException, UnsupportedFileType
+from fi.utils.errors import ChangedWriteError, FileNotFoundException, InvalidAuthError, SDKException, UnsupportedFileType
 from fi.utils.routes import Routes
 
 
@@ -574,7 +574,7 @@ class KnowledgeBase(APIKeyAuth):
             )
             status = response["result"].get("status")
         except Exception as e:
-            if _refused(e):
+            if _refused(e) and not isinstance(e, ChangedWriteError):
                 raise
             logging.warning("Could not read the status of Knowledge Base %s: %s", kb_id, e)
             status = None
