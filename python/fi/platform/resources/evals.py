@@ -1225,6 +1225,8 @@ def _own_code_mapping(name, columns, inputs, whole_row, mapping, stored, params,
     empty = [key for key in without if key not in inputs.required]
     if empty:
         message += f" If there is no value for {quoted(empty)}, give None for it in params."
+        if inputs.own_defaults:
+            message += " JavaScript code gets undefined then, so compare it with == null and not with === null."
     settings_here, inputs_here = ([key for key in only_here if (key in inputs.settings) == wanted_kind] for wanted_kind in (True, False))
     if settings_here:
         message += (

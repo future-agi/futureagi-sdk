@@ -991,6 +991,8 @@ def test_javascript_code_never_gets_context(config) -> None:
 
 def test_a_none_in_params_is_undefined_in_javascript(recwarn) -> None:
     code = JSON_JS.replace("== null", "=== null").replace(", ...kwargs", "")
+    with pytest.raises(EvalRunError, match="give None for it in params. JavaScript code gets undefined then, so compare it with == null"):
+        _CodeEvalServer(POSITIONAL).run(config=_own(code, language="javascript"), mapping={"output": "output"})
     _CodeEvalServer(POSITIONAL).run(config=_own(code, {"expected": None}, "javascript"), mapping={"output": "output"})
     assert "JavaScript code gets undefined for 'expected', and not null" in str(recwarn.pop(UserWarning).message)
     recwarn.clear()
