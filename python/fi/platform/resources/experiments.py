@@ -35,6 +35,7 @@ from typing import (
 )
 from urllib.parse import quote, urlparse
 
+from .._errors import NotFoundError
 from .._transport import RequestOptions
 from .base import AsyncExperimentsResource, ExperimentsResource
 
@@ -527,6 +528,35 @@ def _resolve_experiment_ui_base_url(
     return candidate.rstrip("/")
 
 
+def _recorded_run_ids(raw: Mapping[str, Any]) -> List[str]:
+    """The runs an experiment detail lists; the reply to a new experiment names its workflow instead."""
+    runs = raw.get("runs")
+    if not isinstance(runs, list):
+        return []
+    return [str(r["run_id"]) for r in runs if isinstance(r, Mapping) and r.get("run_id")]
+
+
+def _known_run_id(run_id: str, workflow_id: Optional[str], raw: Mapping[str, Any]) -> str:
+    """``run_id``, or the only recorded run when it is empty or the workflow. Empty when no single run is known."""
+    if run_id and run_id != workflow_id:
+        return run_id
+    recorded = _recorded_run_ids(raw)
+    return recorded[0] if len(recorded) == 1 else ""
+
+
+def _only_recorded_run_id(raw: Mapping[str, Any], not_found: NotFoundError) -> str:
+    """The run to read after ``not_found``, which is raised again when the detail does not name exactly one."""
+    recorded = _recorded_run_ids(raw)
+    if not recorded:
+        raise not_found
+    if len(recorded) > 1:
+        labels = {str(r.get("run_id")): r.get("name") or r.get("label") for r in raw["runs"] if isinstance(r, Mapping)}
+        listed = ", ".join(f"{run_id} ({labels[run_id]})" if labels[run_id] else run_id for run_id in recorded)
+        message = f"This experiment has several runs; pass run_id, one of: {listed}"
+        raise NotFoundError(message, response=not_found.response, body=not_found.body) from None
+    return recorded[0]
+
+
 def _build_experiment_trace_url(
     *,
     experiment_id: str,
@@ -537,6 +567,7 @@ def _build_experiment_trace_url(
     trace_id: str | None = None,
     project_id: str | None = None,
     explicit_base_url: bool = False,
+    workflow_id: str | None = None,
 ) -> str | None:
     origin = base_url.strip().rstrip("/")
     if trace_id is not None:
@@ -558,6 +589,7 @@ def _build_experiment_trace_url(
             return _validate_http_url(raw_trace_url.strip())
 
     _validate_http_url(origin)
+    run_id = _known_run_id(run_id, workflow_id, raw)
     if experiment_id and dataset_id:
         url = (
             f"{origin}/dashboard/develop/experiment/{quote(experiment_id, safe='')}/traces"
@@ -599,7 +631,8 @@ class ExperimentRun:
         self.dataset_id: str = str(fields.get("dataset_id") or "")
         self.snapshot_dataset_id: Optional[str] = fields.get("snapshot_dataset_id")
         self.experiment_type: str = str(fields.get("experiment_type") or "llm")
-        self.workflow_id: Optional[str] = fields.get("workflow_id")
+        # The detail that refresh() reads does not name the workflow.
+        self.workflow_id: Optional[str] = fields.get("workflow_id") or getattr(self, "workflow_id", None)
         self.message: str = str(fields.get("message") or "")
         self.raw: Dict[str, Any] = dict(fields.get("raw") or {})
 
@@ -677,21 +710,39 @@ class ExperimentRun:
     def traces(
         self,
         *,
+        run_id: str | None = None,
         limit: int = 50,
         offset: int = 0,
         options: RequestOptions | None = None,
     ) -> dict[str, Any]:
-        """Fetch traces joined to this experiment run."""
-        target_id = self.run_id or self.experiment_id
+        """Fetch traces joined to this experiment run.
+
+        An experiment with several sources has one run per source; name one with ``run_id``.
+        """
+        target_id = (
+            run_id or _known_run_id(self.run_id, self.workflow_id, self.raw) or self.run_id or self.experiment_id
+        )
         if not target_id:
             raise ValueError("ExperimentRun has no run_id or experiment_id.")
-        res = self._resource._t.raw(
-            "GET",
-            f"/model-hub/experiment-runs/{quote(target_id, safe='')}/traces/",
-            query={"limit": limit, "offset": offset},
-            unwrap=None,
-            options=options,
-        )
+
+        def fetch(target: str) -> Any:
+            return self._resource._t.raw(
+                "GET",
+                f"/model-hub/experiment-runs/{quote(target, safe='')}/traces/",
+                query={"limit": limit, "offset": offset},
+                unwrap=None,
+                options=options,
+            )
+
+        try:
+            res = fetch(target_id)
+        except NotFoundError as exc:
+            if run_id or not self.experiment_id:
+                raise
+            recorded = _only_recorded_run_id(self.refresh(options=options).raw, exc)
+            if recorded == target_id:
+                raise
+            res = fetch(recorded)
         data = _extract_result(res)
         return dict(data) if isinstance(data, Mapping) else {"result": data}
 
@@ -713,6 +764,7 @@ class ExperimentRun:
             trace_id=trace_id,
             project_id=project_id,
             explicit_base_url=base_url is not None,
+            workflow_id=self.workflow_id,
         )
 
     def open_trace(
@@ -881,7 +933,8 @@ class AsyncExperimentRun:
         self.dataset_id: str = str(fields.get("dataset_id") or "")
         self.snapshot_dataset_id: Optional[str] = fields.get("snapshot_dataset_id")
         self.experiment_type: str = str(fields.get("experiment_type") or "llm")
-        self.workflow_id: Optional[str] = fields.get("workflow_id")
+        # The detail that refresh() reads does not name the workflow.
+        self.workflow_id: Optional[str] = fields.get("workflow_id") or getattr(self, "workflow_id", None)
         self.message: str = str(fields.get("message") or "")
         self.raw: Dict[str, Any] = dict(fields.get("raw") or {})
 
@@ -961,21 +1014,39 @@ class AsyncExperimentRun:
     async def traces(
         self,
         *,
+        run_id: str | None = None,
         limit: int = 50,
         offset: int = 0,
         options: RequestOptions | None = None,
     ) -> dict[str, Any]:
-        """Fetch traces joined to this experiment run."""
-        target_id = self.run_id or self.experiment_id
+        """Fetch traces joined to this experiment run.
+
+        An experiment with several sources has one run per source; name one with ``run_id``.
+        """
+        target_id = (
+            run_id or _known_run_id(self.run_id, self.workflow_id, self.raw) or self.run_id or self.experiment_id
+        )
         if not target_id:
             raise ValueError("AsyncExperimentRun has no run_id or experiment_id.")
-        res = await self._resource._t.raw(
-            "GET",
-            f"/model-hub/experiment-runs/{quote(target_id, safe='')}/traces/",
-            query={"limit": limit, "offset": offset},
-            unwrap=None,
-            options=options,
-        )
+
+        async def fetch(target: str) -> Any:
+            return await self._resource._t.raw(
+                "GET",
+                f"/model-hub/experiment-runs/{quote(target, safe='')}/traces/",
+                query={"limit": limit, "offset": offset},
+                unwrap=None,
+                options=options,
+            )
+
+        try:
+            res = await fetch(target_id)
+        except NotFoundError as exc:
+            if run_id or not self.experiment_id:
+                raise
+            recorded = _only_recorded_run_id((await self.refresh(options=options)).raw, exc)
+            if recorded == target_id:
+                raise
+            res = await fetch(recorded)
         data = _extract_result(res)
         return dict(data) if isinstance(data, Mapping) else {"result": data}
 
@@ -997,6 +1068,7 @@ class AsyncExperimentRun:
             trace_id=trace_id,
             project_id=project_id,
             explicit_base_url=base_url is not None,
+            workflow_id=self.workflow_id,
         )
 
     async def open_trace(
