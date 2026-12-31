@@ -345,14 +345,18 @@ export class Annotation extends APIKeyAuth {
       throw refusal;
     }
     if (error instanceof InvalidAuthError) {
-      throw new InvalidAuthError();
+      throw error;
     }
     const status = error?.response?.status;
     if (status === 401 || status === 403) {
       throw new InvalidAuthError();
     }
+    if (error instanceof SDKException) {
+      throw new SDKException(`${fallbackMessage}: ${error.message}`, error);
+    }
     throw new SDKException(
-      (useResponseMessage ? error?.response?.data?.message : undefined) || fallbackMessage
+      (useResponseMessage ? error?.response?.data?.message : undefined) || fallbackMessage,
+      error instanceof Error ? error : undefined
     );
   }
 

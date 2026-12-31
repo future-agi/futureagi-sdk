@@ -11,8 +11,9 @@ import {
     DatasetNotFoundError, 
     InvalidAuthError,
     RateLimitError,
+    SDKException,
     ServerError,
-    ServiceUnavailableError 
+    ServiceUnavailableError
 } from '../utils/errors';
 import { 
     AUTH_ENVVAR_NAME, 
@@ -620,6 +621,58 @@ function attemptsOf(value: unknown, fallback: number): number {
     return typeof value === 'number' && Number.isFinite(value) ? Math.max(1, Math.floor(value)) : fallback;
 }
 
+/** Whether the server refused the request itself, so the same request gets the same answer: a 4xx but for the ones
+ * that ask to come back later. */
+function isRefusal(status: number): boolean {
+    return status >= 400 && status < 500 && status !== 408 && status !== 425 && status !== 429;
+}
+
+/** Whether a successful answer is an HTML page: the base URL is that of a website, for example of the app. An answer
+ * that only has the content type of one, as a gateway may give JSON or an empty body, is not. */
+function isWebPage(response: AxiosResponse): boolean {
+    return (
+        response.status >= 200 &&
+        response.status < 300 &&
+        typeof response.data === 'string' &&
+        response.data.trimStart().startsWith('<') &&
+        /^\s*text\/html/i.test(String(getHeaderCaseInsensitive(response.headers, 'content-type') ?? ''))
+    );
+}
+
+/**
+ * @internal
+ * The reason the server gives in an error response, without the credentials the request carried; '' when it gives none
+ * (an HTML page, as a proxy answers with, is not a reason). `fields` are the parts of the body to look in, in order.
+ */
+export function responseReason(
+    response: AxiosResponse | undefined,
+    fields: readonly string[] = ['message', 'detail', 'error', 'result'],
+): string {
+    const data: any = response?.data;
+    let reason = '';
+    if (typeof data === 'string') {
+        reason = data.trimStart().startsWith('<') ? '' : data.trim();
+    } else if (data) {
+        const stated = fields.map(field => data[field]).find(Boolean) || (Object.keys(data).length ? data : '');
+        try {
+            reason = typeof stated === 'string' ? stated : JSON.stringify(stated) ?? '';
+        } catch {
+            /* a body that cannot be written as text */
+        }
+    }
+    for (const [name, value] of Object.entries(flattenHeaders([response?.config?.headers]))) {
+        if (isCredentialHeader(name) && value.length >= 8) {
+            reason = reason.split(value).join('[REDACTED]');
+        }
+    }
+    return reason.replace(/\bBearer\s+\S+/gi, 'Bearer [REDACTED]');
+}
+
+/** @internal A 401 is about the keys; a 403 is about what they may do, so it carries the server's reason. */
+export function authError(response: AxiosResponse): InvalidAuthError {
+    return new InvalidAuthError(response.status === 403 ? responseReason(response) : undefined);
+}
+
 /**
  * Generic response handler for parsing and validating HTTP responses
  */
@@ -646,20 +699,7 @@ export abstract class ResponseHandler<T = any, U = any> {
      */
     public static _handleError(response: AxiosResponse): never {
         const status = response?.status || 500;
-        let message: string | undefined;
-        if (response?.data) {
-            const d: any = response.data;
-            message = d.message || d.detail || d.result;
-
-            // If nothing explicit, stringify the whole payload so callers see something meaningful
-            if (!message) {
-                try {
-                    message = JSON.stringify(d);
-                } catch {
-                    /* ignore */
-                }
-            }
-        }
+        let message = responseReason(response);
 
         if (!message) {
             const url = response?.config?.url ? ` – ${response.config.url}` : '';
@@ -671,7 +711,7 @@ export abstract class ResponseHandler<T = any, U = any> {
         switch (status) {
             case 401:
             case 403:
-                throw new InvalidAuthError();
+                throw authError(response);
             case 404:
                 throw new DatasetNotFoundError(message);
             case 429:
@@ -683,7 +723,7 @@ export abstract class ResponseHandler<T = any, U = any> {
             case 504:
                 throw new ServerError(message);
             default:
-                throw new Error(`HTTP ${status}: ${message}`);
+                throw new SDKException(`HTTP ${status}: ${message}`);
         }
     }
 }
@@ -896,7 +936,7 @@ export class HttpClient {
                     response = await this._axiosInstance.request(requestConfig);
                     lastResponse = response;
 
-                    if (idempotent || explicitRetryOptIn) {
+                    if ((idempotent || explicitRetryOptIn) && !isRefusal(response.status) && !isWebPage(response)) {
                         return this._settleResponse<T>(response, responseHandler);
                     }
                 } catch (error) {
@@ -941,8 +981,8 @@ export class HttpClient {
                     continue;
                 }
 
-                // A request that is not idempotent was answered: the answer is final, whatever its status, and an error
-                // of its handling is thrown at once.
+                // The answer is final (any answer to a request that is not idempotent is): an error of its handling is
+                // thrown at once.
                 return this._settleResponse<T>(response, responseHandler);
             }
 
@@ -955,6 +995,15 @@ export class HttpClient {
      * a status of 400 or more.
      */
     private _settleResponse<T>(response: AxiosResponse, responseHandler?: typeof ResponseHandler): T | AxiosResponse {
+        // A plain HttpClient may read web pages; the clients with API keys talk to the API only.
+        if (isWebPage(response) && (responseHandler || this instanceof APIKeyAuth)) {
+            const base = originOf(this._baseUrl);
+            const answered = originOf(requestUrl(response.config));
+            throw new SDKException(
+                `${base} answered with a web page${answered === base ? '' : ` (after a redirect to ${answered})`}, ` +
+                    'not with the API. Check the base URL (fiBaseUrl or FI_BASE_URL).'
+            );
+        }
         if (responseHandler) {
             return ResponseHandler.parse<T, any>(response, responseHandler);
         }
@@ -1072,21 +1121,13 @@ export class APIKeyAuth extends HttpClient {
     }
 }
 
-const SENSITIVE_HEADER_NAMES = new Set([
-    'x-api-key',
-    'x-secret-key',
-    'authorization',
-    'proxy-authorization',
-    'cookie',
-]);
-
 function redactHeadersInPlace(headers: unknown): void {
     if (!headers || typeof headers !== 'object') {
         return;
     }
     if (headers instanceof AxiosHeaders) {
         for (const key of Object.keys(headers.toJSON())) {
-            if (SENSITIVE_HEADER_NAMES.has(key.toLowerCase())) {
+            if (isCredentialHeader(key)) {
                 headers.set(key, '[REDACTED]');
             }
         }
@@ -1094,14 +1135,38 @@ function redactHeadersInPlace(headers: unknown): void {
     }
     const record = headers as Record<string, unknown>;
     for (const key of Object.keys(record)) {
-        if (SENSITIVE_HEADER_NAMES.has(key.toLowerCase())) {
+        if (isCredentialHeader(key)) {
             record[key] = '[REDACTED]';
         }
     }
 }
 
+/** A copy of a request config that is safe to log: no credential, no body, and no agent (its sockets hold sent headers). */
+function redactedConfig(config: InternalAxiosRequestConfig): InternalAxiosRequestConfig {
+    const { httpAgent: _http, httpsAgent: _https, [HOP]: _hop, ...rest } = config as HopConfig;
+    const redacted = { ...rest } as InternalAxiosRequestConfig;
+    if (config.headers) {
+        const headers = config.headers instanceof AxiosHeaders
+            ? new AxiosHeaders(config.headers.toJSON() as any)
+            : { ...(config.headers as Record<string, unknown>) };
+        redactHeadersInPlace(headers);
+        redacted.headers = headers as any;
+    }
+    const auth = { username: '[REDACTED]', password: '[REDACTED]' };
+    if (config.auth) {
+        redacted.auth = auth;
+    }
+    if (config.proxy && config.proxy.auth) {
+        redacted.proxy = { ...config.proxy, auth };
+    }
+    if (config.data !== undefined) {
+        redacted.data = '[REDACTED]';
+    }
+    return redacted;
+}
+
 /**
- * Redact credential headers on an AxiosError in-place before rethrowing so
+ * Redact credentials and the request body on an AxiosError in-place before rethrowing so
  * console.error, util.inspect, JSON.stringify, and telemetry never leak keys.
  */
 export function sanitizeAxiosError(error: unknown): void {
@@ -1109,28 +1174,10 @@ export function sanitizeAxiosError(error: unknown): void {
         return;
     }
     if (error.config) {
-        if (error.config.headers) {
-            const clonedHeaders = error.config.headers instanceof AxiosHeaders
-                ? new AxiosHeaders(error.config.headers.toJSON() as any)
-                : { ...(error.config.headers as Record<string, unknown>) };
-            redactHeadersInPlace(clonedHeaders);
-            error.config = { ...error.config, headers: clonedHeaders as any };
-        }
-        if (error.config.auth) {
-            error.config = { ...error.config, auth: { username: '[REDACTED]', password: '[REDACTED]' } };
-        }
+        error.config = redactedConfig(error.config);
     }
     if (error.response?.config) {
-        if (error.response.config.headers) {
-            const clonedHeaders = error.response.config.headers instanceof AxiosHeaders
-                ? new AxiosHeaders(error.response.config.headers.toJSON() as any)
-                : { ...(error.response.config.headers as Record<string, unknown>) };
-            redactHeadersInPlace(clonedHeaders);
-            error.response.config = { ...error.response.config, headers: clonedHeaders as any };
-        }
-        if (error.response.config.auth) {
-            error.response.config = { ...error.response.config, auth: { username: '[REDACTED]', password: '[REDACTED]' } };
-        }
+        error.response.config = redactedConfig(error.response.config);
     }
     for (const holder of [error, error.response]) {
         if (holder && typeof holder === 'object' && 'request' in holder && (holder as any).request !== undefined) {
