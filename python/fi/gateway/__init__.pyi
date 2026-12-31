@@ -246,6 +246,7 @@ async def abatch_completion_models_all(
 
 # -- Exceptions (from _exceptions) --
 
+from fi.gateway._transport_errors import ConnectionLostError as ConnectionLostError
 from fi.gateway._exceptions import APIConnectionError as APIConnectionError
 from fi.gateway._exceptions import APIStatusError as APIStatusError
 from fi.gateway._exceptions import APITimeoutError as APITimeoutError

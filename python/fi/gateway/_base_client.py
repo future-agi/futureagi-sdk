@@ -34,6 +34,7 @@ from fi.gateway._constants import (
     __version__,
 )
 from fi.gateway._exceptions import APIConnectionError, APIStatusError, APITimeoutError
+from fi.gateway._transport_errors import not_json_error, transport_errors
 from fi.gateway._utils import parse_timeout, serialize_agentcc_param
 from fi.utils import _http_guard as _guard
 from fi.utils._retry_after import retry_after_seconds
@@ -423,6 +424,12 @@ class BaseClient(ABC):
             return path
         return self._base_url + "/" + path.lstrip("/")
 
+    def _query(self, url: str) -> httpx.QueryParams | None:
+        """The client's ``default_query`` with the query of ``url``, whose values win. ``None`` keeps ``url`` as it is."""
+        if not self._default_query:
+            return None
+        return httpx.QueryParams(self._default_query).merge(httpx.URL(url).params)
+
     def _should_retry(self, status_code: int, attempt: int, max_retries: int) -> bool:
         # When a retry_policy is set, use per-status-code retry limits
         if self._retry_policy is not None:
@@ -543,7 +550,8 @@ class BaseClient(ABC):
         """Report one start and only errors that escape the entire retry loop."""
         self._dispatch_callback("on_request_start", request)
         try:
-            yield
+            with transport_errors():
+                yield
         except Exception as exc:
             self._dispatch_callback("on_error", request, self._for_callback_error(exc))
             raise
@@ -552,7 +560,10 @@ class BaseClient(ABC):
         """Parse response JSON into a Pydantic model and attach AgentCCMetadata."""
         from fi.gateway.types.agentcc_metadata import AgentCCMetadata
 
-        body = response.json()
+        try:
+            body = response.json()
+        except ValueError as exc:
+            raise not_json_error(response, cause=exc) from None
 
         # Plain dict/list responses (control-plane resources) — return as-is
         if response_cls is dict or response_cls is list:
@@ -625,6 +636,7 @@ class SyncBaseClient(BaseClient):
         request = client.build_request(
             method=options.method,
             url=url,
+            params=self._query(url),
             headers=headers,
             timeout=timeout,
             **_payload(options),
@@ -760,6 +772,7 @@ class SyncBaseClient(BaseClient):
         request = client.build_request(
             method=options.method,
             url=url,
+            params=self._query(url),
             headers=headers,
             timeout=timeout,
             **_payload(options),
@@ -887,6 +900,7 @@ class SyncBaseClient(BaseClient):
         request = client.build_request(
             method=options.method,
             url=url,
+            params=self._query(url),
             json=options.body,
             headers=headers,
             timeout=timeout,
@@ -932,7 +946,8 @@ class SyncBaseClient(BaseClient):
         session = _session_of(self)
         self._dispatch_callback("on_request_start", cb)
         try:
-            response = self._stream_request(options, agentcc_params)
+            with transport_errors():
+                response = self._stream_request(options, agentcc_params)
         except Exception as exc:
             self._dispatch_callback("on_error", cb, self._for_callback_error(exc))
             raise
@@ -1016,6 +1031,7 @@ class AsyncBaseClient(BaseClient):
         request = client.build_request(
             method=options.method,
             url=url,
+            params=self._query(url),
             headers=headers,
             timeout=timeout,
             **_payload(options),
@@ -1149,6 +1165,7 @@ class AsyncBaseClient(BaseClient):
         request = client.build_request(
             method=options.method,
             url=url,
+            params=self._query(url),
             headers=headers,
             timeout=timeout,
             **_payload(options),
@@ -1276,6 +1293,7 @@ class AsyncBaseClient(BaseClient):
         request = client.build_request(
             method=options.method,
             url=url,
+            params=self._query(url),
             json=options.body,
             headers=headers,
             timeout=timeout,
@@ -1316,7 +1334,8 @@ class AsyncBaseClient(BaseClient):
         session = _session_of(self)
         self._dispatch_callback("on_request_start", cb)
         try:
-            response = await self._stream_request(options, agentcc_params)
+            with transport_errors():
+                response = await self._stream_request(options, agentcc_params)
         except Exception as exc:
             self._dispatch_callback("on_error", cb, self._for_callback_error(exc))
             raise

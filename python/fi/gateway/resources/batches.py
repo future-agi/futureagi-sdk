@@ -15,6 +15,7 @@ import anyio
 
 from fi.gateway._base_client import RequestOptions
 from fi.gateway._exceptions import APITimeoutError
+from fi.gateway._utils import path_segment
 from fi.gateway.types.batch import BatchCancelResponse, BatchResponse
 
 
@@ -39,12 +40,12 @@ class Batches:
 
     def retrieve(self, batch_id: str) -> BatchResponse:
         """Get batch status. GET /-/batches/{batch_id}."""
-        opts = RequestOptions(method="GET", url=f"/-/batches/{batch_id}")
+        opts = RequestOptions(method="GET", url=f"/-/batches/{path_segment(batch_id, 'batch_id')}")
         return self._client._get_base_client()._request_with_retry(opts, BatchResponse)
 
     def cancel(self, batch_id: str) -> BatchCancelResponse:
         """Cancel a batch job. POST /-/batches/{batch_id}/cancel."""
-        opts = RequestOptions(method="POST", url=f"/-/batches/{batch_id}/cancel")
+        opts = RequestOptions(method="POST", url=f"/-/batches/{path_segment(batch_id, 'batch_id')}/cancel")
         return self._client._get_base_client()._request_with_retry(opts, BatchCancelResponse)
 
     def wait(
@@ -98,12 +99,12 @@ class AsyncBatches:
 
     async def retrieve(self, batch_id: str) -> BatchResponse:
         """Get batch status. GET /-/batches/{batch_id}."""
-        opts = RequestOptions(method="GET", url=f"/-/batches/{batch_id}")
+        opts = RequestOptions(method="GET", url=f"/-/batches/{path_segment(batch_id, 'batch_id')}")
         return await self._client._get_base_client()._request_with_retry(opts, BatchResponse)
 
     async def cancel(self, batch_id: str) -> BatchCancelResponse:
         """Cancel a batch job. POST /-/batches/{batch_id}/cancel."""
-        opts = RequestOptions(method="POST", url=f"/-/batches/{batch_id}/cancel")
+        opts = RequestOptions(method="POST", url=f"/-/batches/{path_segment(batch_id, 'batch_id')}/cancel")
         return await self._client._get_base_client()._request_with_retry(opts, BatchCancelResponse)
 
     async def wait(

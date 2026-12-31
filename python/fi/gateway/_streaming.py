@@ -10,7 +10,7 @@ from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
-from fi.gateway._exceptions import StreamError
+from fi.gateway._exceptions import APIStatusError, StreamError
 from fi.gateway.types.agentcc_metadata import AgentCCMetadata
 from fi.gateway.types.chat.chat_completion import ChatCompletion, Choice
 from fi.gateway.types.chat.chat_completion_chunk import (
@@ -170,6 +170,34 @@ class AsyncSSEParser:
             yield SSEEvent(data="\n".join(buf_data), event=buf_event, id=buf_id, retry=buf_retry)
 
 
+_PAGE_LIMIT = 65_536
+
+
+def _is_html(response: Any) -> bool:
+    return response.headers.get("content-type", "").lower().startswith("text/html")
+
+
+def _recorded(chunks: Iterator[bytes], page: bytearray) -> Iterator[bytes]:
+    for chunk in chunks:
+        page.extend(chunk[: _PAGE_LIMIT - len(page)])
+        yield chunk
+
+
+async def _arecorded(chunks: AsyncIterator[bytes], page: bytearray) -> AsyncIterator[bytes]:
+    async for chunk in chunks:
+        page.extend(chunk[: _PAGE_LIMIT - len(page)])
+        yield chunk
+
+
+def _refuse_page(response: Any, page: bytearray, chunk_count: int) -> None:
+    """Raise when a body labelled as HTML held no event and is a page, such as a proxy's sign-in page. An event
+    stream with that label is read like any other."""
+    if not chunk_count and page.lstrip().startswith(b"<"):
+        from fi.gateway._transport_errors import not_json_error
+
+        raise not_json_error(response, bytes(page))
+
+
 def _note_cost(chunk: Any, metadata: AgentCCMetadata) -> None:
     """Prefer the gateway's event price to the initial response header, including a zero price."""
     event_meta = getattr(chunk, "agentcc_metadata", None)
@@ -276,8 +304,9 @@ class Stream:
                 raise
             self._iterator: Iterator[ChatCompletionChunk] = self._cache_hit_iterator(body)
         else:
-            parser = SSEParser(response.iter_bytes())
-            self._iterator = self._iterate_chunks(parser)
+            self._page = bytearray()
+            chunks = _recorded(response.iter_bytes(), self._page) if _is_html(response) else response.iter_bytes()
+            self._iterator = self._iterate_chunks(SSEParser(chunks))
 
     @property
     def agentcc(self) -> AgentCCMetadata:
@@ -331,9 +360,10 @@ class Stream:
                 if _is_terminal(chunk):
                     self._completed = True  # set before the yield: the caller may stop right after it
                 yield chunk
+            _refuse_page(self._response, self._page, self.chunk_count)
             # `[DONE]` or the end of the body: only now is the request finished.
             self._completed = True
-        except StreamError as e:
+        except (StreamError, APIStatusError) as e:
             # After `response.completed` the request is finished: a later error is still raised
             # to the caller but is not reported as a failed request.
             if not self._completed:
@@ -487,7 +517,9 @@ class AsyncStream:
         return chunk
 
     async def _async_iterate_chunks(self) -> AsyncIterator[Any]:
-        parser = AsyncSSEParser(self._response.aiter_bytes())
+        page = bytearray()
+        chunks = self._response.aiter_bytes()
+        parser = AsyncSSEParser(_arecorded(chunks, page) if _is_html(self._response) else chunks)
         try:
             async for event in parser:
                 if event.data is None:
@@ -506,9 +538,10 @@ class AsyncStream:
                 if _is_terminal(chunk):
                     self._completed = True  # set before the yield: the caller may stop right after it
                 yield chunk
+            _refuse_page(self._response, page, self.chunk_count)
             # `[DONE]` or the end of the body: only now is the request finished.
             self._completed = True
-        except StreamError as e:
+        except (StreamError, APIStatusError) as e:
             # After `response.completed` the request is finished: a later error is still raised
             # to the caller but is not reported as a failed request.
             if not self._completed:

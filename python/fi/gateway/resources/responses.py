@@ -11,6 +11,7 @@ from fi.gateway._agentcc_params import (
 )
 from fi.gateway._base_client import RequestOptions
 from fi.gateway._constants import NOT_GIVEN
+from fi.gateway._utils import path_segment
 from fi.gateway.types.responses import ResponseObject, ResponseStreamEvent
 
 
@@ -141,7 +142,7 @@ class Responses:
 
         opts = RequestOptions(
             method="GET",
-            url=f"/v1/responses/{response_id}",
+            url=f"/v1/responses/{path_segment(response_id, 'response_id')}",
             headers=extra_headers or {},
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )
@@ -158,7 +159,7 @@ class Responses:
 
         opts = RequestOptions(
             method="DELETE",
-            url=f"/v1/responses/{response_id}",
+            url=f"/v1/responses/{path_segment(response_id, 'response_id')}",
             headers=extra_headers or {},
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )
@@ -252,7 +253,7 @@ class AsyncResponses:
 
         opts = RequestOptions(
             method="GET",
-            url=f"/v1/responses/{response_id}",
+            url=f"/v1/responses/{path_segment(response_id, 'response_id')}",
             headers=extra_headers or {},
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )
@@ -269,7 +270,7 @@ class AsyncResponses:
 
         opts = RequestOptions(
             method="DELETE",
-            url=f"/v1/responses/{response_id}",
+            url=f"/v1/responses/{path_segment(response_id, 'response_id')}",
             headers=extra_headers or {},
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )

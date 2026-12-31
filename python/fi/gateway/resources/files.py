@@ -11,6 +11,7 @@ from fi.gateway._agentcc_params import (
 )
 from fi.gateway._base_client import RequestOptions
 from fi.gateway._constants import NOT_GIVEN
+from fi.gateway._utils import path_segment
 from fi.gateway.types.files import FileDeleted, FileList, FileObject
 
 
@@ -93,7 +94,7 @@ class Files:
 
         opts = RequestOptions(
             method="GET",
-            url=f"/v1/files/{file_id}",
+            url=f"/v1/files/{path_segment(file_id, 'file_id')}",
             headers=extra_headers or {},
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )
@@ -110,7 +111,7 @@ class Files:
 
         opts = RequestOptions(
             method="GET",
-            url=f"/v1/files/{file_id}/content",
+            url=f"/v1/files/{path_segment(file_id, 'file_id')}/content",
             headers=extra_headers or {},
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )
@@ -127,7 +128,7 @@ class Files:
 
         opts = RequestOptions(
             method="DELETE",
-            url=f"/v1/files/{file_id}",
+            url=f"/v1/files/{path_segment(file_id, 'file_id')}",
             headers=extra_headers or {},
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )
@@ -212,7 +213,7 @@ class AsyncFiles:
 
         opts = RequestOptions(
             method="GET",
-            url=f"/v1/files/{file_id}",
+            url=f"/v1/files/{path_segment(file_id, 'file_id')}",
             headers=extra_headers or {},
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )
@@ -229,7 +230,7 @@ class AsyncFiles:
 
         opts = RequestOptions(
             method="GET",
-            url=f"/v1/files/{file_id}/content",
+            url=f"/v1/files/{path_segment(file_id, 'file_id')}/content",
             headers=extra_headers or {},
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )
@@ -246,7 +247,7 @@ class AsyncFiles:
 
         opts = RequestOptions(
             method="DELETE",
-            url=f"/v1/files/{file_id}",
+            url=f"/v1/files/{path_segment(file_id, 'file_id')}",
             headers=extra_headers or {},
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )

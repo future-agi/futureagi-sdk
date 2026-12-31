@@ -518,6 +518,8 @@ A connection-establishment or connection-pool failure before send raises
 `error.request_not_sent is True`. The same typed evidence is available
 on sync and async non-streaming connection errors after their retry budget is
 exhausted. `False` means there is no pre-send proof, not that dispatch occurred.
+A connection that is lost after the request went out raises `ConnectionLostError`.
+It is not an `APIConnectionError`, because the gateway may have run the request.
 
 If your application wants one additional attempt, catch only the stream-opening
 error and require the boolean `True`, not a message or a timeout class alone:
