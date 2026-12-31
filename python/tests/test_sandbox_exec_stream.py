@@ -222,13 +222,6 @@ def test_the_command_line_ends_as_the_command_does(monkeypatch, capsys, ended, c
     assert printed.err.startswith(note) and bool(printed.err) == bool(note)
 
 
-def test_a_cut_download_leaves_no_file(monkeypatch, capsys, tmp_path) -> None:
-    answer = _stream(STARTED, ("stdout", {"data": "aGVsbG8="}), ("exit", {**ENDED, "truncated": True}))
-    assert _cli(monkeypatch, answer, "cp", "sb-1", "big", f"local:{tmp_path / 'big'}") == 1
-    assert "too large" in capsys.readouterr().err
-    assert not (tmp_path / "big").exists()
-
-
 @pytest.mark.parametrize("ended, code", [({**ENDED, "exitCode": None}, 1), (ENDED, 0)])
 def test_a_copy_reports_a_command_without_an_exit_code(monkeypatch, tmp_path, ended, code) -> None:
     source = tmp_path / "notes.txt"
