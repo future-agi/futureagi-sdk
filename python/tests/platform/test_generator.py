@@ -170,18 +170,19 @@ def test_mcp_names_keep_existing_tools_or_follow_the_id():
     # three integration source reads (list_integration_connections, list_source_repositories,
     # list_source_branches): 247. Plus 2 RL run tools: 249. Product 4c79cf8240 adds
     # replace_skill_version_labels: 250. The skill release request preview and submit
-    # tools: 252 in all.
+    # tools: 252. The 27th epoch tool, get_evidence_import_case, makes 253; the other 25 that came
+    # with it are in the catalog's mcp_tools_without_entry.
     ops = {o.id: o for o in generate.load(CONTRACT, CATALOG)}
     names = {op_id: ops[op_id].surfaces["mcp"]["name"] for op_id in MCP_IDS}
     assert len(set(names.values())) == len(MCP_IDS)
     sql_names = {name for key, name in names.items() if key.startswith("sql.")}
     assert sql_names == {"run_sql", "get_sql_result", "cancel_sql", "get_sql_catalog"}
     epoch_names = {name for key, name in names.items() if ops[key].surfaces["mcp"]["group"] == "epoch"}
-    assert epoch_names == set(CONTRACT["x-contract-sources"]["epoch"]["tools"]) and len(epoch_names) == 26
+    assert epoch_names == set(CONTRACT["x-contract-sources"]["epoch"]["tools"]) and len(epoch_names) == 27
     assert names["simulation.executions.insights.get"] == "get_debug_failures"
     skill_names = {name for key, name in names.items() if ops[key].surfaces["mcp"]["group"] == "skills"}
     assert skill_names == set(CONTRACT["x-contract-sources"]["skills"]["tools"]) and len(skill_names) == 16
-    assert len(names) == 252
+    assert len(names) == 253
     assert names["simulation.jobs.create"] == "create_environment_build"
     assert names["datasets.list"] == "list_datasets"
     assert names["traces.list"] == "search_traces"
@@ -203,6 +204,7 @@ def test_mcp_names_keep_existing_tools_or_follow_the_id():
         ({"surfaces": {"mcp": {"access": "read"}}}, "mcp.group is required"),
         ({"surfaces": {"sdk": {"stability": "alpha"}}}, "stability"),
         ({"surfaces": {"sdk": False, "mcp": False}}, "ships to no surface"),
+        ({"surfaces": {"sdk": {}, "mcp": {"group": "d", "access": "read", "not_offered": ["nope"]}}}, "not an optional query or body param"),
         ({"operation": {"method": "GET", "path": "/nope/"}}, "not in the contract"),
         (
             {

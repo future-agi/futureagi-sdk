@@ -12,8 +12,9 @@ slice, and BACKEND_VERSION is not a claim that the pinned image serves the scope
 
 Before writing, every scoped MCP mapping is checked against the product tool it names:
 the scope's tool set, group, access and open-world hints, method, path and operationId, the
-placement, requiredness and wire schema of each input, page caps, response unwrapping, and,
-for the scopes in DESCRIBED_SCOPES, the description byte for byte (check_mcp_descriptions.py).
+placement, requiredness and wire schema of each input (without those that the catalog lists in
+`mcp.not_offered`), page caps and response unwrapping. Descriptions are not compared: the
+product writes a tool's for an agent, which gets other answers than the SDK (shortened, redacted).
 
 `--scopes` re-syncs only the named scopes; the default is every scope. Every other scope is
 pinned: its paths, definitions, catalog entries and x-contract-sources record stay exactly as
@@ -31,14 +32,13 @@ import re
 import subprocess
 from pathlib import Path
 
-import check_mcp_descriptions
 import sync_contract
 import yaml
 from generator.catalog import Op, load, resolve
 
 SWAGGER = "api_contracts/openapi/swagger.json"
 MCP = "futureagi/mcp_server/catalog/tools.generated.json"
-TOOLS_YAML = check_mcp_descriptions.TOOLS_YAML
+TOOLS_YAML = "futureagi/mcp_server/catalog/tools.yaml"
 
 # A scope is a set of product MCP tools: a fixed list, or every tool of one product MCP group.
 # `path_prefix` ties a scope's catalog ids to its routes; `idempotent_is_get` is the SQL rule
@@ -64,7 +64,6 @@ SCOPES: dict[str, dict] = {
         "include_sdk_only": True,
     },
 }
-DESCRIBED_SCOPES = ("epoch",)  # catalog descriptions copied from product tools.yaml
 
 
 def _blob(repo: Path, commit: str, path: str) -> bytes:
@@ -134,12 +133,16 @@ def _check_mcp_parameters(
     *,
     max_page_size: dict | None = None,
     extra_required: tuple[str, ...] = (),
+    not_offered: tuple[str, ...] = (),
 ) -> None:
-    """Compare a scoped tool's input placement, requiredness and schemas to OpenAPI."""
-    expected = {loc: sorted(p.name for p in op.params_in(loc)) for loc in ("path", "query", "body")}
+    """Compare a scoped tool's input placement, requiredness and schemas to OpenAPI.
+
+    `not_offered` names the optional inputs of the route that the product leaves out of the tool.
+    The SDK keeps them."""
+    expected = {loc: sorted(p.name for p in op.params_in(loc) if p.name not in not_offered) for loc in ("path", "query", "body")}
     actual = tool["request"]["parameters"]
     headers = actual.get("headers")
-    params = {p.name: p for p in op.params}
+    params = {p.name: p for p in op.params if p.name not in not_offered}
     has_idempotency_header = (
         headers == {"idempotency_key": "Idempotency-Key"}
         and bool(op.surfaces.get("sdk", {}).get("idempotency_key"))
@@ -263,6 +266,7 @@ def _check_tool(spec: dict, entry: dict, op: Op, tool: dict, scope: dict) -> Non
         tool,
         max_page_size=mapping.get("max_page_size"),
         extra_required=tuple(mapping.get("required") or ()),
+        not_offered=tuple(mapping.get("not_offered") or ()),
     )
 
 
@@ -278,12 +282,12 @@ def _merge_paths(baseline: dict, scoped: dict) -> dict:
     return merged
 
 
-def check_scopes(source: dict, source_raw: bytes, manifest: dict, yaml_raw: bytes,
+def check_scopes(source: dict, source_raw: bytes, manifest: dict,
                  entries: list[dict], *, scopes: tuple[str, ...] | None = None,
                  pinned: dict[str, list[str]] | None = None,
                  ) -> tuple[dict[str, set[str]], dict[str, list[dict]], list[dict]]:
-    """Check the scoped catalog entries against one product commit's OpenAPI, MCP manifest and
-    tools.yaml, all passed in already read. Returns (tool names per scope, catalog entries per
+    """Check the scoped catalog entries against one product commit's OpenAPI and MCP manifest,
+    both passed in already read. Returns (tool names per scope, catalog entries per
     scope, unscoped entries) and raises ValueError on the first mismatch.
 
     compose() runs this before it writes the slice; pair_check.py runs it against the product
@@ -346,12 +350,6 @@ def check_scopes(source: dict, source_raw: bytes, manifest: dict, yaml_raw: byte
         for op, entry in zip(load(source, {"operations": selected}), selected):
             if "mcp" in op.surfaces:
                 _check_tool(source, entry, op, tools[op.surfaces["mcp"]["name"]], SCOPES[name])
-        if name in DESCRIBED_SCOPES:
-            problems = check_mcp_descriptions.compare(
-                {"operations": entries}, check_mcp_descriptions.yaml_tools(yaml_raw), groups=(SCOPES[name]["product_group"],)
-            )
-            if problems:
-                raise ValueError(f"{name} descriptions differ from product tools.yaml: " + "; ".join(problems))
     return scoped_names, in_scope, existing
 
 
@@ -417,7 +415,7 @@ def compose(product: Path, commit: str, baseline_sdk: str, scopes: tuple[str, ..
             if not isinstance(old_sources.get(name), dict):
                 raise ValueError(f"the SDK baseline records no {name} source to pin")
             pinned[name] = old_sources[name]["tools"]
-    scoped_names, in_scope, existing = check_scopes(source, source_raw, manifest, yaml_raw, entries,
+    scoped_names, in_scope, existing = check_scopes(source, source_raw, manifest, entries,
                                                     scopes=selection, pinned=pinned)
     if not partial:
         # Upgrading every scope at once: the product must still serve each unscoped route.

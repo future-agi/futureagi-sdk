@@ -41,10 +41,10 @@
   },
   "x-contract-sources": {
     "sql": {
-      "backend_commit": "59f79ef4f3213b2a1e782162c8f8028e2defeb07",
-      "openapi_sha256": "130bc86438ccf4db4585ac364a62f2912c047532302b392ee936f2af3a9473d3",
-      "mcp_sha256": "55bba4bab70f27b4cfd5ea49d0dca2a35b7119feae240972d6089aa20a8ca0f6",
-      "tools_yaml_sha256": "91311d842e76bbd2f6368ca885046a547666f295099dc71badb44d388c96a06f",
+      "backend_commit": "e14b7b332705d5d5f226c8ba0ee29a8f6de8f8bb",
+      "openapi_sha256": "36495ce9397cd0b818b2023000b920bca1593a03e5172ad9598ca7e696dad11e",
+      "mcp_sha256": "89ddb3a0aaf0dd252a4f56af41b804611588b4ae4ea4406f1d623c6a072e8453",
+      "tools_yaml_sha256": "e2e9e2ba3bef1c14a68b26c59e115d0b274acca8b7d0422d3c699437cf086b20",
       "tools": [
         "cancel_sql",
         "get_sql_catalog",
@@ -53,10 +53,10 @@
       ]
     },
     "epoch": {
-      "backend_commit": "59f79ef4f3213b2a1e782162c8f8028e2defeb07",
-      "openapi_sha256": "130bc86438ccf4db4585ac364a62f2912c047532302b392ee936f2af3a9473d3",
-      "mcp_sha256": "55bba4bab70f27b4cfd5ea49d0dca2a35b7119feae240972d6089aa20a8ca0f6",
-      "tools_yaml_sha256": "91311d842e76bbd2f6368ca885046a547666f295099dc71badb44d388c96a06f",
+      "backend_commit": "e14b7b332705d5d5f226c8ba0ee29a8f6de8f8bb",
+      "openapi_sha256": "36495ce9397cd0b818b2023000b920bca1593a03e5172ad9598ca7e696dad11e",
+      "mcp_sha256": "89ddb3a0aaf0dd252a4f56af41b804611588b4ae4ea4406f1d623c6a072e8453",
+      "tools_yaml_sha256": "e2e9e2ba3bef1c14a68b26c59e115d0b274acca8b7d0422d3c699437cf086b20",
       "tools": [
         "add_evidence_import_cases",
         "create_evidence_import",
@@ -69,6 +69,7 @@
         "get_epoch_coding_agent_brief",
         "get_epoch_launch_options",
         "get_evidence_import",
+        "get_evidence_import_case",
         "get_issue_epoch",
         "get_issue_epoch_plan",
         "launch_epoch",
@@ -87,10 +88,10 @@
       ]
     },
     "skills": {
-      "backend_commit": "59f79ef4f3213b2a1e782162c8f8028e2defeb07",
-      "openapi_sha256": "130bc86438ccf4db4585ac364a62f2912c047532302b392ee936f2af3a9473d3",
-      "mcp_sha256": "55bba4bab70f27b4cfd5ea49d0dca2a35b7119feae240972d6089aa20a8ca0f6",
-      "tools_yaml_sha256": "91311d842e76bbd2f6368ca885046a547666f295099dc71badb44d388c96a06f",
+      "backend_commit": "e14b7b332705d5d5f226c8ba0ee29a8f6de8f8bb",
+      "openapi_sha256": "36495ce9397cd0b818b2023000b920bca1593a03e5172ad9598ca7e696dad11e",
+      "mcp_sha256": "89ddb3a0aaf0dd252a4f56af41b804611588b4ae4ea4406f1d623c6a072e8453",
+      "tools_yaml_sha256": "e2e9e2ba3bef1c14a68b26c59e115d0b274acca8b7d0422d3c699437cf086b20",
       "tools": [
         "get_agent_context",
         "get_agent_context_snapshot",
@@ -111,18 +112,18 @@
       ]
     },
     "rl": {
-      "backend_commit": "59f79ef4f3213b2a1e782162c8f8028e2defeb07",
-      "openapi_sha256": "130bc86438ccf4db4585ac364a62f2912c047532302b392ee936f2af3a9473d3",
-      "mcp_sha256": "55bba4bab70f27b4cfd5ea49d0dca2a35b7119feae240972d6089aa20a8ca0f6",
-      "tools_yaml_sha256": "91311d842e76bbd2f6368ca885046a547666f295099dc71badb44d388c96a06f",
+      "backend_commit": "e14b7b332705d5d5f226c8ba0ee29a8f6de8f8bb",
+      "openapi_sha256": "36495ce9397cd0b818b2023000b920bca1593a03e5172ad9598ca7e696dad11e",
+      "mcp_sha256": "89ddb3a0aaf0dd252a4f56af41b804611588b4ae4ea4406f1d623c6a072e8453",
+      "tools_yaml_sha256": "e2e9e2ba3bef1c14a68b26c59e115d0b274acca8b7d0422d3c699437cf086b20",
       "tools": [
         "create_rl_run",
         "list_rl_run_episodes"
       ]
     },
     "other": {
-      "sdk_commit": "00910709a8f1a58807a6656dfbc2e114bfc5e713",
-      "slice_sha256": "65c97cc22fb8b0487b0acb5ff5eebae2ac268dceb9179c452c25904206b5312d",
+      "sdk_commit": "3d989b842dd5dcf061ff82fcb389f8b4abbd4fc2",
+      "slice_sha256": "5f6320e8b94645bfdfbc51216ec892b5468a9124dbf026e1399131cd860debee",
       "openapi_sha256": "d12460b9de1911230ee8fbb60f832a308416c542287e01602ec10c59acc870b2"
     }
   },
@@ -16436,6 +16437,51 @@
           "simulate"
         ],
         "x-runtime-request-validation": true,
+        "x-runtime-response-validation": true
+      }
+    },
+    "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/cases/{case_id}/": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "import_id",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "case_id",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "get": {
+        "operationId": "simulate_api_harness-environments_evidence_import_case",
+        "description": "One case of an import with its source read now, redacted, and the\nscenario the builder drafted for it.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "schema": {
+              "$ref": "#/definitions/EvidenceImportCaseDetail"
+            }
+          },
+          "default": {
+            "description": "Default error response",
+            "schema": {
+              "$ref": "#/definitions/ManagementAPIErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "simulate"
+        ],
         "x-runtime-response-validation": true
       }
     },
@@ -43986,6 +44032,169 @@
         }
       }
     },
+    "EvidenceDraft": {
+      "required": [
+        "name",
+        "instruction",
+        "tests",
+        "use_case",
+        "fixture",
+        "sub_goals",
+        "actors",
+        "door_problem"
+      ],
+      "type": "object",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "instruction": {
+          "title": "Instruction",
+          "type": "string"
+        },
+        "tests": {
+          "title": "Tests",
+          "type": "string"
+        },
+        "use_case": {
+          "title": "Use case",
+          "type": "string"
+        },
+        "fixture": {
+          "title": "Fixture",
+          "type": "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          "description": "Any valid JSON value."
+        },
+        "sub_goals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/EvidenceDraftCheck"
+          }
+        },
+        "actors": {
+          "description": "The scenario's actors, as a run reads them.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/EvidenceDraftActor"
+          }
+        },
+        "door_problem": {
+          "title": "Door problem",
+          "type": "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          "description": "Any valid JSON value."
+        }
+      },
+      "x-nullable": true
+    },
+    "EvidenceDraftActor": {
+      "description": "The scenario's actors, as a run reads them.",
+      "required": [
+        "id"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "minLength": 1
+        },
+        "instruction": {
+          "title": "Instruction",
+          "type": "string"
+        },
+        "knowledge": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "trigger": {
+          "$ref": "#/definitions/HarnessEnvironmentCallActorTrigger"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/EvidenceDraftActorAction"
+          }
+        }
+      }
+    },
+    "EvidenceDraftActorAction": {
+      "required": [
+        "action"
+      ],
+      "type": "object",
+      "properties": {
+        "action": {
+          "title": "Action",
+          "type": "string",
+          "minLength": 1
+        },
+        "arguments": {
+          "title": "Arguments",
+          "type": "object"
+        },
+        "trigger": {
+          "$ref": "#/definitions/HarnessEnvironmentCallActorTrigger"
+        }
+      }
+    },
+    "EvidenceDraftCheck": {
+      "required": [
+        "name",
+        "what",
+        "critical",
+        "new"
+      ],
+      "type": "object",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "minLength": 1
+        },
+        "what": {
+          "title": "What",
+          "type": "string"
+        },
+        "critical": {
+          "title": "Critical",
+          "type": "boolean"
+        },
+        "new": {
+          "title": "New",
+          "description": "Added to the environment's checks when the draft is added.",
+          "type": "boolean"
+        }
+      }
+    },
+    "EvidenceDraftNotes": {
+      "required": [
+        "happened",
+        "assumptions"
+      ],
+      "type": "object",
+      "properties": {
+        "happened": {
+          "title": "Happened",
+          "type": "string"
+        },
+        "assumptions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "x-nullable": true
+    },
     "EvidenceDraftRef": {
       "required": [
         "id",
@@ -44442,6 +44651,237 @@
         },
         "expected_outcome": {
           "$ref": "#/definitions/EvidenceExpectedOutcome"
+        }
+      }
+    },
+    "EvidenceImportCaseDetail": {
+      "required": [
+        "id",
+        "source_id",
+        "name",
+        "status",
+        "reason",
+        "source_available",
+        "scenario_key",
+        "scenario_name",
+        "new_checks",
+        "changed_since_import",
+        "also_from",
+        "duplicate_of",
+        "trace_ids",
+        "started_at",
+        "ended_at",
+        "transcript",
+        "tool_calls",
+        "tool_inputs",
+        "tool_outputs",
+        "starting_state",
+        "labels",
+        "expected_outcome",
+        "source_ref",
+        "reason_code",
+        "shows",
+        "draft",
+        "notes",
+        "evidence_class",
+        "redaction_counts",
+        "tools"
+      ],
+      "type": "object",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string",
+          "format": "uuid"
+        },
+        "source_id": {
+          "title": "Source id",
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "title": "Name",
+          "description": "A transcript's name as the person gave it, redacted; a dataset row's place in the import and its dataset ('Row 2 \u00b7 Support evals'); blank for an Observe source.",
+          "type": "string"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string",
+          "enum": [
+            "pending",
+            "queued",
+            "rejected",
+            "merged",
+            "unavailable",
+            "drafted",
+            "blocked",
+            "added",
+            "discarded",
+            "duplicate"
+          ]
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "simulated": {
+          "title": "Simulated",
+          "description": "True when this case came from a simulated conversation rather than production traffic.",
+          "type": "boolean",
+          "default": false
+        },
+        "source_available": {
+          "title": "Source available",
+          "description": "False once Observe or the dataset no longer holds the source: its provenance is unavailable, though what became of the case stands. Always true for a transcript, whose text is stored.",
+          "type": "boolean"
+        },
+        "scenario_key": {
+          "title": "Scenario key",
+          "description": "The drafted scenario's key, once drafted.",
+          "type": "string"
+        },
+        "scenario_name": {
+          "title": "Scenario name",
+          "description": "The drafted scenario's title, once drafted; blank when the builder gave none.",
+          "type": "string"
+        },
+        "new_checks": {
+          "description": "Checks this case adds to the environment when it is added: each one is new, never a change to an existing check.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/EvidenceNewCheck"
+          }
+        },
+        "changed_since_import": {
+          "title": "Changed since import",
+          "description": "Null when unknown: the source is gone, or part of it could not be read now or when the import was made. Always null for a transcript, which has no source to read again.",
+          "type": "boolean",
+          "x-nullable": true
+        },
+        "also_from": {
+          "title": "Also from",
+          "description": "How many more sources hold this case: the same source or the same conversation imported again, in this import or a later one.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "duplicate_of": {
+          "$ref": "#/definitions/EvidenceDuplicateOf"
+        },
+        "trace_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "started_at": {
+          "title": "Started at",
+          "type": "string",
+          "format": "date-time",
+          "x-nullable": true
+        },
+        "ended_at": {
+          "title": "Ended at",
+          "type": "string",
+          "format": "date-time",
+          "x-nullable": true
+        },
+        "transcript": {
+          "$ref": "#/definitions/EvidenceTranscript"
+        },
+        "tool_calls": {
+          "$ref": "#/definitions/EvidenceToolCalls"
+        },
+        "tool_inputs": {
+          "$ref": "#/definitions/EvidencePart"
+        },
+        "tool_outputs": {
+          "$ref": "#/definitions/EvidencePart"
+        },
+        "starting_state": {
+          "$ref": "#/definitions/EvidencePart"
+        },
+        "labels": {
+          "$ref": "#/definitions/EvidenceLabels"
+        },
+        "expected_outcome": {
+          "$ref": "#/definitions/EvidenceExpectedOutcome"
+        },
+        "source_ref": {
+          "title": "Source ref",
+          "type": "string"
+        },
+        "source_unit": {
+          "title": "Source unit",
+          "type": "string"
+        },
+        "source_issue": {
+          "$ref": "#/definitions/EvidenceSourceIssue"
+        },
+        "source_run_id": {
+          "title": "Source run id",
+          "type": "string",
+          "format": "uuid",
+          "x-nullable": true
+        },
+        "source_scenario_key": {
+          "title": "Source scenario key",
+          "type": "string"
+        },
+        "reproduction": {
+          "$ref": "#/definitions/CaseReproduction"
+        },
+        "reason_code": {
+          "title": "Reason code",
+          "type": "string",
+          "enum": [
+            "",
+            "no_starting_state",
+            "not_drafted",
+            "builder_changed_environment",
+            "drafting_failed",
+            "timed_out",
+            "unreadable_draft",
+            "no_version"
+          ]
+        },
+        "shows": {
+          "title": "Shows",
+          "type": "string",
+          "enum": [
+            "",
+            "failure",
+            "success",
+            "partial"
+          ]
+        },
+        "draft": {
+          "$ref": "#/definitions/EvidenceDraft"
+        },
+        "notes": {
+          "$ref": "#/definitions/EvidenceDraftNotes"
+        },
+        "evidence_class": {
+          "title": "Evidence class",
+          "description": "observed: the starting state was recorded. synthetic: the starting records are made up and labelled. conversation: no starting state, so checks on records are unmeasured.",
+          "type": "string",
+          "enum": [
+            "observed",
+            "synthetic",
+            "conversation"
+          ]
+        },
+        "redaction_counts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/EvidenceRedactionCount"
+          }
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/EvidenceTool"
+          }
         }
       }
     },
@@ -45118,6 +45558,38 @@
         }
       }
     },
+    "EvidenceRedactionCount": {
+      "required": [
+        "entity",
+        "count",
+        "replacement"
+      ],
+      "type": "object",
+      "properties": {
+        "entity": {
+          "title": "Entity",
+          "type": "string",
+          "enum": [
+            "names",
+            "phone_numbers",
+            "emails",
+            "addresses",
+            "account_numbers",
+            "other"
+          ]
+        },
+        "count": {
+          "title": "Count",
+          "type": "integer",
+          "minimum": 0
+        },
+        "replacement": {
+          "title": "Replacement",
+          "description": "One replacement, never the value it replaced.",
+          "type": "string"
+        }
+      }
+    },
     "EvidenceRedactionFinding": {
       "required": [
         "case_id",
@@ -45549,6 +46021,25 @@
         "source_ref": {
           "title": "Source ref",
           "type": "string"
+        }
+      }
+    },
+    "EvidenceTool": {
+      "required": [
+        "name",
+        "in_world"
+      ],
+      "type": "object",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string",
+          "minLength": 1
+        },
+        "in_world": {
+          "title": "In world",
+          "description": "False for a tool only production has: the world has none.",
+          "type": "boolean"
         }
       }
     },

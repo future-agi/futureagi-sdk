@@ -112,8 +112,6 @@ def test_a_pinned_scope_ignores_an_extra_product_tool(paired_sync):
     # The product adds an Epoch tool the SDK catalog does not map yet.
     tool = {**copy.deepcopy(state["tools"]["get_epoch"]), "name": "get_epoch_tomorrow"}
     state["manifest"]["tools"].append(tool)
-    described = next(t for t in state["tools_yaml"]["tools"] if t["name"] == "get_epoch")
-    state["tools_yaml"]["tools"].append({**described, "name": "get_epoch_tomorrow"})
     with pytest.raises(ValueError, match=r"one catalog mapping per epoch tool: missing \['get_epoch_tomorrow'\]"):
         compose()
     assert compose(("skills",))["x-contract-sources"]["epoch"] == SPEC["x-contract-sources"]["epoch"]
@@ -273,11 +271,18 @@ def test_an_epoch_catalog_entry_needs_a_product_epoch_tool(scoped_sync):
         compose()
 
 
-def test_scoped_sync_rejects_epoch_description_drift(scoped_sync):
+def test_an_input_the_product_leaves_out_of_a_tool_is_named_in_the_catalog(scoped_sync):
     compose, state = scoped_sync
-    entry = next(t for t in state["tools_yaml"]["tools"] if t["name"] == "list_epochs")
-    entry["description"] = entry["description"].replace("newest first", "newest  first")
-    with pytest.raises(ValueError, match="descriptions differ"):
+    tool = state["tools"]["create_evidence_import"]
+    assert "topic" not in tool["inputSchema"]["properties"]  # not_offered; the contract and the SDK have it
+    compose()
+    # Offered after all, or another input left out: the catalog has to follow.
+    tool["request"]["parameters"]["body"].append("topic")
+    with pytest.raises(ValueError, match=r"parameter placement mismatch: simulation\.environments\.evidence_imports\.create"):
+        compose()
+    tool["request"]["parameters"]["body"].remove("topic")
+    tool["request"]["parameters"]["body"].remove("dataset_id")
+    with pytest.raises(ValueError, match="parameter placement mismatch"):
         compose()
 
 

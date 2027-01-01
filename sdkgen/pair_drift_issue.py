@@ -58,10 +58,8 @@ def drifted(product: Path, sha: str) -> tuple[list[str], list[str]]:
     no entry for), read at `sha` the way pair_check.py reads it."""
     spec = json.loads(pair_check._git(product, "show", f"{sha}:{pair_check.SWAGGER}"))
     manifest = json.loads(pair_check._git(product, "show", f"{sha}:{pair_check.MCP}"))
-    tools_yaml = yaml.safe_load(pair_check._git(product, "show", f"{sha}:{pair_check.TOOLS_YAML}"))
     committed = json.loads(pair_check.SLICE.read_text())
     entries = yaml.safe_load(pair_check.CATALOG.read_text())["operations"]
-    described = {tool["name"]: tool.get("description") for tool in (tools_yaml or {}).get("tools", [])}
     tools = {tool["name"]: tool for tool in manifest.get("tools", []) if "name" in tool}
     ops: set[str] = set()
     known: dict[str, set[str]] = {scope: set() for scope in sync_scoped_contract.SCOPES}
@@ -73,8 +71,6 @@ def drifted(product: Path, sha: str) -> tuple[list[str], list[str]]:
         if name:
             known[scope].add(name)
         if pair_check.compare_projection(spec, committed, [entry], scope):
-            ops.add(entry["id"])
-        elif scope in sync_scoped_contract.DESCRIBED_SCOPES and described.get(name) != entry.get("description"):
             ops.add(entry["id"])
     new = sorted(
         name for scope in sync_scoped_contract.SCOPES

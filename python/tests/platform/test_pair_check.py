@@ -125,14 +125,14 @@ def test_an_epoch_tool_that_left_the_group_fails(tmp_path, product):
     assert "epoch scope mismatch: simulation.epochs.get is in MCP group epoch" in problem
 
 
-def test_an_epoch_description_must_match_tools_yaml_byte_for_byte(tmp_path, product):
+def test_a_tool_text_is_the_products_own_wherever_it_is_written(tmp_path, product):
     path, built = product
-    entry = next(t for t in built["tools_yaml"]["tools"] if t["name"] == "list_epochs")
-    entry["description"] += " "
+    for tool in built["tools"].values():
+        tool["description"] = "a text for an agent"
+    for tool in built["tools_yaml"]["tools"]:  # the product can keep the texts in other files
+        tool.pop("description", None)
     code, record = _run(tmp_path, path, _commit(path, built))
-    assert code == 1
-    (problem,) = record["problems"]
-    assert "epoch descriptions differ from product tools.yaml" in problem and "list_epochs" in problem
+    assert (code, record["problems"]) == (0, [])
 
 
 def test_a_sql_route_the_product_moved_fails(tmp_path, product):
