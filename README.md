@@ -69,7 +69,7 @@ export FI_SECRET_KEY="your_secret"
 
 Active packages for Future AGI SDK workflows:
 
-- **Python SDK (`futureagi`):** unified package for platform APIs, datasets, prompts, experiments, sandboxes (`fi.sandbox`), fleet governance (`fi.fleet` / `FleetClient`), gateway access (`fi.gateway`), and the `futureagi-py` command (`futureagi-py sandbox`, `futureagi-py evals`, `futureagi-py experiments`). The command `futureagi` belongs to the [Future AGI CLI](https://github.com/future-agi/futureagi-cli) (`@future-agi/cli` on npm).
+- **Python SDK (`futureagi`):** unified package for platform APIs, datasets, prompts, experiments, sandboxes (`fi.sandbox`), fleet governance (`fi.fleet` / `FleetClient`), gateway access (`fi.gateway`), and the `futureagi-py` command (`futureagi-py sandbox`, `futureagi-py evals`, `futureagi-py experiments`). The command `futureagi` belongs to the [Future AGI CLI](https://www.npmjs.com/package/@future-agi/cli) (`@future-agi/cli` on npm).
 - **TypeScript SDK (`@future-agi/sdk`):** unified package for platform APIs, datasets (`ModelTypes`, `Dataset`), prompts, experiments, sandboxes, and telemetry.
 - **Agent Learning Kit (`agent-learning-kit` / `@future-agi/agent-learning-kit`):** local agent evaluations (`fi.evals`), optimization, and environment evaluation workflows.
 

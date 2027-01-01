@@ -25,7 +25,7 @@ npm audit signatures
 
 In all commands, replace `<version>` with the version of the release, such as `1.2.3`.
 
-1. Download the release archive(s) and verification bundle from the GitHub Release for the tag, `python-v<version>` or `typescript-v<version>`. Releases up to 0.9.0 (Python) and 0.4.0 (TypeScript) have no files to download:
+1. Download the release archive(s) and verification bundle from the GitHub Release for the tag, `python-v<version>` or `typescript-v<version>`. Releases up to 0.10.0 (Python) and 0.5.0 (TypeScript) have no files to download, and 0.10.0 and 0.5.0 are tags that were not published to PyPI or npm:
 
 ```bash
 gh release download python-v<version> \
