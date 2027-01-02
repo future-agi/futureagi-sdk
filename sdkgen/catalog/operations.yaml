@@ -13,11 +13,45 @@
 #   pagination: how the SDK auto-paginates (page param, size param, first page,
 #               where the items are, and `next` or `total_pages` to know when to stop)
 #
-# MCP names follow future-agi/futureagi/mcp_server/catalog/tools.yaml: all 243 product tools, once
-# the product's versioned agent and environment MCP tools land. Check with
+#   not_offered (mcp): optional inputs of the route that the product leaves out of the tool.
+#               The SDK method keeps them.
+#
+# MCP names follow future-agi/futureagi/mcp_server/catalog/tools.yaml: all 278 product tools, as
+# the mcp surface of an operation or in the list below. Check with
 # `sdkgen/check_mcp_parity.py --ref <product ref>` (its default is BACKEND_VERSION).
 
 version: 1
+
+# Product tools that no entry in `operations` names. When an entry names one, it goes from here.
+mcp_tools_without_entry:
+  # The SDK has the route, under another name:
+  - add_annotation_queue_items  # annotation_queues.items.add
+  - create_annotation_queue  # annotation_queues.create
+  - create_prompt_with_text  # prompts.create_draft
+  - delete_prompt_template  # prompts.delete
+  - get_experiment_results  # experiments.stats
+  - list_annotation_labels  # annotations.labels.list
+  - list_prompt_labels  # prompts.labels.list
+  - stop_dataset_evaluation  # datasets.stop_eval
+  - stop_experiment  # experiments.stop
+  - stop_optimization_run  # optimizations.stop
+  # No SDK method yet:
+  - add_traces_to_dataset
+  - change_dataset_column_type
+  - create_alert_rule
+  - create_dataset_with_columns
+  - delete_dataset_column
+  - delete_dataset_rows
+  - delete_eval_task
+  - delete_eval_template
+  - list_eval_task_errors
+  - run_evaluation
+  - set_default_prompt_version
+  - start_error_cluster_analysis
+  - stop_simulation_run
+  - update_alert_rule
+  - update_error_cluster
+
 operations:
 
 # Isolated consumption; no legacy route fallback or implicit lease renewal.
@@ -2216,9 +2250,9 @@ operations:
 # --------------------------------------------------------------------------- #
 # Debug failures, evidence imports and Epoch: the product's MCP group `epoch`
 # (futureagi/mcp_server/catalog/tools.yaml), from a failing run to a shipped
-# change. Each description is the product tool's, byte for byte, at the commit
-# in contracts/swagger.json x-contract-sources.skills; check_mcp_descriptions.py
-# compares them. The contract for these operations comes from that commit too
+# change. The descriptions are the SDK's own: the product writes those of its tools
+# for an agent, whose answers are shortened and redacted. The contract for these
+# operations comes from the commit in contracts/swagger.json x-contract-sources.epoch
 # (sync_scoped_contract.py). Nine of them need the fix_my_agent entitlement.
 # --------------------------------------------------------------------------- #
 
@@ -2248,7 +2282,7 @@ operations:
   operation: {method: POST, path: '/simulate/api/harness-environments/{id}/evidence-imports/'}
   surfaces:
     sdk: {}
-    mcp: {name: create_evidence_import, group: epoch, access: write}
+    mcp: {name: create_evidence_import, group: epoch, access: write, not_offered: [topic]}
 
 - id: simulation.environments.evidence_imports.get
   description: Return one evidence import and its cases, read again from their sources, to review the drafted scenarios.
@@ -2256,6 +2290,13 @@ operations:
   surfaces:
     sdk: {}
     mcp: {name: get_evidence_import, group: epoch, access: read}
+
+- id: simulation.environments.evidence_imports.get_case
+  description: Return one case of an evidence import, with its drafted scenario. No SDK method yet.
+  operation: {method: GET, path: '/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/cases/{case_id}/'}
+  surfaces:
+    sdk: false
+    mcp: {name: get_evidence_import_case, group: epoch, access: read}
 
 - id: simulation.environments.evidence_imports.draft
   description: Ask the environment's builder to draft a scenario for each waiting case of an evidence import. The builder calls models, so it may incur usage charges. Poll get_evidence_import to review the drafts.
@@ -2326,7 +2367,7 @@ operations:
   operation: {method: POST, path: /simulate/api/agent-fix-runs/}
   surfaces:
     sdk: {}
-    mcp: {name: launch_epoch, group: epoch, access: write, open_world: true}
+    mcp: {name: launch_epoch, group: epoch, access: write, open_world: true, required: [locked_paths]}
 
 - id: simulation.epochs.stop
   description: Stop a running Epoch. It ends as Stopped, and the environment does not change.
@@ -2354,14 +2395,14 @@ operations:
   operation: {method: POST, path: '/simulate/api/agent-fix-runs/{id}/candidates/{candidate_id}/make-default/'}
   surfaces:
     sdk: {}
-    mcp: {name: make_epoch_candidate_default, group: epoch, access: write, open_world: true}
+    mcp: {name: make_epoch_candidate_default, group: epoch, access: write, open_world: true, not_offered: [override_reason]}
 
 - id: simulation.epochs.candidates.open_pull_request
   description: "Open a pull request with an Epoch's winning candidate on a GitHub agent's repository. It is opened once. A candidate its checks refused is shipped only by a person, in Future AGI."
   operation: {method: POST, path: '/simulate/api/agent-fix-runs/{id}/candidates/{candidate_id}/pull-request/'}
   surfaces:
     sdk: {}
-    mcp: {name: open_epoch_candidate_pull_request, group: epoch, access: write, open_world: true}
+    mcp: {name: open_epoch_candidate_pull_request, group: epoch, access: write, open_world: true, not_offered: [override_reason]}
 
 - id: simulation.issue_epochs.plan
   description: "Return what an Epoch from an Error Feed issue starts with, before anything is drafted. It gives the environment, a sample of the issue's traces with why each was picked, the launch form's defaults, and why a start would be refused now. Supply project_id and cluster_id, the issue's ID; environment_id picks another environment. Read it before start_issue_epoch."
@@ -2396,14 +2437,14 @@ operations:
   operation: {method: POST, path: '/simulate/api/agent-fix-issues/{id}/run/', response_status: 202}
   surfaces:
     sdk: {}
-    mcp: {name: run_issue_epoch, group: epoch, access: write, open_world: true}
+    mcp: {name: run_issue_epoch, group: epoch, access: write, open_world: true, required: [locked_paths]}
 
 - id: simulation.issue_epochs.stop
   description: "Stop an Epoch from an issue before its Epoch starts. Drafting is dropped, or the baseline run is canceled; scenarios already added stay in the suite. A started Epoch stops with stop_epoch."
   operation: {method: POST, path: '/simulate/api/agent-fix-issues/{id}/stop/'}
   surfaces:
     sdk: {}
-    mcp: {name: stop_issue_epoch, group: epoch, access: write}
+    mcp: {name: stop_issue_epoch, group: epoch, access: destructive}
 
 - id: simulation.rl.evaluations.create
   description: Start a blind evaluation of a checkpoint on the environment's whole test split.

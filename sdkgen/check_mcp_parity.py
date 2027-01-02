@@ -13,6 +13,9 @@ agree at the backend release the SDK is synced to, so CI runs this against that 
 backend sync that brings new tools fails here until the catalog gets their entries, and a
 catalog entry for a tool the backend does not have fails too. The monorepo's E2E job runs
 the same comparison against its own tree, as a warning.
+
+The catalog's `mcp_tools_without_entry` lists the tools that no operation of the catalog names.
+They count as named, so the comparison stays exact in both directions.
 """
 from __future__ import annotations
 
@@ -46,8 +49,13 @@ def tool_names(tools: dict) -> set[str]:
 
 def compare(tools: dict, catalog: dict) -> list[str]:
     """Problems, in plain words; empty when the two lists agree."""
-    have, want = tool_names(tools), catalog_mcp_names(catalog)
+    have, mapped = tool_names(tools), catalog_mcp_names(catalog)
+    listed = catalog.get("mcp_tools_without_entry") or []
+    want = mapped | set(listed)
     problems = []
+    twice = {name for name in listed if name in mapped or listed.count(name) > 1}
+    if twice:
+        problems.append("tools named twice, in mcp_tools_without_entry and there or in an entry: " + ", ".join(sorted(twice)))
     if have - want:
         problems.append("MCP tools without a catalog entry (add them to sdkgen/catalog/operations.yaml): " + ", ".join(sorted(have - want)))
     if want - have:

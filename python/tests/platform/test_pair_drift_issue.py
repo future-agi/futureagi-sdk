@@ -101,9 +101,9 @@ def _run(tmp_path, path, sha, github):
     return drift.main(["--pair", str(out), "--product", str(path), "--repo", REPO, "--run-url", "https://run"], github)
 
 
-def _drift_a_description(built, name="list_epochs", suffix=" "):
-    entry = next(t for t in built["tools_yaml"]["tools"] if t["name"] == name)
-    entry["description"] += suffix
+def _drift_a_route(built, name="list_epochs"):
+    request = built["tools"][name]["request"]
+    built["source"]["paths"][request["path"]][request["method"].lower()]["description"] = "changed on the product"
 
 
 def test_a_clean_pairing_opens_nothing(tmp_path, product):
@@ -115,7 +115,7 @@ def test_a_clean_pairing_opens_nothing(tmp_path, product):
 
 def test_drift_opens_one_labelled_issue_naming_the_range_and_the_operation(tmp_path, product):
     path, built = product
-    _drift_a_description(built)
+    _drift_a_route(built)
     sha = _commit(path, built)
     github = FakeGitHub()
     assert _run(tmp_path, path, sha, github) == 0
@@ -129,7 +129,7 @@ def test_drift_opens_one_labelled_issue_naming_the_range_and_the_operation(tmp_p
 
 def test_the_same_drift_on_a_newer_product_commit_adds_nothing(tmp_path, product):
     path, built = product
-    _drift_a_description(built)
+    _drift_a_route(built)
     github = FakeGitHub()
     _run(tmp_path, path, _commit(path, built), github)
     newer = _commit(path, built)  # a later product commit with the same drift
@@ -140,10 +140,10 @@ def test_the_same_drift_on_a_newer_product_commit_adds_nothing(tmp_path, product
 
 def test_a_changed_drift_comments_on_the_open_issue_instead_of_opening_another(tmp_path, product):
     path, built = product
-    _drift_a_description(built)
+    _drift_a_route(built)
     github = FakeGitHub()
     _run(tmp_path, path, _commit(path, built), github)
-    _drift_a_description(built, name="get_epoch")
+    _drift_a_route(built, name="get_epoch")
     assert _run(tmp_path, path, _commit(path, built), github) == 0
     (issue,) = github.open()
     (comment,) = github.comments[issue["number"]]
@@ -162,7 +162,7 @@ def test_a_new_product_tool_in_a_scoped_group_is_named(tmp_path, product):
 def test_passing_again_closes_the_issue(tmp_path, product):
     path, built = product
     clean = copy.deepcopy(built)
-    _drift_a_description(built)
+    _drift_a_route(built)
     github = FakeGitHub()
     _run(tmp_path, path, _commit(path, built), github)
     assert _run(tmp_path, path, _commit(path, clean), github) == 0
@@ -175,7 +175,7 @@ def test_passing_again_closes_the_issue(tmp_path, product):
 def test_a_closed_issue_is_not_reused_and_a_new_drift_opens_one(tmp_path, product):
     path, built = product
     clean = copy.deepcopy(built)
-    _drift_a_description(built)
+    _drift_a_route(built)
     github = FakeGitHub()
     _run(tmp_path, path, _commit(path, built), github)
     _run(tmp_path, path, _commit(path, clean), github)
@@ -189,7 +189,7 @@ def test_an_issue_with_another_title_is_left_alone(tmp_path, product):
     github.labels.add(drift.LABEL)
     github.issues[1] = {"number": 1, "state": "open", "title": "someone else's note", "body": "", "labels": [drift.LABEL]}
     github.comments[1] = []
-    _drift_a_description(built)
+    _drift_a_route(built)
     _run(tmp_path, path, _commit(path, built), github)
     assert sorted(i["number"] for i in github.open()) == [1, 2]
     assert github.comments[1] == []
@@ -225,7 +225,7 @@ def test_catalog_scope_agrees_with_the_scoped_sync_on_the_committed_contract():
     built = fixture.product()
     fixture.fingerprint(built["manifest"])
     _, in_scope, _ = ssc.check_scopes(built["source"], json.dumps(built["source"]).encode(), built["manifest"],
-                                      yaml.safe_dump(built["tools_yaml"]).encode(), fixture.CATALOG["operations"])
+                                      fixture.CATALOG["operations"])
     expected = {entry["id"]: scope for scope, entries in in_scope.items() for entry in entries}
     found = {e["id"]: ssc.catalog_scope(e) for e in fixture.CATALOG["operations"] if ssc.catalog_scope(e)}
     assert found == expected and set(found.values()) == set(ssc.SCOPES)

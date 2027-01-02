@@ -14,7 +14,7 @@ from typing import Any
 SURFACES = {"sdk", "mcp"}  # a CLI would be a third surface on the same catalog
 STABILITY = {"stable", "beta", "deprecated"}
 MCP_ACCESS = {"read", "write", "destructive"}
-MCP_KEYS = {"name", "group", "access", "open_world", "max_page_size", "required", "stability"}
+MCP_KEYS = {"name", "group", "access", "open_world", "max_page_size", "required", "not_offered", "stability"}
 CONTRACT_FIXES = {"note", "untyped", "page_items", "returns", "definitions", "optional_in_response", "body", "body_fields", "body_required", "query"}
 FIX_TYPES = {"string", "integer", "number", "boolean", "object", "array", "file", "json"}
 DECODE_MODES = {"json", "text", "auto", "bytes"}  # bytes: lossless ZIP/download response
@@ -577,6 +577,10 @@ def _load_one(spec: dict, entry: dict, seen_mcp: set[str]) -> Op:
     for name in surfaces.get("mcp", {}).get("required", ()):
         if name not in input_names:
             raise CatalogError(f"{op_id}: mcp.required names {name!r}, which is not a query or body param")
+    optional_names = {p.name for p in params if p.location != "path" and not p.required}
+    for name in surfaces.get("mcp", {}).get("not_offered", ()):
+        if name not in optional_names:
+            raise CatalogError(f"{op_id}: mcp.not_offered names {name!r}, which is not an optional query or body param")
     if "mcp" in surfaces:
         name = surfaces["mcp"].get("name", op_id.replace(".", "_"))
         if name in seen_mcp:

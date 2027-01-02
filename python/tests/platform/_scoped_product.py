@@ -25,7 +25,7 @@ EPOCH_TOOLS = {
     "get_epoch_candidate_patch", "make_epoch_candidate_default", "open_epoch_candidate_pull_request",
     "get_epoch_coding_agent_brief", "get_epoch_attempt_verdict", "submit_epoch_attempt",
     "get_issue_epoch_plan", "list_issue_epochs", "start_issue_epoch", "get_issue_epoch",
-    "run_issue_epoch", "stop_issue_epoch",
+    "run_issue_epoch", "stop_issue_epoch", "get_evidence_import_case",
 }
 # The SQL tools' MCP inputs, written out rather than derived, so the gate is checked against an
 # independent statement of the product shape: (path, query, body, required).
@@ -76,14 +76,15 @@ def product() -> dict:
             continue
         mapping = op.surfaces["mcp"]
         name = mapping["name"]
-        placement = {loc: [p.name for p in op.params_in(loc)] for loc in ("path", "query", "body")}
+        offered = [p for p in op.params if p.name not in mapping.get("not_offered", ())]
+        placement = {loc: [p.name for p in offered if p.location == loc] for loc in ("path", "query", "body")}
         required = sorted({p.name for p in op.params if p.required} | set(mapping.get("required") or ()))
         if name in SQL_PROJECTIONS:
             path_names, query, body, sql_required = SQL_PROJECTIONS[name]
             assert {loc: sorted(names) for loc, names in placement.items()} == {
                 "path": sorted(path_names), "query": sorted(query), "body": sorted(body)}
             assert required == sorted(sql_required)
-        props = {p.name: mcp_input(p.schema) for p in op.params}
+        props = {p.name: mcp_input(p.schema) for p in offered}
         for field, cap in mapping.get("max_page_size", {}).items():
             props[field]["maximum"] = cap
         tools.append({
