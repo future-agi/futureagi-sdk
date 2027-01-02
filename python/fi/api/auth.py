@@ -284,7 +284,7 @@ class HttpClient:
             judging = _Judging(session, url, self._allow_insecure_http, direct)
             kwargs = {"auth": judging}
             if direct:
-                kwargs["proxies"] = _guard.requests_direct_proxies(url)
+                kwargs["proxies"] = _guard.requests_direct_proxies(url, session)
         try:
             return self._session.request(
                 method=method,
