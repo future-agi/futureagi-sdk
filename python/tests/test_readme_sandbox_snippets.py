@@ -1,4 +1,4 @@
-"""Every Python Sandbox snippet in the READMEs and docs must run (OME-1684).
+"""Every Python Sandbox snippet in the READMEs and docs must run.
 
 Each ```python fence in README.md, python/README.md and docs/ that uses `Sandbox`, `AsyncSandbox` or a client's
 `.sandboxes` is executed as written against an in-process mock of the `/workspace/sandboxes` API (httpx transports
@@ -26,6 +26,9 @@ SOURCES = [REPO / "README.md", REPO / "python" / "README.md", *sorted((REPO / "d
 # Fences may carry a title (the generated docs use "```python Python").
 FENCE = re.compile(r"^```python[^\n]*\n(.*?)^```", re.S | re.M)
 USES_SANDBOX = re.compile(r"\b(?:Async)?Sandbox\b|\.sandboxes\.")
+# What the service takes in a create; it refuses any other field and template.
+CREATE_FIELDS = {"name", "template", "image", "size", "limits", "network", "idleTtlSeconds", "metadata", "envs"}
+TEMPLATES = {"base", "python-data", "node-web", "browser", "desktop", "omega-agent"}
 
 
 def _snippets() -> List[Tuple[str, str]]:
@@ -53,22 +56,28 @@ def test_sandbox_snippets_cover_sync_and_async_with_forms():
 class _MockSandboxApi:
     def __init__(self) -> None:
         self.calls: List[Tuple[str, str]] = []
+        self.origins: set = set()
         self.created = 0
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
+        self.origins.add(f"{request.url.scheme}://{request.url.host}:{request.url.port}")
         self.calls.append((request.method, path))
         m = re.search(r"/workspace/sandboxes(?:/([^/]+))?(/exec)?/?$", path)
         if not m:
             return httpx.Response(404, json={"detail": f"unmocked {request.method} {path}"}, request=request)
         sb_id, is_exec = m.group(1), m.group(2)
         if request.method == "POST" and sb_id is None:
+            body = json.loads(request.content or b"{}")
+            assert body.keys() <= CREATE_FIELDS, body
+            assert body.get("template", "base") in TEMPLATES, body
             self.created += 1
             return httpx.Response(201, json={"sandbox": {"id": f"sbx-doc-{self.created}"}}, request=request)
         if request.method == "POST" and is_exec:
             cmd = json.loads(request.content or b"{}").get("command", "")
             out = "42\n" if "6 * 7" in cmd else "hello\n"
-            return httpx.Response(200, json={"stdout": out, "stderr": "", "exit_code": 0}, request=request)
+            events = f"event: stdout\ndata: {json.dumps({'data': out})}\n\nevent: exit\ndata: {json.dumps({'exitCode': 0})}\n\n"
+            return httpx.Response(200, text=events, headers={"content-type": "text/event-stream"}, request=request)
         if request.method == "GET" and sb_id:
             return httpx.Response(200, json={"sandbox": {"id": sb_id}}, request=request)
         if request.method == "DELETE" and sb_id:
@@ -91,7 +100,8 @@ def mock_api(monkeypatch):
     monkeypatch.setenv("FI_API_KEY", "doc-test-key")
     monkeypatch.setenv("FI_SECRET_KEY", "doc-test-secret")
     monkeypatch.setenv("FI_BASE_URL", "http://127.0.0.1:9")
-    monkeypatch.setenv("OMEGA_BASE_URL", "http://127.0.0.1:9/omega/api")
+    for name in ("OMEGA_BASE_URL", "FI_PLATFORM_BASE_URL"):
+        monkeypatch.delenv(name, raising=False)
     return api
 
 
@@ -108,3 +118,5 @@ def test_sandbox_snippet_runs(label, src, mock_api):
     deletes = [c for c in mock_api.calls if c[0] == "DELETE"]
     assert len(deletes) == mock_api.created, f"{label} leaked sandboxes: {mock_api.calls}"
     assert "42" in stdout.getvalue()
+    # The keys of an own server, which FI_BASE_URL names, go to no other address.
+    assert mock_api.origins == {"http://127.0.0.1:9"}

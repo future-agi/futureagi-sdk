@@ -1,13 +1,26 @@
 import { describe, it, expect, beforeEach, jest } from '@jest/globals';
 import { Annotation } from '../annotation';
 import { AnnotationRecord, BulkAnnotationResponse } from '../types';
-
-// Mock the auth and request functionality
-jest.mock('../../api/auth');
+import { InvalidAuthError } from '../../utils/errors';
 
 describe('Annotation', () => {
   let annotationClient: Annotation;
   let mockRequest: jest.MockedFunction<any>;
+
+  /** Answers each request by its URL, however often the client looks up projects and labels. */
+  const serve = (projects: object[], labels: object[], logged: BulkAnnotationResponse) =>
+    mockRequest.mockImplementation(async (config: any) => {
+      if (config.url.includes('list_projects')) return { data: projects };
+      if (config.url.includes('get-annotation-labels')) return { data: { result: labels } };
+      return { data: { result: logged } };
+    });
+
+  /** The records of the one bulk annotation request that was sent. */
+  const loggedRecords = () => {
+    const sent = mockRequest.mock.calls.filter(([config]: any[]) => config.url.includes('tracer/bulk-annotation/'));
+    expect(sent).toHaveLength(1);
+    return (sent[0] as any[])[0].data.records;
+  };
 
   beforeEach(() => {
     // Reset mocks
@@ -47,12 +60,7 @@ describe('Annotation', () => {
         warnings_count: 0,
       };
 
-      // Setup mocks
-      mockRequest
-        .mockResolvedValueOnce({ data: mockProjects }) // listProjects
-        .mockResolvedValueOnce({ data: { result: mockLabels } }) // getLabels
-        .mockResolvedValueOnce({ data: mockLabels }) // getLabels again for second annotation
-        .mockResolvedValueOnce({ data: { result: mockResponse } }); // logAnnotations
+      serve(mockProjects, mockLabels, mockResponse);
 
       const records: AnnotationRecord[] = [
         {
@@ -68,13 +76,9 @@ describe('Annotation', () => {
       });
 
       expect(result).toEqual(mockResponse);
-      expect(mockRequest).toHaveBeenCalledTimes(4);
-      
-      // Verify the final request to bulk annotation endpoint
-      const finalCall = mockRequest.mock.calls[3];
-      expect(finalCall[0].url).toContain('tracer/bulk-annotation/');
-      expect(finalCall[0].data.records).toHaveLength(1);
-      expect(finalCall[0].data.records[0]).toEqual({
+      const sent = loggedRecords();
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toEqual({
         observation_span_id: 'span-123',
         annotations: [
           {
@@ -99,23 +103,15 @@ describe('Annotation', () => {
         { id: 'project-1', name: 'Test Project' },
       ];
 
-      mockRequest
-        .mockResolvedValueOnce({ data: mockProjects })
-        .mockResolvedValueOnce({ data: { result: mockLabels } })
-        .mockResolvedValueOnce({ data: { result: mockLabels } })
-        .mockResolvedValueOnce({
-          data: {
-            result: {
-              message: 'Completed',
-              annotations_created: 2,
-              annotations_updated: 0,
-              notes_created: 0,
-              succeeded_count: 2,
-              errors_count: 0,
-              warnings_count: 0,
-            },
-          },
-        });
+      serve(mockProjects, mockLabels, {
+        message: 'Completed',
+        annotations_created: 2,
+        annotations_updated: 0,
+        notes_created: 0,
+        succeeded_count: 2,
+        errors_count: 0,
+        warnings_count: 0,
+      });
 
       const records: AnnotationRecord[] = [
         {
@@ -134,9 +130,7 @@ describe('Annotation', () => {
 
       expect(result.annotations_created).toBe(2);
       
-      // Verify backend format
-      const finalCall = mockRequest.mock.calls[3];
-      expect(finalCall[0].data.records).toHaveLength(2);
+      expect(loggedRecords().map((record: any) => record.observation_span_id)).toEqual(['span-1', 'span-2']);
     });
 
     it('should handle different annotation types', async () => {
@@ -148,24 +142,15 @@ describe('Annotation', () => {
         { id: 'bool-label', name: 'helpful', type: 'thumbs_up_down' },
       ];
 
-      mockRequest
-        .mockResolvedValueOnce({ data: [{ id: 'proj-1', name: 'Test' }] })
-        .mockResolvedValueOnce({ data: mockLabels })
-        .mockResolvedValueOnce({ data: mockLabels })
-        .mockResolvedValueOnce({ data: mockLabels })
-        .mockResolvedValueOnce({ data: mockLabels })
-        .mockResolvedValueOnce({ data: mockLabels })
-        .mockResolvedValueOnce({
-          data: {
-            message: 'Success',
-            annotations_created: 5,
-            annotations_updated: 0,
-            notes_created: 0,
-            succeeded_count: 5,
-            errors_count: 0,
-            warnings_count: 0,
-          },
-        });
+      serve([{ id: 'proj-1', name: 'Test' }], mockLabels, {
+        message: 'Success',
+        annotations_created: 5,
+        annotations_updated: 0,
+        notes_created: 0,
+        succeeded_count: 5,
+        errors_count: 0,
+        warnings_count: 0,
+      });
 
       const records: AnnotationRecord[] = [
         {
@@ -180,9 +165,8 @@ describe('Annotation', () => {
 
       await annotationClient.logAnnotations(records, { projectName: 'Test' });
 
-      const finalCall = mockRequest.mock.calls[6];
-      const backendRecord = finalCall[0].data.records[0];
-      
+      const [backendRecord] = loggedRecords();
+
       expect(backendRecord.annotations).toHaveLength(5);
       expect(backendRecord.annotations[0]).toEqual({
         annotation_label_id: 'text-label',
@@ -352,7 +336,7 @@ describe('Annotation', () => {
       
       mockRequest.mockRejectedValueOnce(authError);
 
-      await expect(annotationClient.getLabels()).rejects.toThrow('Invalid authentication');
+      await expect(annotationClient.getLabels()).rejects.toBeInstanceOf(InvalidAuthError);
     });
 
     it('should handle general API errors', async () => {

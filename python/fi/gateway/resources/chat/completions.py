@@ -113,8 +113,6 @@ def _build_body_and_agentcc_params(
         if val is not NOT_GIVEN:
             agentcc_params[key] = val
 
-    # properties / user_id / request_id are accepted but not sent (the gateway reads no header for
-    # them); build_extra_headers warns once for each. extra_headers are sent as given.
     hdrs = _build_extra_headers(
         extra_headers=extra_headers, properties=properties, user_id=user_id, request_id=request_id
     )
@@ -157,7 +155,9 @@ def _check_pre_call_rules(client: Any, model: str, messages: list[dict[str, Any]
 
     for rule in rules:
         if not rule(model, messages, kwargs):
-            raise AgentCCError(f"Request blocked by pre-call rule: {rule.__name__}")
+            function = getattr(rule, "func", rule)  # what a functools.partial calls
+            name = getattr(function, "__name__", type(function).__name__)
+            raise AgentCCError(f"Request blocked by pre-call rule: {name}")
 
 
 def _mock_stream_generator(model: str, mock_response: str) -> Iterator[Any]:
@@ -204,6 +204,13 @@ def _mock_stream_generator(model: str, mock_response: str) -> Iterator[Any]:
         ],
         usage=Usage(prompt_tokens=0, completion_tokens=0, total_tokens=0),
     )
+
+
+def _effective_drop_params(client: Any, drop_params: Any) -> Any:
+    # Keep the disabled default omitted while preserving explicit call overrides.
+    if drop_params is NOT_GIVEN and getattr(client, "_drop_params", False):
+        return True
+    return drop_params
 
 
 class ChatCompletions:
@@ -301,7 +308,7 @@ class ChatCompletions:
             user=user, seed=seed, tools=tools, tool_choice=tool_choice,
             response_format=response_format, service_tier=service_tier,
             thinking=thinking, reasoning_effort=reasoning_effort,
-            drop_params=drop_params,
+            drop_params=_effective_drop_params(self._client, drop_params),
             session_id=session_id, trace_id=trace_id,
             request_metadata=request_metadata, request_timeout=request_timeout,
             cache_ttl=cache_ttl, cache_namespace=cache_namespace,
@@ -319,7 +326,7 @@ class ChatCompletions:
             modify_params_for_provider(model, body)
 
         # Merge session headers if an active session is set on the client
-        extra_hdrs = _merge_session_headers(self._client, extra_hdrs)
+        extra_hdrs = _merge_session_headers(self._client, extra_hdrs, agentcc_params)
 
         from fi.gateway._utils import parse_timeout
 
@@ -385,9 +392,11 @@ class ChatCompletions:
         extra_headers: dict[str, str] | None = None,
         extra_body: dict[str, Any] | None = None,
         timeout: Any = NOT_GIVEN,
+        mock_response: str | None = None,
         **kwargs: Any,
     ) -> Any:
-        """Return a StreamManager context manager for consuming a streaming response.
+        """Return a StreamManager context manager for consuming a streaming response. With
+        ``mock_response`` it streams that text and sends no request.
 
         Usage::
 
@@ -399,7 +408,10 @@ class ChatCompletions:
         # Check pre-call rules
         _check_pre_call_rules(self._client, model, messages, kwargs)
 
-        from fi.gateway._streaming import Stream, StreamManager
+        from fi.gateway._streaming import MockStream, StreamManager
+
+        if mock_response is not None:
+            return StreamManager(MockStream(_mock_stream_generator(model, mock_response)))
 
         body, agentcc_params, extra_hdrs = _build_body_and_agentcc_params(
             model=model, messages=messages,
@@ -411,7 +423,7 @@ class ChatCompletions:
             user=user, seed=seed, tools=tools, tool_choice=tool_choice,
             response_format=response_format, service_tier=service_tier,
             thinking=thinking, reasoning_effort=reasoning_effort,
-            drop_params=drop_params,
+            drop_params=_effective_drop_params(self._client, drop_params),
             session_id=session_id, trace_id=trace_id,
             request_metadata=request_metadata, request_timeout=request_timeout,
             cache_ttl=cache_ttl, cache_namespace=cache_namespace,
@@ -429,7 +441,7 @@ class ChatCompletions:
             modify_params_for_provider(model, body)
 
         # Merge session headers if an active session is set on the client
-        extra_hdrs = _merge_session_headers(self._client, extra_hdrs)
+        extra_hdrs = _merge_session_headers(self._client, extra_hdrs, agentcc_params)
 
         from fi.gateway._utils import parse_timeout
         opts = RequestOptions(
@@ -539,7 +551,7 @@ class AsyncChatCompletions:
             user=user, seed=seed, tools=tools, tool_choice=tool_choice,
             response_format=response_format, service_tier=service_tier,
             thinking=thinking, reasoning_effort=reasoning_effort,
-            drop_params=drop_params,
+            drop_params=_effective_drop_params(self._client, drop_params),
             session_id=session_id, trace_id=trace_id,
             request_metadata=request_metadata, request_timeout=request_timeout,
             cache_ttl=cache_ttl, cache_namespace=cache_namespace,
@@ -557,7 +569,7 @@ class AsyncChatCompletions:
             modify_params_for_provider(model, body)
 
         # Merge session headers if an active session is set on the client
-        extra_hdrs = _merge_session_headers(self._client, extra_hdrs)
+        extra_hdrs = _merge_session_headers(self._client, extra_hdrs, agentcc_params)
 
         from fi.gateway._utils import parse_timeout
 
@@ -623,9 +635,11 @@ class AsyncChatCompletions:
         extra_headers: dict[str, str] | None = None,
         extra_body: dict[str, Any] | None = None,
         timeout: Any = NOT_GIVEN,
+        mock_response: str | None = None,
         **kwargs: Any,
     ) -> Any:
-        """Return an AsyncStreamManager context manager for consuming a streaming response.
+        """Return an AsyncStreamManager context manager for consuming a streaming response. With
+        ``mock_response`` it streams that text and sends no request.
 
         Usage::
 
@@ -637,7 +651,10 @@ class AsyncChatCompletions:
         # Check pre-call rules
         _check_pre_call_rules(self._client, model, messages, kwargs)
 
-        from fi.gateway._streaming import AsyncStream, AsyncStreamManager
+        from fi.gateway._streaming import AsyncMockStream, AsyncStreamManager
+
+        if mock_response is not None:
+            return AsyncStreamManager(AsyncMockStream(_mock_stream_generator(model, mock_response)))
 
         body, agentcc_params, extra_hdrs = _build_body_and_agentcc_params(
             model=model, messages=messages,
@@ -649,7 +666,7 @@ class AsyncChatCompletions:
             user=user, seed=seed, tools=tools, tool_choice=tool_choice,
             response_format=response_format, service_tier=service_tier,
             thinking=thinking, reasoning_effort=reasoning_effort,
-            drop_params=drop_params,
+            drop_params=_effective_drop_params(self._client, drop_params),
             session_id=session_id, trace_id=trace_id,
             request_metadata=request_metadata, request_timeout=request_timeout,
             cache_ttl=cache_ttl, cache_namespace=cache_namespace,
@@ -667,7 +684,7 @@ class AsyncChatCompletions:
             modify_params_for_provider(model, body)
 
         # Merge session headers if an active session is set on the client
-        extra_hdrs = _merge_session_headers(self._client, extra_hdrs)
+        extra_hdrs = _merge_session_headers(self._client, extra_hdrs, agentcc_params)
 
         from fi.gateway._utils import parse_timeout
         opts = RequestOptions(

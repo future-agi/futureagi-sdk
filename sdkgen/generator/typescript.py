@@ -27,6 +27,7 @@ from .catalog import (
     is_file,
     is_json_value,
     is_method_field,
+    is_repeated_query,
     model_refs,
     namespace_tree,
     sdk_ops,
@@ -111,13 +112,32 @@ def _doc(lines: list[str], indent: str = "") -> str:
 # --------------------------------------------------------------------------- #
 
 
+# Published type names that the contract has renamed since, written next to the new model, so code that names one still
+# compiles. The rows had no type under the old name. They are `any`, not `unknown`: then code can cast them and fill in
+# its own, and a value of the old type also fits where the new one is asked for, as in a stub of `models.list`.
+_FORMER_NAMES = {
+    "ModelListResponse": (
+        "/** @deprecated The former name of `ModelListResponse`, whose rows are typed. */\n"
+        'export interface ModelHubPaginatedResponse extends Omit<ModelListResponse, "results"> {\n'
+        "  results?: Array<any> | null;\n"
+        "}\n\n"
+    ),
+}
+
+
 def emit_models(spec: dict, ops: list[Op]) -> str:
     declared_models = declared_response_models(ops)
     names = model_refs(spec, [op.returns for op in sdk_ops(ops) if op.returns])
     wire = wire_models(ops)
     out = [HEADER, "// Response models. Strict wire contracts distinguish required keys from nullable values.\n\n"]
     for name in names:
-        props = spec["definitions"][name].get("properties", {})
+        definition = spec["definitions"][name]
+        props = definition.get("properties", {})
+        additional = definition.get("additionalProperties")
+        if not props and isinstance(additional, dict):
+            val_ts = ts_type(additional, for_input=False).replace("models.", "")
+            out.append(f"export type {name} = Record<string, {val_ts}>;\n\n")
+            continue
         out.append(f"export interface {name} {{\n")
         for prop_name, prop in props.items():
             ts = ("unknown[]" if prop.get("type") == "array" else "unknown") if is_method_field(prop) else ts_type(prop, for_input=False).replace("models.", "")
@@ -129,6 +149,7 @@ def emit_models(spec: dict, ops: list[Op]) -> str:
             nullable = name not in wire or prop.get("x-nullable")
             out.append(f"  {prop_key(prop_name)}{'' if required else '?'}: {ts}{' | null' if nullable else ''};{comment}\n")
         out.append("}\n\n")
+        out.append(_FORMER_NAMES.get(name, ""))
     return "".join(out).rstrip("\n") + "\n"
 
 
@@ -196,6 +217,8 @@ def _params_interface(op: Op) -> tuple[str, list[Param]]:
     for p in fields:
         desc = f"  /** {p.description} */\n" if p.description else ""
         ts = ts_type(p.schema, for_input=True)
+        if is_repeated_query(p):  # one item or an array; the transport sends an array as one key per item
+            ts = f"{ts_type(p.schema.get('items'), for_input=True)} | {ts}"
         # Optional: left out when undefined, sent as null when null (clears a nullable field). A file
         # field has no null form: it is either uploaded or left out.
         # Required but nullable (x-nullable): must be passed, and null is a valid answer. An opted-in
@@ -275,7 +298,7 @@ def _method(op: Op, fields: list[Param]) -> str:
         # Forward other options on the original receiver (including headers read again on retry).
         # The mapped type makes adding a public RequestOptions key a compile-time reminder.
         lines.append("    const callOptions = {\n")
-        for key in ("headers", "timeout", "maxRetries", "resolutionId", "idempotencyKey", "strictResponse", "extraQuery", "extraBody"):
+        for key in ("headers", "timeout", "maxRetries", "resolutionId", "idempotencyKey", "strictResponse", "followRedirects", "extraQuery", "extraBody"):
             prop = key if key in snapshots else f"get {key}() {{ return options?.{key}; }}"
             lines.append(f"      {prop},\n")
         lines.append("    } satisfies Record<keyof RequestOptions, unknown>;\n")

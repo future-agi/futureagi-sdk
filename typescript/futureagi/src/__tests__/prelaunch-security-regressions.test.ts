@@ -58,6 +58,31 @@ describe("Pre-launch security & reliability regressions", () => {
     expect(inspect(platform)).not.toContain(secretCanary);
   });
 
+  test("APIKeyAuth and Platform Client show their other settings in inspect and JSON.stringify", () => {
+    const legacy = new APIKeyAuth({ fiApiKey: "ak", fiSecretKey: "sk", fiBaseUrl: "https://unused", timeout: 12_345, retryAttempts: 4, retryDelay: 77 });
+    expect(inspect(legacy)).toBe(
+      'APIKeyAuth(baseUrl="https://unused", apiKey=[REDACTED], secretKey=[REDACTED], timeout=12345, retryAttempts=4, retryDelay=77)',
+    );
+    expect(JSON.parse(JSON.stringify(legacy))).toEqual({
+      baseUrl: "https://unused", hasApiKey: true, hasSecretKey: true, timeout: 12_345, retryAttempts: 4, retryDelay: 77,
+    });
+
+    const platform = new Client({
+      apiKey: "ak",
+      secretKey: "sk",
+      baseUrl: "https://me:url-canary@unused",
+      workspaceId: "ws-1",
+      timeout: 12_345,
+      maxRetries: 4,
+      defaultHeaders: { "X-Team": "header-canary" },
+    });
+    expect(inspect(platform)).toBe('Client(baseUrl="https://[REDACTED]@unused", workspaceId="ws-1", timeout=12345, maxRetries=4)');
+    expect(JSON.parse(JSON.stringify(platform))).toMatchObject({
+      apiKey: "[REDACTED]", secretKey: "[REDACTED]", baseUrl: "https://[REDACTED]@unused", workspaceId: "ws-1", timeout: 12_345, maxRetries: 4,
+      defaultHeaders: { "X-Team": "[REDACTED]" },
+    });
+  });
+
   test("Platform Client rejects '.' and '..' path segments", async () => {
     const client = new Client({
       apiKey: "ak",

@@ -1,17 +1,26 @@
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
+import numpy as np
 import pandas as pd
 from requests import Response
 
+from fi.api._server_errors import http_auth_error, request_refused
 from fi.api.auth import APIKeyAuth, ResponseHandler
 from fi.utils._user_agent import handwritten_user_agent
 from fi.api.types import HttpMethod, RequestConfig
 from fi.annotations.types import AnnotationLabel, BulkAnnotationResponse, Project
-from fi.utils.errors import InvalidAuthError, SDKException
+from fi.utils.errors import InvalidAuthError as InvalidAuthError  # importable from here in released versions
+from fi.utils.errors import SDKException
 from fi.utils.logging import logger
 from fi.utils.routes import Routes
+
+
+def _raise_for_status(response: Response) -> None:
+    if response.status_code in (401, 403):
+        raise http_auth_error(response)
+    raise request_refused(response)
 
 
 class _AnnotationResponseHandler(ResponseHandler[Dict[str, Any], BulkAnnotationResponse]):
@@ -33,16 +42,7 @@ class _AnnotationResponseHandler(ResponseHandler[Dict[str, Any], BulkAnnotationR
 
     @classmethod
     def _handle_error(cls, response: Response) -> None:
-        if response.status_code in (401, 403):
-            raise InvalidAuthError()
-        try:
-            detail = response.json()
-        except Exception:
-            response.raise_for_status()
-            return
-        if isinstance(detail, dict):
-            raise SDKException(detail.get("message", response.text))
-        response.raise_for_status()
+        _raise_for_status(response)
 
 
 class _AnnotationLabelsResponseHandler(ResponseHandler[List[Dict[str, Any]], List[AnnotationLabel]]):
@@ -61,10 +61,7 @@ class _AnnotationLabelsResponseHandler(ResponseHandler[List[Dict[str, Any]], Lis
 
     @classmethod
     def _handle_error(cls, response: Response) -> None:
-        if response.status_code in (401, 403):
-            raise InvalidAuthError()
-        else:
-            response.raise_for_status()
+        _raise_for_status(response)
 
 
 class _ProjectsResponseHandler(ResponseHandler[List[Dict[str, Any]], List[Project]]):
@@ -92,10 +89,54 @@ class _ProjectsResponseHandler(ResponseHandler[List[Dict[str, Any]], List[Projec
 
     @classmethod
     def _handle_error(cls, response: Response) -> None:
-        if response.status_code in (401, 403):
-            raise InvalidAuthError()
-        else:
-            response.raise_for_status()
+        _raise_for_status(response)
+
+
+# The type at the end of a column name, and the type of the label it writes to.
+_LABEL_TYPES = {
+    "text": "text",
+    "label": "categorical",
+    "score": "numeric",
+    "rating": "star",
+    "thumbs": "thumbs_up_down",
+}
+
+_THUMBS = {
+    "up": True, "true": True, "yes": True, "1": True, "1.0": True,
+    "down": False, "false": False, "no": False, "0": False, "0.0": False,
+}
+
+
+_COLUMN_FORM = f"Use annotation.<label name>.<type>, where <type> is one of: {', '.join(_LABEL_TYPES)}"
+
+
+def _is_annotation_column(column: str) -> bool:
+    name, _, value_type = str(column)[len("annotation.") :].rpartition(".")
+    return bool(name) and value_type in _LABEL_TYPES
+
+
+def _split_annotation_column(column: str) -> Tuple[str, str]:
+    """The label name and the type in ``annotation.<name>.<type>``. The name may contain dots."""
+    if not _is_annotation_column(column):
+        raise ValueError(f"Unknown annotation column '{column}'. {_COLUMN_FORM}")
+    name, _, value_type = str(column)[len("annotation.") :].rpartition(".")
+    return name, value_type
+
+
+def _annotation_value(column: str, value: Any) -> Dict[str, Any]:
+    """The value of one cell in the field that the server reads for the type of its column."""
+    _, value_type = _split_annotation_column(column)
+    if value_type == "text":
+        return {"value": str(value)}
+    if value_type == "label":
+        return {"value_str_list": [str(item) for item in value] if isinstance(value, (list, tuple)) else [str(value)]}
+    if value_type == "thumbs":
+        if isinstance(value, str):
+            if value.strip().lower() not in _THUMBS:
+                raise ValueError(f"'{column}' takes True, False, 'up', 'down', 'yes', 'no', '1' or '0', not {value!r}")
+            return {"value_bool": _THUMBS[value.strip().lower()]}
+        return {"value_bool": bool(value)}
+    return {"value_float": float(value)}
 
 
 class Annotation(APIKeyAuth):
@@ -128,7 +169,7 @@ class Annotation(APIKeyAuth):
         Expected DataFrame columns:
         - context.span_id: Span ID for the annotation
         - annotation.{name}.text: Text annotations
-        - annotation.{name}.label: Categorical annotations  
+        - annotation.{name}.label: Categorical annotations (a list for several options)
         - annotation.{name}.score: Numeric annotations
         - annotation.{name}.rating: Star ratings (1-5)
         - annotation.{name}.thumbs: Thumbs up/down (True/False)
@@ -179,27 +220,46 @@ class Annotation(APIKeyAuth):
 
     def _convert_dataframe_to_records(self, df: pd.DataFrame, project_name: Optional[str] = None) -> List[Dict[str, Any]]:
         """Convert flat DataFrame to nested records format."""
+        if "context.span_id" not in df.columns:
+            if len(df):
+                logger.warning("Nothing is sent: the DataFrame has no 'context.span_id' column with the span of each row.")
+            return []
+        df = df[df["context.span_id"].notna()]
+        columns = [col for col in df.columns if str(col).startswith("annotation.") and col != "annotation.notes"]
+        label_notes = [col for col in columns if str(col).endswith(".notes")]
+        if label_notes:
+            logger.warning("Not sent: %s. Notes go in the column 'annotation.notes'.", ", ".join(map(str, label_notes)))
+        columns = [col for col in columns if col not in label_notes]
+        # Other columns of the caller, such as annotation.reviewer. A misspelt type with values is refused below.
+        unknown = [
+            col for col in columns
+            if not _is_annotation_column(col) and (str(col).count(".") != 2 or df[col].isna().all())
+        ]
+        if unknown:
+            logger.warning("Not sent: %s. %s", ", ".join(map(str, unknown)), _COLUMN_FORM)
+        columns = [col for col in columns if col not in unknown]
+        label_ids: Dict[str, Optional[str]] = {}
         records = []
-        
+
         for _, row in df.iterrows():
-            span_id = row.get("context.span_id")
-            if pd.isna(span_id):
-                continue
-                
             record = {
-                "observation_span_id": span_id,
+                "observation_span_id": row["context.span_id"],
                 "annotations": [],
                 "notes": []
             }
             
             # Process annotation columns
-            for col in df.columns:
-                if col.startswith("annotation.") and not col.endswith(".notes"):
-                    value = row[col]
-                    if pd.notna(value):
-                        annotation = self._parse_annotation_column(col, value, project_name)
-                        if annotation:
-                            record["annotations"].append(annotation)
+            for col in columns:
+                value = row[col]
+                if isinstance(value, np.ndarray):  # a list column read from Parquet
+                    value = value.tolist()
+                if isinstance(value, (list, tuple)) or pd.notna(value):
+                    if col not in label_ids:
+                        label_ids[col] = self._get_column_label_id(col, project_name)
+                    if label_ids[col] is not None:
+                        record["annotations"].append(
+                            {"annotation_label_id": label_ids[col], **_annotation_value(col, value)}
+                        )
             
             # Process notes
             if "annotation.notes" in df.columns:
@@ -212,52 +272,36 @@ class Annotation(APIKeyAuth):
         
         return records
 
-    def _parse_annotation_column(self, column: str, value: Any, project_name: Optional[str] = None) -> Optional[Dict[str, Any]]:
-        """Parse annotation column name and value into annotation dict."""
-        # Format: annotation.{name}.{type}
-        parts = column.split(".")
-        if len(parts) != 3:
-            return None
-            
-        _, name, value_type = parts
-        
-        # Get project-specific label ID
+    def _get_column_label_id(self, column: str, project_name: Optional[str] = None) -> Optional[str]:
+        """The id of the project-specific label that an annotation column names. None when the column is not one of a label."""
+        name, value_type = _split_annotation_column(column)
         label_id = self._get_label_id_for_name_and_type(name, value_type, project_name)
+        if not label_id and "." in name:  # a column of the caller, such as annotation.updated.at.text
+            logger.warning("Not sent: %s. There is no label '%s' of this type.", column, name)
+            return None
         if not label_id:
             raise ValueError(f"No annotation label found for name '{name}' and type '{value_type}' in project '{project_name}'")
-        
-        # Map column types to backend fields
-        if value_type == "text":
-            return {
-                "annotation_label_id": label_id,
-                "value": str(value)
-            }
-        elif value_type == "label":
-            return {
-                "annotation_label_id": label_id,
-                "value_str_list": [str(value)] if not isinstance(value, list) else [str(v) for v in value]
-            }
-        elif value_type == "score":
-            return {
-                "annotation_label_id": label_id, 
-                "value_float": float(value)
-            }
-        elif value_type == "rating":
-            return {
-                "annotation_label_id": label_id,
-                "value_float": float(value)
-            }
-        elif value_type == "thumbs":
-            return {
-                "annotation_label_id": label_id,
-                "value_bool": bool(value)
-            }
-        
-        return None
+        return label_id
 
     def _get_project_id(self, project_name: str) -> str:
-        """Get project ID by name. Raises ValueError if not found or ambiguous."""
-        projects = self.list_projects(name=project_name)
+        """The id of the project with this name, else of the only one that has it in another case or as a part.
+
+        Raises ValueError when there is none, or when several fit equally well.
+        """
+        found: List[Project] = []
+        page_number = 0
+        while True:
+            # The server returns every project whose name contains project_name, in any case.
+            page = self.list_projects(name=project_name, page_number=page_number, page_size=100)
+            found += page
+            page_number += 1
+            if len(page) < 100:
+                break
+        projects = (
+            [project for project in found if project.name == project_name]
+            or [project for project in found if project.name.lower() == project_name.lower()]
+            or found
+        )
         if not projects:
             raise ValueError(f"Project '{project_name}' not found")
         if len(projects) > 1:
@@ -275,19 +319,8 @@ class Annotation(APIKeyAuth):
         # Get labels (filtered by project if specified)
         labels = self.get_labels(project_id=project_id)
         
-        # Map column types to backend label types
-        type_mapping = {
-            "text": "text",
-            "label": "categorical", 
-            "score": "numeric",
-            "rating": "star",
-            "thumbs": "thumbs_up_down"
-        }
-        
-        expected_label_type = type_mapping.get(column_type)
-        if not expected_label_type:
-            return None
-        
+        expected_label_type = _LABEL_TYPES[column_type]
+
         # Find matching label
         for label in labels:
             if label.name == name and label.type.lower() == expected_label_type:

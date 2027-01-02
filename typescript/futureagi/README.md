@@ -86,11 +86,30 @@ const ds = await Dataset.open('my-dataset', {
 
 ## Quick-start
 
+After installing the SDK and setting the environment variables above, you can run
+an individual TypeScript example with `tsx`:
+
+```bash
+npm install --save-dev tsx
+```
+
+Save the example as `quickstart.mts` (an ES module, so top-level `await` works),
+then run it from your project directory:
+
+```bash
+npx tsx quickstart.mts
+```
+
+The examples are independent. Use new dataset, prompt and knowledge-base names
+when creating resources, and supply any local files named by the example.
+
 ### 0. The platform client (every API, one object)
 
-`Client` covers the whole platform (283 operations across Skills, contexts, datasets, prompts, evals, traces, annotation
+`Client` covers the whole platform (Skills, contexts, datasets, prompts, evals, traces, annotation
 queues, knowledge bases, gateways, dashboards, ...). It is generated from the API contract, so method
 names match the Python SDK and the MCP tools; see `sdkgen/README.md` in the repository.
+
+This example uploads `notes.txt`: create that file in your project directory first, with some text in it.
 
 ```ts
 import { Client } from '@future-agi/sdk';
@@ -102,15 +121,17 @@ await client.datasets.columns.add(ds.dataset_id!, { new_columns_data: [{ name: '
 for await (const d of client.datasets.list({ search_text: 'qa' })) console.log(d.name);   // walks every page
 await client.fileKnowledgeBases.create({ name: 'docs', file: ['./notes.txt'] });           // multipart upload
 await client.datasets.get(ds.dataset_id!, {}, { timeout: 5_000, headers: { 'X-Trace': 't1' } });  // per-call options
-await client.request('GET', '/some/new/endpoint/', { query: { page: 1 } });              // anything else, same auth/retries
+await client.request('GET', '/model-hub/develops/get-datasets/', { query: { page: 0 } });  // any endpoint by its path, same auth/retries
 ```
 
 Errors are typed (`platform.NotFoundError`, `platform.BadRequestError`, ...) and carry the backend's `type`,
-`code` and `detail`; 429 is retried, and 5xx only for calls that are safe to repeat. Extend the client by
+`code` and `detail`; 429 and 5xx are retried only for calls that are safe to repeat (a POST or PATCH answered 429
+is retried only by methods whose idempotency key the server deduplicates). Extend the client by
 adding methods in `src/platform/resources/<name>.ts` (never regenerated) or passing your own classes:
 `new Client({ resources: { datasets: MyDatasets } })`.
 
-The classes below (`Dataset`, `Prompt`, `KnowledgeBase`, ...) keep working unchanged.
+The classes below (`Dataset`, `Prompt`, `KnowledgeBase`, ...) are still there next to it. The
+[releases page](https://github.com/future-agi/futureagi-sdk/releases) lists what changed in each version.
 
 ### 1. Create a dataset & add rows
 
@@ -149,6 +170,9 @@ async function main() {
 await main();
 ```
 
+The `timeout` option of a client is in milliseconds. `Dataset` calls use it from
+`1000` on; they ignore a smaller value, with a warning, and use 30 seconds.
+
 ### 2. Create, compile & run a prompt template
 
 ```ts
@@ -182,16 +206,43 @@ console.log(await client.prompts.runStatus(id, { template_version: version }));
 `client.prompts.runStatus` returns its output; see the `prompts.run` entry of the
 [SDK reference](https://github.com/future-agi/futureagi-sdk/blob/main/docs/sdk-reference/prompts.mdx).
 
-### 3. Build a knowledge base
+`Prompt.getTemplateByName(name)` fetches the version labelled `production`. When
+no version has that label, the server chooses: the default version, else the
+newest committed one, else the newest draft. One warning per prompt name says
+which version is used. An uncommitted draft can change at any time, so commit and
+label the version your application should use, or ask for one:
 
 ```ts
-import { KnowledgeBase } from '@future-agi/sdk';
+import { Prompt } from '@future-agi/sdk';
 
-const kb = new KnowledgeBase();
-await kb.createKb('docs', ['./README.md', './whitepaper.pdf']);
+await Prompt.assignLabelToTemplateVersion('translator', 'v1', 'production');
+const live = await Prompt.getTemplateByName('translator');
+const first = await Prompt.getTemplateByName('translator', { version: 'v1' });
 
-const list = await kb.listKbs();
-console.log(`You now have ${list.length} knowledge-bases!`);
+console.log(live.compile({ text: 'Good morning' }));                        // content as text parts
+console.log(first.compile({ text: 'Good morning' }, { plainText: true }));  // content as strings
+```
+
+A `version` or `label` that you ask for and that does not exist throws an
+`SDKException`. With `allowDefaultFallback: false`, a missing `production` label
+throws `TemplateNotFound`.
+
+### 3. Build a knowledge base
+
+Use the platform client for file uploads. Supply an existing file in
+one of the supported formats: PDF, DOCX, TXT, RTF or Markdown. For this
+example, create `notes.txt` in your project directory with the text you want to
+upload; paths are relative to the directory where you run the command.
+
+```ts
+import { Client } from '@future-agi/sdk';
+
+const client = new Client();
+const kb = await client.fileKnowledgeBases.create({
+  name: 'docs',
+  file: ['./notes.txt'],
+});
+console.log('Knowledge base created:', kb);
 ```
 
 ## API overview
@@ -208,11 +259,15 @@ import {
 } from '@future-agi/sdk';
 ```
 
-Constants and error classes are named exports of the package root; there are no
-`constants` or `errors` namespaces.
+Constants and error classes are exported both as flat named exports at the
+package root and under the `constants` and `errors` namespaces.
 
-See the full **TypeDoc API reference** at  
-<https://futureagi.com/docs/sdk/typescript>.
+See the [SDK reference](https://github.com/future-agi/futureagi-sdk/tree/main/docs/sdk-reference) for every
+operation of the platform client.
+
+[Scoring with code evaluators](https://github.com/future-agi/futureagi-sdk/blob/main/docs/evaluations.md)
+says where `client.evals.run` and `client.evals.scoreTraces` take each value from, what their
+warnings mean, and what the known limits are.
 
 ## Keys over plain http
 
@@ -221,6 +276,9 @@ not sent over plain http to a host that is not loopback (`localhost`, `127.0.0.0
 any connection is made with an `Error` whose `code` is `insecure_http_origin`, and the client does not retry it:
 
 ```ts
+import { KnowledgeBase } from '@future-agi/sdk';
+
+const kb = new KnowledgeBase();
 try {
   await kb.listKbs(); // any call of a client that sends your key
 } catch (err) {
@@ -259,9 +317,10 @@ try {
 
 Common subclasses include:
 
-* `InvalidAuthError` – wrong or missing credentials.  
-* `DatasetNotFoundError` – dataset name not found.  
-* `RateLimitError` – API quota exceeded.
+* `MissingAuthError` – missing API key or secret when constructing a legacy helper.
+* `InvalidAuthError` – credentials rejected by a legacy prompt or knowledge-base call; legacy dataset calls use `DatasetAuthError`.
+* `DatasetNotFoundError` – dataset name not found.
+* `RateLimitError` – API quota exceeded in a legacy dataset call; platform `Client` calls use `platform.RateLimitError` instead.
 
 ## Skill and agent-context traces
 
@@ -304,11 +363,17 @@ The SDK does not install OpenTelemetry, a provider, an exporter, a context
 manager or a propagator. It probes the already-registered OTel API global on
 each read, so registering OTel after importing the SDK works. The API peer is
 optional and imports work without it. With a global provider, reads record
-loads without application changes. To name an agent, wrap its request:
+loads without application changes. To name an agent, wrap its request.
+
+`resolve` and `readFile` need a Context credential; an API key does not work for them. Create it in the app, on the page
+of the skill, as a read-only key for the label that your code names, and set it as `FI_CONTEXT_CREDENTIAL`:
 
 ```ts
-import { withAgentScope, declareSkill } from '@future-agi/sdk/telemetry';
+import { Client, SkillsClient } from '@future-agi/sdk';
+import { withAgentScope } from '@future-agi/sdk/telemetry';
 
+const credential = process.env.FI_CONTEXT_CREDENTIAL!;
+const skills = new SkillsClient(new Client({ auth: { type: 'context', credential } }));
 await withAgentScope({ agent: 'refund-agent' }, async () => {
   // Start the request's root span inside this callback.
   const skill = await skills.resolve('refund', { label: 'production' });
@@ -322,7 +387,7 @@ For **vanilla OTel JS**, also list `new FutureAGISkillsSpanProcessor()` from
 list, alongside the application's exporter processor. Do not replace that
 exporter. OTel JS 2.x cannot add processors after construction.
 
-With **traceAI** (`@traceai/fi-core`), skill and agent-context attribution is
+With **traceAI** (`npm install @traceai/fi-core`), skill and agent-context attribution is
 opt-in per provider. Pass `runtimeAttributes: true` to `register()` (or to the
 provider), or list traceAI's `FutureAGIRuntimeAttributesSpanProcessor` in
 `spanProcessors`; do not install both processors:
@@ -349,14 +414,16 @@ already-started span can be changed.
 
 ```ts
 import { configure, status } from '@future-agi/sdk/telemetry';
-configure({ skillsTracing: 'load_only', tracerProvider: applicationProvider });
+configure({ skillsTracing: 'load_only' });   // add `tracerProvider` for a provider that is not the global one
 // Modes: 'on' (default), 'load_only' (load spans only), 'off'.
 console.log(status());
 ```
 
 `FI_SKILLS_TRACING=off` disables tracing and its info logs;
 `FI_SKILLS_TRACING=load_only` emits only loads, without current-span enrichment,
-shared attribution registry or stamping. Programmatic configuration wins over
+shared attribution registry or stamping. Case and surrounding spaces do not matter:
+`false`, `0` and `no` also mean `off`, `true`, `1` and `yes` also mean `on`, and any
+other value keeps tracing on and logs one warning. Programmatic configuration wins over
 the environment; `configure()` clears programmatic overrides. First reads log
 one informational diagnostic per setup, never credentials, contents or paths.
 
@@ -447,9 +514,15 @@ qualification. No local execution is a substitute for that gate.
 | Surface | Target Service | Credentials |
 |---|---|---|
 | Datasets, Experiments & Evaluations (`client.datasets`, `client.experiments`, `client.evals`) | Future AGI platform (`FI_BASE_URL`) | Workspace API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
-| Sandboxes (`new Sandboxes(client)` from `@future-agi/sdk/sandbox`) | Future AGI platform (`FI_BASE_URL`) | Workspace API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
+| Sandboxes (`new FutureAGIClient().sandboxes` and `Sandbox`, also from `@future-agi/sdk/sandbox`) | Future AGI platform (`FI_BASE_URL`) | Personal API key pair (`FI_API_KEY`, `FI_SECRET_KEY`) |
 
-Platform dataset experiments, evaluations, and sandboxes run against the Future AGI platform using your workspace key pair (`FI_API_KEY` + `FI_SECRET_KEY`). They are separate from Omega local score comparison and Omega server runtime workflows.
+Sandboxes need a personal API key, which you create in the app under Build > Keys. With full access, which is the default, it works for every row of this table. The key `system_org_key` that is already listed there is the key of the organization and does not work for sandboxes. Only owners and admins see this page.
+
+Sandboxes refuse the default key of the organization with the error `403 omega_key_not_admitted`, and the key of a viewer with `403 omega_viewer_not_admitted`.
+
+Platform dataset experiments, evaluations, and sandboxes run against the Future AGI platform using your key pair (`FI_API_KEY` + `FI_SECRET_KEY`). They are separate from Omega local score comparison and Omega server runtime workflows.
+
+Sandbox requests go to `platformBaseUrl`, or to `/omega/api` under `baseUrl`. Without either option the address comes from the environment: `FI_PLATFORM_BASE_URL`, then `OMEGA_BASE_URL`, then `/omega/api` under `FI_BASE_URL`. `Sandbox` uses the same rule. A `Client` that you pass as `client` is used as it is.
 
 ## Contributing
 
@@ -462,3 +535,14 @@ See `CONTRIBUTING.md` at the project root for more details.
 ## License
 
 This project is licensed under the Apache License 2.0 - see [LICENSE](LICENSE) for the full text.
+
+## Package Status & Legacy Migrations
+
+Older standalone TypeScript/JavaScript packages have been retired or consolidated into `@future-agi/sdk` and `@future-agi/agent-learning-kit`:
+
+| Legacy Package | Status | Replacement |
+| --- | --- | --- |
+| `@future-agi/ai-evaluation` | Retired | `npm install @future-agi/agent-learning-kit` or `npm install @future-agi/sdk` |
+| `@agentcc/client`, `@agentcc/vercel`, `@agentcc/langchain`, `@agentcc/llamaindex`, `@agentcc/react` | Deprecated (archived) | None yet: `@future-agi/sdk` has no TypeScript gateway client (for Python, use `fi.gateway` in `futureagi`) |
+
+Note: `@traceai/vercel` (from `future-agi/traceAI`) remains the active OpenTelemetry tracing package for Vercel AI SDK applications and is distinct from deprecated `@agentcc/vercel`.

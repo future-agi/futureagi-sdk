@@ -33,14 +33,21 @@ _KV_SECRET_RE = re.compile(
     r"(?i)(\b(?:authorization|x-api-key|x-secret-key|x-omega-trigger-signature|"
     r"api[_-]?key|secret[_-]?key|access[_-]?token|refresh[_-]?token|"
     r"trigger[_-]?secret|signing[_-]?secret|password|passwd|private[_-]?key|"
-    r"client[_-]?secret|runAuthorization)\s*[:=]\s*[\"']?)([^\"'\s,;}\]]+)"
+    r"client[_-]?secret|runAuthorization)[\"']?\s*[:=]\s*[\"']?)([^\"'\s,;}\]]+)"
+)
+_VENDOR_KEY_RE = re.compile(
+    r"\b(?:(?:AKIA|ASIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_\-]{35})(?![0-9A-Za-z_\-])"
 )
 _QUERY_SECRET_RE = re.compile(
     r"(?i)([?&](?:api_key|apikey|token|secret|access_token|auth|key)=)([^&\s]+)"
 )
 _KNOWN_TOKEN_RE = re.compile(
-    r"\b(?:sk|pk|fi|omega|om|ghp|gho|ghu|ghs|ghr|xox[baprs]|AIza|AKIA)[-_][A-Za-z0-9_.\-]{8,}\b"
+    # Error codes and field names start with fi_ and omega_ as well: these are short lower case words. A key has a digit,
+    # a capital letter or a long run of letters somewhere.
+    r"\b(?:(?:fi|omega|om)[-_](?=[A-Za-z_.\-]*(?:[0-9A-Z]|[a-z]{20}))|(?:sk|pk|ghp|gho|ghu|ghs|ghr|xox[baprs])[-_])"
+    r"[A-Za-z0-9_.\-]{8,}\b"
 )
+_TOKEN_COUNT_RE = re.compile(r"(?i)tokens|token[_-]?(?:count|limit|budget|usage)")
 _JWT_RE = re.compile(
     r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"
 )
@@ -52,15 +59,16 @@ def mask_secrets(text: str, extra_secrets: Iterable[str] = ()) -> str:
         return text
 
     masked = text
-    for secret in extra_secrets:
-        if isinstance(secret, str) and len(secret) >= 4:
-            masked = masked.replace(secret, REDACTED)
+    known = [secret for secret in extra_secrets if isinstance(secret, str) and len(secret) >= 4]
+    for secret in sorted(known, key=len, reverse=True):  # one may contain another
+        masked = masked.replace(secret, REDACTED)
 
     masked = _BEARER_OR_BASIC_RE.sub(rf"\1 {REDACTED}", masked)
     masked = _KV_SECRET_RE.sub(rf"\1{REDACTED}", masked)
     masked = _QUERY_SECRET_RE.sub(rf"\1{REDACTED}", masked)
     masked = _JWT_RE.sub(REDACTED, masked)
     masked = _KNOWN_TOKEN_RE.sub(REDACTED, masked)
+    masked = _VENDOR_KEY_RE.sub(REDACTED, masked)
     return masked
 
 
@@ -73,12 +81,16 @@ def mask_value(value: Any, extra_secrets: Iterable[str] = ()) -> Any:
     """Recursively redact secrets inside structured error details."""
     if value is None:
         return None
+    extra_secrets = tuple(extra_secrets)
     if isinstance(value, str):
         return mask_secrets(value, extra_secrets=extra_secrets)
     if isinstance(value, dict):
         sanitized: dict[Any, Any] = {}
         for k, v in value.items():
-            if isinstance(k, str) and _is_sensitive_key(k):
+            is_number = isinstance(v, (int, float)) and not isinstance(v, bool)
+            if is_number and isinstance(k, str) and _TOKEN_COUNT_RE.search(k):
+                sanitized[k] = v
+            elif isinstance(k, str) and _is_sensitive_key(k):
                 sanitized[k] = REDACTED
             else:
                 sanitized[k] = mask_value(v, extra_secrets=extra_secrets)
@@ -110,6 +122,7 @@ class FleetError(SDKException):
         request_id: Optional[str] = None,
     ) -> None:
         self.status_code = status_code
+        secrets = tuple(secrets)
         self.code = mask_secrets(str(code), extra_secrets=secrets)
         self.message = mask_secrets(str(message), extra_secrets=secrets)
         self.details = mask_value(details, extra_secrets=secrets)
@@ -173,12 +186,29 @@ _STATUS_CLASS_MAP: dict[int, type[FleetError]] = {
 }
 
 
+SET_BOTH = "Set OMEGA_CONSOLE_URL and OMEGA_API_KEY to the address and the key of an Omega console or agent server."
+
+
+def is_error_answer(response: httpx.Response) -> bool:
+    """Whether ``response`` is a refusal, a redirect (never followed) or a web page, not a Fleet answer."""
+    return response.status_code >= 300 or response.headers.get(
+        "content-type", ""
+    ).lower().startswith("text/html")
+
+
 def error_from_response(
     response: httpx.Response,
     *,
     extra_secrets: Iterable[str] = (),
 ) -> FleetError:
     """Build a typed, secret-redacted ``FleetError`` subclass from an HTTP response."""
+    if response.status_code < 400:
+        what = "a redirect" if response.status_code >= 300 else "an HTML page"
+        return FleetError(
+            status_code=response.status_code,
+            code="unexpected_answer",
+            message=f"The server answered with {what}. Check that the url is the address of the console or agent server.",
+        )
     status_code = response.status_code
     request_id = response.headers.get("x-omega-request-id") or response.headers.get(
         "x-request-id"
@@ -217,7 +247,11 @@ def error_from_response(
             details = body.get("detail") or body.get("details") or body
     elif isinstance(body, str) and body.strip():
         message = body.strip()
-        details = {"raw": body.strip()}
+        details = {"raw": message}
+        if status_code in (404, 405) and message[:14].lower().startswith(("<!doctype html", "<html")):
+            message = (
+                f"This address has no Fleet routes, it answered with a web page. {SET_BOTH}"
+            )
 
     exc_cls = _STATUS_CLASS_MAP.get(status_code)
     if exc_cls is None:

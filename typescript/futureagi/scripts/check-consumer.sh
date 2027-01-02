@@ -21,12 +21,12 @@ else
 fi
 cd "$work"
 npm init -y >/dev/null
-npm install --no-audit --no-fund --silent "./$tarball" "typescript@5.6.3"
+npm install --no-audit --no-fund --silent "./$tarball" "typescript@5.6.3" "esbuild@0.25.9"
 if node -e 'require.resolve("@opentelemetry/api")' >/dev/null 2>&1; then
   echo "consumer unexpectedly installed the optional OpenTelemetry peer" >&2
   exit 1
 fi
-cp "$pkg"/consumer/*.mts "$pkg"/consumer/*.mjs "$pkg"/consumer/tsconfig.json .
+cp "$pkg"/consumer/*.mts "$pkg"/consumer/*.cts "$pkg"/consumer/*.mjs "$pkg"/consumer/tsconfig.json .
 # Every TypeScript example of the generated reference, and its documented imports, as one
 # more consumer module: an example that does not compile against the packed package fails here.
 node "$pkg/scripts/docs-examples.mjs" "$pkg/../../docs/sdk-reference" docs-examples.mts
@@ -51,6 +51,8 @@ npx tsc -p tsconfig.json
 echo "consumer: Bundler tsc against $tarball"
 npx tsc -p tsconfig.json --module ESNext --moduleResolution Bundler
 node context-consumer.mjs
+echo "consumer: browser bundle of the platform client"
+node browser-bundle.mjs
 
 echo "consumer: ESM import"
 node --input-type=module -e '
@@ -118,6 +120,72 @@ node --input-type=module -e '
   if (pkgJson.license !== "Apache-2.0") throw new Error(`Expected license Apache-2.0, got ${pkgJson.license}`);
   for (const lf of ["LICENSE", "NOTICE"]) {
     if (!fs.existsSync(path.join(pkgDir, lf))) throw new Error(`Packed npm tarball missing ${lf}`);
+  }
+'
+echo "consumer: experiment test reporter flow (ESM and CommonJS)"
+node --input-type=module -e '
+  import fs from "node:fs";
+  import os from "node:os";
+  import path from "node:path";
+  import { createRequire } from "node:module";
+  import {
+    VitestExperimentReporter,
+    JestExperimentReporter,
+    recordExperimentResult,
+    clearExperimentAttachments,
+  } from "@future-agi/sdk/experiments/reporter";
+
+  clearExperimentAttachments();
+  const outFile = path.join(os.tmpdir(), `fi-consumer-reporter-${Date.now()}.json`);
+  try {
+    recordExperimentResult("suite.spec.ts::math > adds", {
+      inputs: { a: 2, b: 2 },
+      output: 4,
+      expected: 4,
+      scores: { exact: 1.0 },
+    });
+    const vitestRep = new VitestExperimentReporter({ name: "consumer-vitest", outputFile: outFile, dryRun: true });
+    const report = await vitestRep.onFinished([
+      {
+        name: "suite.spec.ts",
+        type: "suite",
+        file: { filepath: "suite.spec.ts" },
+        tasks: [
+          {
+            id: "suite.spec.ts::math > adds",
+            name: "adds",
+            fullName: "math > adds",
+            type: "test",
+            result: { state: "pass", duration: 5 },
+          },
+        ],
+      },
+    ]);
+    if (report.results.length !== 1 || report.results[0].inputs.a !== 2 || report.results[0].output !== 4) {
+      throw new Error("Vitest reporter failed to preserve test inputs/outputs");
+    }
+    if (report.results[0].scores.exact?.score !== 1.0 || report.provenance.framework !== "vitest") {
+      throw new Error("Vitest reporter failed to preserve scores/provenance");
+    }
+    const persisted = JSON.parse(fs.readFileSync(outFile, "utf8"));
+    if (persisted.runId !== report.runId || persisted.uploadResult?.uploaded !== false) {
+      throw new Error("Persisted reporter JSON mismatch");
+    }
+
+    const require = createRequire(import.meta.url);
+    const cjs = require("@future-agi/sdk/experiments/reporter");
+    const jestRep = new cjs.JestExperimentReporter({ name: "consumer-jest", dryRun: true });
+    jestRep.onTestResult({}, {
+      testFilePath: "suite.test.ts",
+      testResults: [{ fullName: "math adds", title: "adds", status: "passed", duration: 3 }],
+    });
+    const jestReport = await jestRep.onRunComplete();
+    if (jestReport.provenance.framework !== "jest" || jestReport.summary.passed !== 1) {
+      throw new Error("CJS Jest reporter smoke flow failed");
+    }
+  } finally {
+    clearExperimentAttachments();
+    if (fs.existsSync(outFile)) fs.unlinkSync(outFile);
   }
 '
 echo "consumer: ok"

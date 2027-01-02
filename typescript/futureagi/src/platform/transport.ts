@@ -1,9 +1,10 @@
 // The one HTTP layer every resource uses: auth, retries, envelope unwrap, errors.
 // Mirrors the Python `fi/platform/_transport.py`; the same catalog drives both.
 
-import { APIConnectionError, APIError, errorFromResponse, isRecord } from "./errors";
+import { APIConnectionError, APIError, RedirectNotFollowedError, connectionError, errorFromResponse, isRecord } from "./errors";
 import { getPath, Pager, Pagination } from "./pagination";
 import { SDK_VERSION } from "../telemetry/version";
+import { refuseBlankBaseUrl } from "../utils/blank-base-url";
 import { INSECURE_HTTP_CODE, ProxyEndpoint, carriesKey, flattenHeaders, insecureHttpError, isLoopbackUrl, markRuntimeFetch, plainHttpRoute, proxyFor, sendDirect, usesRuntimeFetch } from "../utils/plain-http";
 
 /** What generated code passes in for each call (emitted from the catalog). */
@@ -24,8 +25,14 @@ export interface Operation {
   wireModel?: string;
 }
 
-/** A file parameter: a path (Node only), raw bytes, a Blob, or an explicit name + content. */
-export type FileInput = string | Uint8Array | Blob | { name: string; data: Uint8Array | Blob | string };
+/** A file parameter: a path (Node only), raw bytes, a Blob, or an explicit name + content. In `data`, each item of a
+ * list of numbers is one byte. */
+export type FileInput =
+  | string
+  | ArrayBufferView
+  | ArrayBufferLike
+  | Blob
+  | { name: string; data: Uint8Array | DataView | ArrayBufferLike | Blob | string | readonly number[] };
 
 /** Any JSON value, for the request fields the backend accepts as such (`x-json-value` in the contract):
  * a string or number is as valid there as an object. */
@@ -76,11 +83,48 @@ export interface RequestOptions {
   extraQuery?: Record<string, unknown>;
   /** Body fields the contract does not describe yet (JSON and form bodies). */
   extraBody?: Record<string, unknown>;
+  /** false: a 3xx answer is not followed, even within the client's own origin, and throws as an APIError with
+   * its status. Default true: a redirect within the client's origin is followed. Either way, a redirect the runtime
+   * hides (a browser's "opaqueredirect" response) throws RedirectNotFollowedError. */
+  followRedirects?: boolean;
+}
+
+// The Idempotency-Key that generated code put on an options object for an operation the server dedupes; only then may
+// a POST/PATCH answered 429 be sent again. Held in a module-private WeakMap keyed by the very object the helper
+// returns: nothing on the object itself, so no caller can set it, a Proxy cannot fake it, and a spread or copy of the
+// object does not carry it (options rebuilt by anyone else lose it, and with it the 429 retry). Generated code hands
+// the helper's object straight to the transport.
+const replayKeys = new WeakMap<object, string>();
+
+function markReplaySafe(options: RequestOptions, key: string): RequestOptions {
+  replayKeys.set(options, key);
+  return options;
+}
+
+function replayKey(options: RequestOptions | undefined): string | undefined {
+  return options !== null && typeof options === "object" ? replayKeys.get(options) : undefined;
+}
+
+/** The time after which a call is not tried again. `reached` tells that it kept a failed call from another try. */
+export interface RetryLimit {
+  readonly until: number;
+  reached: boolean;
+}
+
+// Known by the options object, as a replay key is, so that no caller can set it.
+const retryLimits = new WeakMap<object, RetryLimit>();
+
+/** Options for one call whose retries end with `limit`. A request under way then is not cut off. */
+export function withRetryLimit(limit: RetryLimit): RequestOptions {
+  const options: RequestOptions = {};
+  retryLimits.set(options, limit);
+  return options;
 }
 
 /**
  * The call's options with an `Idempotency-Key` header: the key given, else one already in the headers, else a new
- * one. Set once per call, so every retry of it sends the same key.
+ * one. Set once per call, so every retry of it sends the same key. Generated code calls this only for operations the
+ * server dedupes by that key, so a 429 on the call may be retried with it.
  */
 export function withIdempotencyKey(options: RequestOptions | undefined, key: string | undefined): RequestOptions {
   const headers: Record<string, string> = {};
@@ -90,7 +134,7 @@ export function withIdempotencyKey(options: RequestOptions | undefined, key: str
     else headers[name] = value;
   }
   headers["Idempotency-Key"] = key || given || options?.idempotencyKey || newKey();
-  return { ...options, headers };
+  return markReplaySafe({ ...options, headers }, headers["Idempotency-Key"]);
 }
 
 // A random v4 UUID. Web Crypto where the runtime has it (browsers, Node 19+); on Node 18, where it is not global,
@@ -130,14 +174,19 @@ export interface ResolvedConfig {
   fetch: FetchLike;
 }
 
-// 429 means the server did not process the request, so any method may retry it. A
-// timeout, a 5xx or a dropped connection may have happened after a write was applied,
-// so those are retried only for methods that are safe to repeat.
-const RETRY_ANY_METHOD = new Set([429]);
+// A timeout, a 5xx or a dropped connection may have happened after a write was applied,
+// so those are retried only for methods that are safe to repeat. A 429 is no proof that
+// nothing happened either: the server may answer it after work (and billing) started, and
+// most endpoints ignore Idempotency-Key. So a 429 is retried for the same methods, plus a
+// POST or PATCH whose Idempotency-Key the generated code set for an operation the server
+// dedupes (see markReplaySafe); a caller's own key does not count.
+const RETRY_RATE_LIMITED = new Set([429]);
 const RETRY_IDEMPOTENT = new Set([408, 500, 502, 503, 504]);
 const IDEMPOTENT_METHODS = new Set(["GET", "HEAD", "OPTIONS", "PUT", "DELETE"]);
+const BODY_METHODS = new Set(["POST", "PATCH"]);
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 5;
+const REDIRECT_NOT_FOLLOWED = "A redirect answer was not followed.";
 
 /** Later layers replace earlier ones whatever the letter case: `x-workspace-id` set per call replaces the
  * client's `X-Workspace-Id` instead of being sent next to it (header names are case-insensitive, and a
@@ -146,10 +195,13 @@ function mergeHeaders(...layers: Array<Record<string, string> | undefined>): Rec
   return flattenHeaders(layers); // a layer given as `Headers`, a `Map` or [name, value] pairs is read as headers too
 }
 
-/** Merge generated allowlisted headers without replacing a caller's operation/lease identity. */
+/** Merge generated allowlisted headers without replacing a caller's operation/lease identity. Generated code passes
+ * `headers` only for catalog operations that declare them; an Idempotency-Key given here (not one already in `options`)
+ * makes a 429 on the call safe to retry with that key. */
 export function operationOptions(options: RequestOptions | undefined, headers: Record<string, unknown>, required: string[] = []): RequestOptions {
   const { headers: perCall, resolutionId, idempotencyKey, ...rest } = options ?? {};
   let merged: Record<string, string> = flattenHeaders([perCall]);
+  let generatedKey: string | undefined;
   for (const [name, value] of Object.entries(headers)) {
     if (!OPERATION_HEADERS.has(name.toLowerCase())) throw new Error("operation headers may only carry idempotency or resolution IDs");
     if (value === undefined || value === null) {
@@ -162,8 +214,10 @@ export function operationOptions(options: RequestOptions | undefined, headers: R
       throw new Error(`conflicting ${name} values`);
     }
     merged = mergeHeaders(merged, { [name]: value });
+    if (name.toLowerCase() === "idempotency-key") generatedKey = value;
   }
-  return { ...rest, resolutionId, idempotencyKey, headers: merged };
+  const result: RequestOptions = { ...rest, resolutionId, idempotencyKey, headers: merged };
+  return generatedKey === undefined ? result : markReplaySafe(result, generatedKey);
 }
 
 const originOf = (url: string) => new URL(url).origin.toLowerCase();
@@ -205,16 +259,21 @@ async function completedBatchBody(response: Response): Promise<string | undefine
   return undefined;
 }
 
-function canRetry(op: Operation, status: number | null, attempt: number, maxRetries: number): boolean {
-  if (attempt >= maxRetries) {
-    return false;
-  }
+/** `replaySafe` (a generated, server-deduped Idempotency-Key is on the request, or the request is now a GET after a
+ * redirect) widens the 429 case only. */
+function canRetry(op: Operation, status: number | null, replaySafe = false): boolean {
   if (status === null) {
     return IDEMPOTENT_METHODS.has(op.method); // transport error: the request may have reached the server
   }
-  return RETRY_ANY_METHOD.has(status) || (RETRY_IDEMPOTENT.has(status) && IDEMPOTENT_METHODS.has(op.method));
+  if (RETRY_RATE_LIMITED.has(status)) {
+    return IDEMPOTENT_METHODS.has(op.method) || replaySafe;
+  }
+  return RETRY_IDEMPOTENT.has(status) && IDEMPOTENT_METHODS.has(op.method);
 }
 
+// A wait of up to a minute is kept as the server asks for it. For a longer one the call is tried again after 30 seconds:
+// a job that went through a short maintenance with 0.4.0 must not end at the first answer.
+const LONGEST_WAIT_SECONDS = 60;
 const MAX_RETRY_AFTER_SECONDS = 30;
 
 function parseRetryAfterSeconds(retryAfter: string | null): number | null {
@@ -228,20 +287,32 @@ function parseRetryAfterSeconds(retryAfter: string | null): number | null {
   return null;
 }
 
-function retryAfterExceedsBudget(retryAfter: string | null): boolean {
-  const seconds = parseRetryAfterSeconds(retryAfter);
-  return seconds !== null && seconds > MAX_RETRY_AFTER_SECONDS;
-}
-
 function backoffMs(attempt: number, retryAfter: string | null): number {
   const seconds = parseRetryAfterSeconds(retryAfter);
   if (seconds !== null) {
-    return Math.min(seconds, MAX_RETRY_AFTER_SECONDS) * 1000;
+    return (seconds <= LONGEST_WAIT_SECONDS ? seconds : MAX_RETRY_AFTER_SECONDS) * 1000;
   }
   return Math.min(500 * 2 ** attempt, 8000) * (0.75 + Math.random() / 2);
 }
 
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+/** Milliseconds until the next try of a call that may be tried again, or undefined when there is none. */
+function limitedRetryDelay(attempt: number, maxRetries: number, retryAfter: string | null, limit: RetryLimit | undefined): number | undefined {
+  const left = limit ? limit.until - Date.now() : Infinity;
+  if (left <= 0) {
+    limit!.reached = true;
+    return undefined;
+  }
+  // A timer can end a moment early.
+  return attempt < maxRetries ? Math.min(backoffMs(attempt, retryAfter), left + 1) : undefined;
+}
+
+export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Milliseconds to wait before a request is sent again, or null when it is not. `status` is null without an answer. */
+export function retryDelay(method: string, status: number | null, retryAfter: string | null, attempt: number, maxRetries: number): number | null {
+  const repeat = attempt < maxRetries && canRetry(rawOperation(method, "/"), status);
+  return repeat ? backoffMs(attempt, retryAfter) : null;
+}
 
 /** An ad-hoc operation for an endpoint the catalog does not describe (`client.request`). */
 export function rawOperation(method: string, path: string, unwrap: string | null = "result", multipart = false, decode: Operation["decode"] = "json"): Operation {
@@ -272,21 +343,31 @@ function buildUrl(config: ResolvedConfig, op: Operation, args: RequestArgs, opti
   for (const [name, value] of Object.entries(args.path ?? {})) {
     path = path.replace(`{${name}}`, pathSegment(op.id, name, value));
   }
+  refuseBlankBaseUrl(config.baseUrl);
   const url = new URL(config.baseUrl + path);
   for (const [key, value] of Object.entries({ ...(args.query ?? {}), ...(options?.extraQuery ?? {}) })) {
-    if (value === undefined || value === null) {
-      continue;
-    }
     for (const item of Array.isArray(value) ? value : [value]) {
-      url.searchParams.append(key, formValue(item));
+      if (item !== undefined && item !== null) {
+        url.searchParams.append(key, formValue(item));
+      }
     }
   }
   return url.toString();
 }
 
+const LONGEST_TIMER_MS = 2 ** 31 - 1; // a longer delay makes a timer fire at once
+
+/** `ms` as `AbortSignal.timeout` takes it: whole milliseconds, with Infinity as the longest timer there is. */
+function timerDelay(ms: number): number {
+  return Math.min(Math.ceil(ms), LONGEST_TIMER_MS);
+}
+
 function formValue(value: unknown): string {
   if (typeof value === "boolean") {
     return value ? "true" : "false"; // the way DRF parses them
+  }
+  if (value instanceof Date) {
+    return value.toISOString(); // JSON.stringify would put it in quotes
   }
   return typeof value === "object" ? JSON.stringify(value) : String(value);
 }
@@ -310,14 +391,51 @@ async function toBlob(file: FileInput): Promise<{ name: string; blob: Blob }> {
     const { basename } = await import("node:path");
     return { name: basename(file), blob: new Blob([new Uint8Array(await readFile(file))]) };
   }
-  if (file instanceof Uint8Array) {
-    return { name: "upload", blob: new Blob([file]) };
-  }
   if (file instanceof Blob) {
-    return { name: (file as File).name ?? "upload", blob: file };
+    return { name: (file as File).name || "upload", blob: file };
   }
-  const data = file.data instanceof Blob ? file.data : new Blob([typeof file.data === "string" ? file.data : new Uint8Array(file.data)]);
-  return { name: file.name, blob: data };
+  const bytes = toBytes(file);
+  if (bytes !== undefined) {
+    return { name: "upload", blob: new Blob([bytes]) };
+  }
+  const { name, data } = (file ?? {}) as { name?: unknown; data?: unknown };
+  if (data instanceof Blob) {
+    return { name: String(name || (data as File).name || "upload"), blob: data };
+  }
+  const content = typeof data === "string" ? data : itemsToBytes(data) ?? toBytes(data);
+  if (content === undefined) {
+    throw new TypeError("a file must be a path, bytes, a Blob, or { name, data } with text, bytes or a Blob as data");
+  }
+  return { name: String(name || "upload"), blob: new Blob([content]) };
+}
+
+/** A buffer is told by its tag: one from another realm (a vm context, a jest test) is not an `instanceof` the class here. */
+function toBytes(value: unknown): Uint8Array | undefined {
+  const tag = (buffer: unknown) => Object.prototype.toString.call(buffer);
+  let bytes: Uint8Array;
+  if (ArrayBuffer.isView(value)) {
+    bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  } else if (/^\[object (Shared)?ArrayBuffer\]$/.test(tag(value))) {
+    bytes = new Uint8Array(value as ArrayBuffer);
+  } else {
+    return undefined;
+  }
+  // `Blob` does not take shared or resizable memory everywhere, and Node 18 ends the process on it: hand over a copy.
+  const { buffer } = bytes;
+  return tag(buffer) === "[object SharedArrayBuffer]" || (buffer as { resizable?: boolean }).resizable ? new Uint8Array(bytes) : bytes;
+}
+
+/** The content when each item stands for one byte: a typed array of any width, a list of numbers, or an iterator or
+ * array-like object of them. */
+function itemsToBytes(value: unknown): Uint8Array | undefined {
+  if (typeof value !== "object" || value === null || !(Symbol.iterator in value || "length" in value)) {
+    return undefined;
+  }
+  if (ArrayBuffer.isView(value)) {
+    return new Uint8Array(value as Uint8Array);
+  }
+  const items: unknown[] = Array.isArray(value) ? value : Array.from(value as Iterable<unknown> | ArrayLike<unknown>);
+  return items.every((item) => !Number.isNaN(Number(item))) ? new Uint8Array(items as number[]) : undefined;
 }
 
 async function buildBody(op: Operation, args: RequestArgs, options?: RequestOptions): Promise<{ body?: RequestInit["body"]; headers: Record<string, string> }> {
@@ -437,7 +555,7 @@ async function send(config: ResolvedConfig, url: string, init: RequestInit & { m
         proxy = { ...proxy, authorization: String(callerProxyAuth) };
       }
     }
-    const response = await sendDirect(url, { method: init.method, headers, body: init.body, signal: init.signal ?? undefined, timeout: config.timeout }, proxy);
+    const response = await sendDirect(url, { method: init.method, headers, body: init.body, signal: init.signal ?? undefined, timeout: timerDelay(config.timeout) }, proxy);
     if (response !== null) {
       return response;
     }
@@ -452,20 +570,68 @@ async function send(config: ResolvedConfig, url: string, init: RequestInit & { m
   return config.fetch(url, init);
 }
 
+/** The settings without the credentials, for printing and serializing. Any default header can hold a credential. */
+function printable(config: ResolvedConfig): Record<string, unknown> {
+  const hide = (names: string[]) => Object.fromEntries(names.map((name) => [name, "[REDACTED]"]));
+  const { auth, baseUrl, workspaceId, timeout, maxRetries, defaultHeaders, strictResponses, allowInsecureHttp } = config;
+  return {
+    ...(auth === undefined ? hide(["apiKey", "secretKey"]) : { auth: { ...hide(Object.keys(auth)), type: auth.type } }),
+    baseUrl: baseUrl.replace(/\/\/[^/]*@/, "//[REDACTED]@"),
+    workspaceId,
+    timeout,
+    maxRetries,
+    // The values are not read: a getter may fetch a token, or throw.
+    defaultHeaders: defaultHeaders && hide(Object.keys(Symbol.iterator in defaultHeaders ? flattenHeaders([defaultHeaders]) : defaultHeaders)),
+    strictResponses,
+    allowInsecureHttp,
+  };
+}
+
+/** Holds the config for a transport. The property is enumerable, so that a deep copy of a client takes it along, and a
+ * getter, which `inspect` does not read. */
+class ConfigHolder {
+  declare readonly value: ResolvedConfig;
+
+  constructor(config: ResolvedConfig) {
+    Object.defineProperty(this, "value", { enumerable: true, get: () => config });
+  }
+
+  toJSON(): Record<string, unknown> {
+    return printable(this.value);
+  }
+
+  [Symbol.for("nodejs.util.inspect.custom")](): Record<string, unknown> {
+    return this.toJSON();
+  }
+}
+
 export class Transport {
-  constructor(readonly config: ResolvedConfig) {
+  declare readonly config: ResolvedConfig;
+  private _held!: ConfigHolder;
+
+  constructor(config: ResolvedConfig) {
+    this._held = new ConfigHolder(config);
     if (config.auth !== undefined) {
       validateAuth(config.auth);
       if (config.apiKey !== undefined || config.secretKey !== undefined) throw new Error("auth cannot be combined with apiKey or secretKey");
+      refuseBlankBaseUrl(config.baseUrl);
       const url = new URL(config.baseUrl);
       if (url.username || url.password) throw new Error("explicit auth does not allow URL credentials");
       const copy = { ...config, auth: Object.freeze({ ...config.auth }), defaultHeaders: { ...config.defaultHeaders } };
       // The copy keeps the "caller gave no fetch" mark, so a keyed plain-http request takes the direct route.
-      this.config = usesRuntimeFetch(config) ? markRuntimeFetch(copy) : copy;
+      this._held = new ConfigHolder(usesRuntimeFetch(config) ? markRuntimeFetch(copy) : copy);
     } else if (!config.apiKey || !config.secretKey) {
       throw new Error("apiKey and secretKey are required without auth");
     }
     this.headers();
+  }
+
+  toJSON(): Record<string, unknown> {
+    return { config: printable(this.config) };
+  }
+
+  [Symbol.for("nodejs.util.inspect.custom")](): Record<string, unknown> {
+    return this.toJSON();
   }
 
   private validateHeaders(headers?: Record<string, string>): void {
@@ -507,6 +673,10 @@ export class Transport {
     }
     if (this.config.workspaceId) headers["X-Workspace-Id"] = this.config.workspaceId;
     let merged = mergeHeaders(headers, defaults, perCall);
+    // fetch rejects such a value with an error that repeats it; name only the header. fetch itself removes line ends and
+    // blanks around a value.
+    const unsendable = Object.keys(merged).find((name) => /[^\t\x20-\x7e\x80-\xff]/.test(merged[name].replace(/^[\t\r\n ]+|[\t\r\n ]+$/g, "")));
+    if (unsendable !== undefined) throw new APIConnectionError(`${unsendable} holds a character that an HTTP header cannot carry`);
     if (pinnedIdentity) return mergeHeaders(merged, pinnedIdentity);
     for (const [name, value] of Object.entries({ "X-Context-Resolution": options?.resolutionId, "Idempotency-Key": options?.idempotencyKey })) {
       if (value === undefined) continue;
@@ -519,21 +689,38 @@ export class Transport {
     return merged;
   }
 
+  private loggedRedirectedWrite = false;
+
+  /** One line for each client: its writes work, but each of them takes a second request. */
+  private logRedirectedWrite(status: number, method: string, target: string): void {
+    if (!BODY_METHODS.has(method) || this.loggedRedirectedWrite) return;
+    this.loggedRedirectedWrite = true;
+    const { origin, pathname } = new URL(target);
+    console.warn(`[futureagi] ${status} redirect: ${method} was sent again to ${origin}${pathname}. Check that FI_BASE_URL is the final address of your server.`);
+  }
+
   /** One HTTP call for `op`: auth, retries, envelope unwrap, typed errors. Resolves to decoded JSON. */
   async request(op: Operation, args: RequestArgs = {}, options?: RequestOptions): Promise<unknown> {
     // A typed strict read must not change mode while its HTTP request is pending.
     const strictResponse = this.config.strictResponses || options?.strictResponse === true;
     let url = buildUrl(this.config, op, args, options);
     let method = op.method;
-    const timeout = options?.timeout ?? this.config.timeout;
+    const timeout = timerDelay(options?.timeout ?? this.config.timeout);
     const maxRetries = options?.maxRetries ?? this.config.maxRetries;
+    const limit = options ? retryLimits.get(options) : undefined;
+    const generatedKey = replayKey(options);
     let pinnedIdentity: Record<string, string> | undefined;
+    let replaySafe = false;
     let attempt = 0;
     let redirects = 0;
     for (;;) {
       // A caller option error must not be wrapped or retried as a network failure.
       const requestHeaders = this.attemptHeaders(options, pinnedIdentity);
-      pinnedIdentity ??= Object.fromEntries(Object.entries(requestHeaders).filter(([name]) => OPERATION_HEADERS.has(name.toLowerCase())));
+      if (pinnedIdentity === undefined) {
+        pinnedIdentity = Object.fromEntries(Object.entries(requestHeaders).filter(([name]) => OPERATION_HEADERS.has(name.toLowerCase())));
+        // Judged on the pinned identity, which every attempt of this call sends.
+        replaySafe = generatedKey !== undefined && Object.entries(pinnedIdentity).some(([name, value]) => name.toLowerCase() === "idempotency-key" && value === generatedKey);
+      }
       // Rebuilt per attempt (a FormData stream is single-use); a request re-issued as a GET after a redirect has no body.
       const { body, headers } = method === op.method ? await buildBody(op, args, options) : { body: undefined, headers: {} };
       let response: Response;
@@ -550,8 +737,15 @@ export class Transport {
           signal: AbortSignal.timeout(timeout),
           redirect: "manual", // followed below, and only within the client's own origin
         }, route);
+        // A browser fetch with redirect "manual" hides the redirect's status (0), Location and body: it can be neither
+        // followed nor decoded. Thrown as a decision before any decoding, never as an empty success.
+        if (response.type === "opaqueredirect") {
+          discard(response);
+          throw new RedirectNotFollowedError(REDIRECT_NOT_FOLLOWED);
+        }
         const location = response.headers.get("location");
-        if (REDIRECT_STATUSES.has(response.status) && location) {
+        // followRedirects: false leaves the 3xx to the status check below, which throws it as an APIError.
+        if (REDIRECT_STATUSES.has(response.status) && location && options?.followRedirects !== false) {
           discard(response);
           if (this.config.auth?.type === "context" || Object.keys(requestHeaders).some(k => k.toLowerCase() === "x-context-resolution")) {
             throw new APIConnectionError("Context credentials and resolution leases cannot follow redirects");
@@ -560,20 +754,22 @@ export class Transport {
             throw new APIConnectionError(`${op.id}: more than ${MAX_REDIRECTS} redirects`);
           }
           ({ url, method } = followRedirect(this.config.baseUrl, url, response.status, location, method));
+          this.logRedirectedWrite(response.status, method, url);
           continue;
         }
         // A 429 that reports finished batch items is returned to the caller, not resent.
         let batchText: string | undefined;
-        if (
-          canRetry(op, response.status, attempt, maxRetries) &&
-          !retryAfterExceedsBudget(response.headers.get("retry-after"))
-        ) {
+        // A write re-issued as a GET after a redirect (the only method change followRedirect makes) repeats only that GET.
+        const delay = canRetry(op, response.status, replaySafe || IDEMPOTENT_METHODS.has(method))
+          ? limitedRetryDelay(attempt, maxRetries, response.headers.get("retry-after"), limit)
+          : undefined;
+        if (delay !== undefined) {
           if (response.status === 429) {
             batchText = await completedBatchBody(response);
           }
           if (batchText === undefined) {
             discard(response); // release the connection before waiting, not after
-            await sleep(backoffMs(attempt, response.headers.get("retry-after")));
+            await sleep(delay);
             attempt++;
             continue;
           }
@@ -590,12 +786,13 @@ export class Transport {
         if (error instanceof APIConnectionError || (error as { code?: unknown } | null)?.code === INSECURE_HTTP_CODE) {
           throw error; // a refused redirect or address: a decision, not a transport failure
         }
-        if (canRetry(op, null, attempt, maxRetries)) {
-          await sleep(backoffMs(attempt, null));
+        const delay = canRetry(op, null) ? limitedRetryDelay(attempt, maxRetries, null, limit) : undefined;
+        if (delay !== undefined) {
+          await sleep(delay);
           attempt++;
           continue;
         }
-        throw new APIConnectionError(error instanceof Error ? error.message : String(error));
+        throw connectionError(error);
       }
       if (response.status >= 300) {
         // a redirect without a target is not a result
@@ -639,3 +836,14 @@ export class Transport {
     }, spec);
   }
 }
+
+// Not an accessor in the class itself: a subclass that declares `config` as a property would no longer compile.
+Object.defineProperty(Transport.prototype, "config", {
+  configurable: true,
+  get(this: { _held: ConfigHolder }) {
+    return this._held.value;
+  },
+  set(this: { _held: ConfigHolder }, config: ResolvedConfig) {
+    this._held = new ConfigHolder(config);
+  },
+});

@@ -1,5 +1,5 @@
 import { Client } from "../client";
-import { APIConnectionError } from "../errors";
+import { APIConnectionError, RateLimitError } from "../errors";
 import type { SQLCatalog, SQLExecution } from "../models";
 
 // A fake fetch records requests. There is no SQL server or query execution.
@@ -60,48 +60,51 @@ test("optional SQL fields allow omission, not null", async () => {
 });
 
 
-test("SQL retries use the validated body and query overrides for the entire call", async () => {
+test("SQL retries use the validated query overrides for the entire call; a run answered 429 is not sent again", async () => {
   const extraBody = { reuse: false as boolean | null };
   const extraQuery = { limit: 1 as number | null, offset: 0 as number | null };
   const sent: unknown[] = [];
+  let reads = 0;
   const client = new Client({ apiKey: "example", secretKey: "example", maxRetries: 1, fetch: async (url, init) => {
     sent.push(init.method === "POST" ? JSON.parse(String(init.body)).reuse : Object.fromEntries(new URL(url).searchParams));
-    if (sent.length % 2 === 1) {
-      if (init.method === "POST") extraBody.reuse = null;
-      else extraQuery.limit = extraQuery.offset = null;
+    if (init.method === "POST") {
+      extraBody.reuse = null;
+      return new Response(null, { status: 429, headers: { "Retry-After": "0" } });
+    }
+    if (++reads === 1) {
+      extraQuery.limit = extraQuery.offset = null;
       return new Response(null, { status: 429, headers: { "Retry-After": "0" } });
     }
     return new Response("{}", { status: 200 });
   } });
   const project_id = "project";
-  await client.sql.run({ project_id, sql: "mock input", start: "start", end: "end" }, { extraBody });
+  // A 429 may come after the run started, and sql.run has no server-deduped key: sent once, the 429 raised.
+  await expect(client.sql.run({ project_id, sql: "mock input", start: "start", end: "end" }, { extraBody })).rejects.toBeInstanceOf(RateLimitError);
   await client.sql.getResult("job", { project_id }, { extraQuery });
   const page = { project_id, limit: "1", offset: "0" };
-  expect(sent).toEqual([false, false, page, page]);
+  expect(sent).toEqual([false, page, page]);
 });
 
 test("SQL request timeout is bounded while a retried call keeps validated options", async () => {
   jest.useFakeTimers();
   try {
-    const extraBody = { reuse: false as boolean | null };
+    const extraQuery = { limit: 1 as number | null };
     let calls = 0;
-    const client = new Client({ apiKey: "example", secretKey: "example", maxRetries: 1, fetch: async (_url, init) => {
+    const client = new Client({ apiKey: "example", secretKey: "example", maxRetries: 1, fetch: async (url, init) => {
       calls++;
       if (calls === 1) {
-        expect(JSON.parse(String(init.body)).reuse).toBe(false);
-        extraBody.reuse = null;
+        expect(new URL(url).searchParams.get("limit")).toBe("1");
+        extraQuery.limit = null;
         return new Response(null, { status: 429, headers: { "Retry-After": "0" } });
       }
-      expect(JSON.parse(String(init.body)).reuse).toBe(false);
+      expect(new URL(url).searchParams.get("limit")).toBe("1");
       await new Promise<never>((_resolve, reject) => {
         init.signal?.addEventListener("abort", () => reject(new Error("request aborted")), { once: true });
       });
       throw new Error("unreachable");
     } });
-    const request = client.sql.run(
-      { project_id: "project", sql: "mock input", start: "start", end: "end" },
-      { extraBody, timeout: 25, maxRetries: 1 },
-    );
+    // A read: a 429 on it is retried (a run, a POST, is not; see above).
+    const request = client.sql.getResult("job", { project_id: "project" }, { extraQuery, timeout: 25, maxRetries: 1 });
     await Promise.resolve();
     await jest.advanceTimersByTimeAsync(0);
     expect(calls).toBe(2);
@@ -141,13 +144,18 @@ test("SQL refreshes ordinary headers after a 429 without changing the operation 
   let attempts = 0, leases = 0;
   const client = new Client({ apiKey: "example", secretKey: "example", maxRetries: 1, fetch: async (_url, init) => {
     const headers = new Headers(init.headers);
-    sent.push([headers.get("x-attempt"), headers.get("idempotency-key"), headers.get("x-context-resolution")]);
+    sent.push([init.method ?? "GET", headers.get("x-attempt"), headers.get("idempotency-key"), headers.get("x-context-resolution")]);
     return sent.length === 1 ? new Response(null, { status: 429, headers: { "Retry-After": "0" } }) : new Response("{}");
   } });
-  await client.sql.run({ project_id: "project", sql: "mock input", start: "start", end: "end" }, {
+  const options = {
     get headers() { return { "X-Attempt": String(++attempts), "Idempotency-Key": `key-${attempts}` }; },
     get resolutionId() { return `lease-${++leases}`; },
-  });
-  expect(sent).toEqual([["1", "key-1", "lease-1"], ["2", "key-1", "lease-1"]]);
+  };
+  await client.sql.getResult("job", { project_id: "project" }, options);
+  expect(sent).toEqual([["GET", "1", "key-1", "lease-1"], ["GET", "2", "key-1", "lease-1"]]);
   expect([attempts, leases]).toEqual([2, 1]);
+  // The same options on sql.run, a POST: the caller's own Idempotency-Key does not make its 429 safe to retry.
+  sent.length = 0;
+  await expect(client.sql.run({ project_id: "project", sql: "mock input", start: "start", end: "end" }, options)).rejects.toBeInstanceOf(RateLimitError);
+  expect(sent).toEqual([["POST", "3", "key-3", "lease-2"]]);
 });

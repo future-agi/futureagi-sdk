@@ -89,7 +89,9 @@ describe("Dataset.addOptimization contract", () => {
         let postedBody: Record<string, any> | undefined;
 
         jest.spyOn(ds, "getColumnId").mockResolvedValue("col-prompt-2");
-        jest.spyOn(ds, "getEvalStats").mockResolvedValue({ result: [{ id: "eval-fallback" }] });
+        jest.spyOn(ds, "getEvalStats").mockResolvedValue([
+            { id: "template-1", result: [{ id: "eval-fallback" }] },
+        ]);
         jest.spyOn(ds, "request").mockImplementation(async (config: any) => {
             if (config.url.endsWith("/model-hub/metrics/by-column/")) {
                 throw new Error("metrics endpoint unavailable");
@@ -116,6 +118,16 @@ describe("Dataset.addOptimization contract", () => {
             messages: [],
             user_eval_template_mapping: { "eval-fallback": "eval-fallback" },
         });
+    });
+
+    test("one evaluation id on its own is used, not replaced by those of the column", async () => {
+        const ds = makeDataset();
+        jest.spyOn(ds, "getColumnId").mockResolvedValue("col-prompt-1");
+        const request = jest.spyOn(ds, "request").mockResolvedValue({ result: [{ id: "eval-of-the-column" }] });
+        const options = { optimizationName: "one", promptColumnName: "prompt", userEvalTemplateIds: "eval-1" as any };
+        await ds.addOptimization(options);
+        expect(request).toHaveBeenCalledTimes(1);
+        expect(request.mock.calls[0][0].json).toMatchObject({ user_eval_template_ids: ["eval-1"] });
     });
 
     test("validates optimizeType and missing evaluations", async () => {

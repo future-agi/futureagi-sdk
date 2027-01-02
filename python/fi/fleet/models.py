@@ -11,7 +11,16 @@ from __future__ import annotations
 # at runtime, and this package supports Python 3.9+.
 from typing import Any, Dict, List, Optional
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 TERMINAL_RUN_STATUSES = frozenset(
     {
@@ -23,6 +32,7 @@ TERMINAL_RUN_STATUSES = frozenset(
         "canceled",
         "cancelled",
         "denied",
+        "refused",
     }
 )
 
@@ -39,6 +49,17 @@ WAITING_RUN_STATUSES = frozenset(
 
 class _FleetModel(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    @field_validator("*", mode="wrap")
+    @classmethod
+    def _keep_as_sent(cls, value: Any, handler: Any, info: ValidationInfo) -> Any:
+        """A field that a server sends as ``null`` reads as its default, one in another shape is kept as it was sent."""
+        try:
+            return handler(value)
+        except ValidationError:
+            if value is None and info.field_name:
+                return cls.model_fields[info.field_name].get_default(call_default_factory=True)
+            return value
 
 
 class FleetAgent(_FleetModel):
@@ -143,6 +164,11 @@ class FleetRun(_FleetModel):
     )
     tokens: Optional[int] = None
     metadata: Dict[str, Any] = Field(default_factory=dict)
+    pending_approval: Optional["FleetApproval"] = Field(
+        default=None,
+        description="What a run of the console waits for, with the id that `approve` and `reject` take.",
+        validation_alias=AliasChoices("pendingApproval", "pending_approval"),
+    )
     error: Optional[Any] = None
     created_at: Optional[str] = Field(
         default=None,
@@ -157,13 +183,28 @@ class FleetRun(_FleetModel):
         validation_alias=AliasChoices("completedAt", "completed_at"),
     )
 
+    @model_validator(mode="after")
+    def _read_answer(self) -> "FleetRun":
+        """The console sends the answer of a finished run as its last message."""
+        if self.output is None and self.is_terminal and isinstance(self.messages, list) and self.messages:
+            last = self.messages[-1]
+            if isinstance(last, dict) and last.get("role") == "agent" and not last.get("brokenOff"):
+                self.output = last.get("text")
+        return self
+
     @property
     def is_terminal(self) -> bool:
-        return (self.status or "").lower() in TERMINAL_RUN_STATUSES
+        return str(self.status or "").lower() in TERMINAL_RUN_STATUSES
 
     @property
     def is_waiting(self) -> bool:
-        return (self.status or "").lower() in WAITING_RUN_STATUSES
+        return str(self.status or "").lower() in WAITING_RUN_STATUSES
+
+
+class FleetRunPage(List[FleetRun]):
+    """A page of runs: a list, with the cursor of the next page or ``None`` when there is none."""
+
+    next_cursor: Optional[str] = None
 
 
 class FleetEvent(_FleetModel):
@@ -216,9 +257,57 @@ class FleetEvent(_FleetModel):
     )
     raw: Optional[str] = None
 
+    @model_validator(mode="after")
+    def _name_approval(self) -> "FleetEvent":
+        """An event that asks for an approval names it inside the request."""
+        if self.approval_id is None and isinstance(self.approval, dict):
+            found = self.approval.get("id")
+            self.approval_id = found if isinstance(found, str) else None
+        return self
+
+
+def _dict(value: Any) -> Dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
 
 class FleetApproval(_FleetModel):
-    """A pending or decided human-in-the-loop approval record."""
+    """A pending or decided human-in-the-loop approval record.
+
+    ``id`` is what ``approve`` and ``reject`` take. ``tool``, ``arguments`` and ``summary`` describe the call that
+    waits, and ``decision`` how it was decided. The server's own fields, such as ``approval``, stay readable too.
+    """
+
+    @model_validator(mode="before")
+    @classmethod
+    def _read_nested(cls, data: Any) -> Any:
+        """The console nests the request under ``approval``; an agent server describes the call under ``subject``."""
+        if not isinstance(data, dict):
+            return data
+        request = _dict(data.get("approval"))
+        call = _dict(request.get("review") or data.get("review") or data.get("subject"))
+        times = _dict(data.get("times"))
+        resolution = _dict(data.get("resolution"))
+        nested = {
+            "id": request.get("id"),
+            "conversation_id": request.get("conversationId"),
+            "tool": call.get("tool"),
+            "arguments": call.get("arguments"),
+            "summary": request.get("title") or data.get("title"),
+            "decision": resolution.get("decision"),
+            "reason": resolution.get("reason"),
+            "created_at": request.get("requestedAt") or data.get("requestedAt") or times.get("requestedAt"),
+            "decided_at": times.get("decidedAt"),
+            "expires_at": times.get("expiresAt"),
+        }
+        filled = dict(data)
+        for name, value in nested.items():
+            alias = cls.model_fields[name].validation_alias
+            names = alias.choices if isinstance(alias, AliasChoices) else [name]
+            if value is not None and all(data.get(str(key)) is None for key in names):
+                filled[str(names[0])] = value
+        if request:  # the console gives its task here, and names a run by its conversation everywhere else
+            filled["runId"] = filled.get("conversationId")
+        return filled
 
     id: str = Field(
         default="",
@@ -248,7 +337,7 @@ class FleetApproval(_FleetModel):
         default=None,
         validation_alias=AliasChoices("tool", "toolName", "tool_name", "action"),
     )
-    arguments: Optional[Dict[str, Any]] = None
+    arguments: Optional[Any] = None
     summary: Optional[str] = Field(
         default=None,
         validation_alias=AliasChoices("summary", "description", "prompt"),
@@ -335,6 +424,20 @@ class FleetSchedule(_FleetModel):
         default=None,
         validation_alias=AliasChoices("updatedAt", "updated_at"),
     )
+
+    @model_validator(mode="after")
+    def _fill_in(self) -> "FleetSchedule":
+        """The console says ``enabled`` and an agent server ``paused``: both can be read for either. The console names
+        the agent in the plan of the schedule."""
+        plan = (self.model_extra or {}).get("automation")
+        if self.agent_id is None and isinstance(plan, dict):
+            named = [step.get("agentId") for step in plan.get("actions") or [] if isinstance(step, dict)]
+            self.agent_id = next((name for name in named if isinstance(name, str)), None)
+        if self.enabled is None and self.paused is not None:
+            self.enabled = not self.paused
+        elif self.paused is None and self.enabled is not None:
+            self.paused = not self.enabled
+        return self
 
 
 class FleetTrigger(_FleetModel):
@@ -423,7 +526,18 @@ class FleetBudgetCap(_FleetModel):
 
 
 class FleetBudgetSnapshot(_FleetModel):
-    """Authoritative cost-cap snapshot returned by ``/workspace/cost-caps``."""
+    """Authoritative cost-cap snapshot returned by ``/workspace/cost-caps``.
+
+    ``revision`` is what the next ``budgets.set`` passes as ``expected_revision``.
+    """
+
+    @model_validator(mode="before")
+    @classmethod
+    def _read_answer(cls, data: Any) -> Any:
+        """The server puts the snapshot under ``costCaps``."""
+        if isinstance(data, dict) and isinstance(data.get("costCaps"), dict):
+            return data["costCaps"]
+        return data
 
     subject: Optional[Dict[str, Any]] = None
     selection: Optional[Dict[str, Any]] = None
@@ -576,6 +690,7 @@ __all__ = [
     "FleetForkResult",
     "FleetLogEntry",
     "FleetRun",
+    "FleetRunPage",
     "FleetSchedule",
     "FleetTrigger",
     "FleetTriggerReceipt",

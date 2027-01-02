@@ -227,8 +227,8 @@ client.contexts.list(
     *,
     page_size: int | None | NotGiven = NOT_GIVEN,
     search: str | None | NotGiven = NOT_GIVEN,
-    tag: str | None | NotGiven = NOT_GIVEN,
-    label: str | None | NotGiven = NOT_GIVEN,
+    tag: str | list[str] | None | NotGiven = NOT_GIVEN,
+    label: str | list[str] | None | NotGiven = NOT_GIVEN,
     sort: Literal['updated', 'name', 'created'] | None | NotGiven = NOT_GIVEN,
     order: Literal['asc', 'desc'] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
@@ -242,8 +242,10 @@ client.contexts.list(params: ContextsListParams = {}, options?: RequestOptions):
 export interface ContextsListParams {
   page_size?: number | null;
   search?: string | null;
-  tag?: string | null;
-  label?: string | null;
+  /** One tag or several (repeated query key or a list); any matches. */
+  tag?: string | Array<string> | null;
+  /** One label or several (repeated query key or a list); any matches. */
+  label?: string | Array<string> | null;
   sort?: "updated" | "name" | "created" | null;
   order?: "asc" | "desc" | null;
 }
@@ -255,8 +257,12 @@ export interface ContextsListParams {
 
 <ParamField query="page_size" type="integer" optional />
 <ParamField query="search" type="string" optional />
-<ParamField query="tag" type="string" optional />
-<ParamField query="label" type="string" optional />
+<ParamField query="tag" type="string[]" optional>
+  One tag or several (repeated query key or a list); any matches.
+</ParamField>
+<ParamField query="label" type="string[]" optional>
+  One label or several (repeated query key or a list); any matches.
+</ParamField>
 <ParamField query="sort" type="string" optional enum={["updated", "name", "created"]} />
 <ParamField query="order" type="string" optional enum={["asc", "desc"]} />
 

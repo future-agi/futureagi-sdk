@@ -270,10 +270,13 @@ for await (const item of client.gateway.requestLogs.list()) {
 client.gateway.request_logs.list(
     *,
     status_code: str | None | NotGiven = NOT_GIVEN,
+    metadata_error: bool | None | NotGiven = NOT_GIVEN,
     limit: int | None | NotGiven = NOT_GIVEN,
     user_id: str | None | NotGiven = NOT_GIVEN,
     session_id: str | None | NotGiven = NOT_GIVEN,
     api_key_id: str | None | NotGiven = NOT_GIVEN,
+    account_pool_id: str | None | NotGiven = NOT_GIVEN,
+    billing_mode: str | None | NotGiven = NOT_GIVEN,
     request_id: str | None | NotGiven = NOT_GIVEN,
     model: str | None | NotGiven = NOT_GIVEN,
     provider: str | None | NotGiven = NOT_GIVEN,
@@ -306,11 +309,17 @@ client.gateway.requestLogs.list(params: GatewayRequestLogsListParams = {}, optio
 export interface GatewayRequestLogsListParams {
   /** Comma-separated HTTP status codes from 100 to 599. */
   status_code?: string | null;
+  /** Filter requests with (true) or without (false) a metadata validation warning or rejection. */
+  metadata_error?: boolean | null;
   limit?: number | null;
   user_id?: string | null;
   session_id?: string | null;
   /** Gateway key id (not the API key's UUID primary key). */
   api_key_id?: string | null;
+  /** Comma-separated connected account pool IDs. */
+  account_pool_id?: string | null;
+  /** Comma-separated billing modes (managed, byok). */
+  billing_mode?: string | null;
   request_id?: string | null;
   /** Comma-separated model names. */
   model?: string | null;
@@ -344,11 +353,20 @@ export interface GatewayRequestLogsListParams {
 <ParamField query="status_code" type="string" optional>
   Comma-separated HTTP status codes from 100 to 599.
 </ParamField>
+<ParamField query="metadata_error" type="boolean" optional>
+  Filter requests with (true) or without (false) a metadata validation warning or rejection.
+</ParamField>
 <ParamField query="limit" type="integer" optional />
 <ParamField query="user_id" type="string" optional />
 <ParamField query="session_id" type="string" optional />
 <ParamField query="api_key_id" type="string" optional>
   Gateway key id (not the API key's UUID primary key).
+</ParamField>
+<ParamField query="account_pool_id" type="string" optional>
+  Comma-separated connected account pool IDs.
+</ParamField>
+<ParamField query="billing_mode" type="string" optional>
+  Comma-separated billing modes (managed, byok).
 </ParamField>
 <ParamField query="request_id" type="string" optional />
 <ParamField query="model" type="string" optional>

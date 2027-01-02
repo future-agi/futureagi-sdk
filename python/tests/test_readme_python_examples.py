@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from fi.kb.client import KnowledgeBase
+from fi.kb.types import KnowledgeBaseConfig
 from fi.prompt import Prompt
 
 README = Path(__file__).resolve().parents[1] / "README.md"
@@ -108,3 +109,22 @@ def test_readme_kb_example_files_are_supported_types(attr):
 @pytest.mark.parametrize("js_name", ["open", "commitCurrentVersion", "getTemplateByName", "labels"])
 def test_no_javascript_style_prompt_methods(js_name):
     assert not _calls(js_name, {"client", "selected", "Prompt"}), f"README calls JavaScript-style `.{js_name}(...)`, which the Python SDK does not have"
+
+
+def test_readme_kb_config_attributes_exist():
+    valid_fields = set(KnowledgeBaseConfig.model_fields)
+    attrs = []
+    for src in _python_fences():
+        tree = ast.parse(src)
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Attribute)
+                and isinstance(node.value, ast.Attribute)
+                and node.value.attr == "kb"
+                and isinstance(node.value.value, ast.Name)
+                and node.value.value.id == "kb"
+            ):
+                attrs.append(node.attr)
+    assert attrs, "README no longer accesses kb.kb.<attr>; update this test"
+    for attr in attrs:
+        assert attr in valid_fields, f"README reads kb.kb.{attr}, not in {sorted(valid_fields)}"

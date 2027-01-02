@@ -12,8 +12,8 @@ from fi.utils.constants import (
     MAX_FUTURE_YEARS_FROM_CURRENT_TIME,
     MAX_PAST_YEARS_FROM_CURRENT_TIME,
 )
+from fi.utils.errors import EndpointRemovedError as _EndpointRemovedError
 from fi.utils.errors import (
-    EndpointRemovedError,
     InvalidSupportedType,
     InvalidValueType,
     MissingRequiredKey,
@@ -22,6 +22,17 @@ from fi.utils.logging import logger
 from fi.utils.routes import Routes
 from fi.utils.types import Environments, ModelTypes
 from fi.utils.utils import is_timestamp_in_range
+
+
+class EndpointRemovedError(_EndpointRemovedError, HTTPError):
+    """``fi.utils.errors.EndpointRemovedError`` from ``Client.log()``. It is also the ``HTTPError`` with the answer that
+    0.9.0 raised here, so ``except requests.HTTPError`` still catches it. It is not in ``fi.utils.errors``, because
+    ``fi.Client`` imports that module and does not load ``requests``."""
+
+    def __init__(self, method: str, replacement: str, cause: Optional[HTTPError] = None) -> None:
+        super().__init__(method, replacement, cause=cause)
+        self.response = getattr(cause, "response", None)
+        self.request = getattr(cause, "request", None)
 
 
 class ClientResponseHandler(ResponseHandler[Dict, None]):
@@ -300,8 +311,8 @@ class Client(APIKeyAuth):
             Exception: If the API request fails
         """
         warnings.warn(
-            "fi.client.Client.log() is deprecated: the Future AGI backend has no model-logging endpoint, "
-            "so it will be removed. Send traces with traceAI (fi_instrumentation) instead.",
+            "fi.client.Client.log() is deprecated and does not work: the Future AGI backend has no model-logging "
+            "endpoint. Send traces with traceAI (fi_instrumentation) instead.",
             DeprecationWarning,
             stacklevel=2,
         )

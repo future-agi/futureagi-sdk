@@ -13,7 +13,15 @@ export { Auth, Client, ClientConfig, RequestOptions } from './platform';
 export * as platform from './platform';
 // Snapshot clients reuse platform auth; leaf consumption requires a bound source adapter.
 export { ContextClient } from './context';
-export { SkillsClient } from './skills';
+export {
+  SkillsClient,
+  PartialLabelUpdateError,
+  ProtectedLabelError,
+  SkillMismatchError,
+  SkillNotFoundError,
+  StaleReleaseRevisionError,
+} from './skills';
+export type { SkillFile, SkillLabels, SkillPublication, SkillVersion } from './skills';
 export * as telemetry from './telemetry';
 export { withAgentScope, declareSkill, FutureAGISkillsSpanProcessor } from './telemetry';
 export * as sandbox from './sandbox';
@@ -79,4 +87,18 @@ export {
   type ConditionalSource,
   type ExtractJsonSource,
   type ExtractEntitiesSource,
+  type DatasetExample,
+  type DatasetExamplesResult,
+  type GetExamplesOptions,
+  runExperiment,
+  type EvaluatorFn,
+  type EvaluatorOutput,
+  type EvaluatorResult,
+  type ExperimentDatasetRow,
+  type ExperimentEvaluator,
+  type LocalExperimentResult,
+  type LocalExperimentRowResult,
+  type LocalExperimentSummary,
+  type NamedEvaluator,
+  type RunExperimentParams,
 } from './experiments';

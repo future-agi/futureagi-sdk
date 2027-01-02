@@ -36,6 +36,7 @@ from ._stability import BetaWarning
 
 if TYPE_CHECKING:
     from . import models as models
+    from . import resources as resources
     from ._client import AsyncClient as AsyncClient
     from ._client import Client as Client
     from ._pagination import AsyncPager as AsyncPager
@@ -56,9 +57,27 @@ if TYPE_CHECKING:
     from .resources.evals import ScoreTracesError as ScoreTracesError
     from .resources.evals import ScoreTracesTask as ScoreTracesTask
     from .resources.evals import TraceScore as TraceScore
+    from .resources.insights import AsyncInsights as AsyncInsights
+    from .resources.insights import Insights as Insights
+    from .resources.usage import BillingBalance as BillingBalance
+    from .resources.usage import BillingEntriesPage as BillingEntriesPage
+    from .resources.usage import BillingInvoicesPage as BillingInvoicesPage
+    from .resources.usage import BillingUsageReport as BillingUsageReport
+    from .resources.usage import (
+        UsageEndpointUnavailableError as UsageEndpointUnavailableError,
+    )
+    from .resources.usage import (
+        UsageOverviewUnavailableError as UsageOverviewUnavailableError,
+    )
 
 _LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
     "models": (".models", None),
+    "resources": (".resources", None),
+    "_client": ("._client", None),
+    "_operations": ("._operations", None),
+    "_pagination": ("._pagination", None),
+    "_transport": ("._transport", None),
+    "_wire": ("._wire", None),
     "AsyncClient": ("._client", "AsyncClient"),
     "Client": ("._client", "Client"),
     "AsyncPager": ("._pagination", "AsyncPager"),
@@ -71,7 +90,9 @@ _LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
     "FileInput": ("._transport", "FileInput"),
     "NotGiven": ("._transport", "NotGiven"),
     "RequestOptions": ("._transport", "RequestOptions"),
+    "AsyncInsights": (".resources.insights", "AsyncInsights"),
     "AsyncScoreTracesTask": (".resources.evals", "AsyncScoreTracesTask"),
+    "Insights": (".resources.insights", "Insights"),
     "EvalRowScore": (".resources.evals", "EvalRowScore"),
     "EvalRunError": (".resources.evals", "EvalRunError"),
     "EvalRunResult": (".resources.evals", "EvalRunResult"),
@@ -79,6 +100,12 @@ _LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
     "ScoreTracesError": (".resources.evals", "ScoreTracesError"),
     "ScoreTracesTask": (".resources.evals", "ScoreTracesTask"),
     "TraceScore": (".resources.evals", "TraceScore"),
+    "BillingBalance": (".resources.usage", "BillingBalance"),
+    "BillingEntriesPage": (".resources.usage", "BillingEntriesPage"),
+    "BillingInvoicesPage": (".resources.usage", "BillingInvoicesPage"),
+    "BillingUsageReport": (".resources.usage", "BillingUsageReport"),
+    "UsageEndpointUnavailableError": (".resources.usage", "UsageEndpointUnavailableError"),
+    "UsageOverviewUnavailableError": (".resources.usage", "UsageOverviewUnavailableError"),
 }
 
 
@@ -86,6 +113,9 @@ def __getattr__(name: str) -> Any:
     target = _LAZY_IMPORTS.get(name)
     if target is not None:
         module_name, attr_name = target
+        if module_name.startswith(".resources."):
+            # Load the package before its module, so two threads never wait for each other.
+            importlib.import_module(".resources", __name__)
         module = importlib.import_module(module_name, __name__)
         value = module if attr_name is None else getattr(module, attr_name)
         globals()[name] = value
@@ -93,8 +123,22 @@ def __getattr__(name: str) -> Any:
     raise AttributeError(f"module 'fi.platform' has no attribute {name!r}")
 
 
+def _imports_for_compilers() -> None:
+    """Never called: names the modules of `_LAZY_IMPORTS` for tools like Nuitka, see `fi._lazy`."""
+    import fi.platform._client
+    import fi.platform._operations
+    import fi.platform._pagination
+    import fi.platform._transport
+    import fi.platform._wire
+    import fi.platform.models
+    import fi.platform.resources
+    import fi.platform.resources.evals
+    import fi.platform.resources.insights
+    import fi.platform.resources.usage  # noqa: F401
+
+
 def __dir__() -> list[str]:
-    return sorted(set(globals()) | set(__all__))
+    return sorted(set(globals()) | set(_LAZY_IMPORTS) | set(__all__))
 
 __all__ = [
     "APIConnectionError",
@@ -111,6 +155,8 @@ __all__ = [
     "ConflictError",
     "FileInput",
     "FutureAGIError",
+    "AsyncInsights",
+    "Insights",
     "InternalServerError",
     "NOT_GIVEN",
     "NotGiven",
@@ -133,6 +179,12 @@ __all__ = [
     "ScoreTracesTask",
     "SyncPager",
     "TraceScore",
+    "BillingBalance",
+    "BillingEntriesPage",
+    "BillingInvoicesPage",
+    "BillingUsageReport",
+    "UsageEndpointUnavailableError",
+    "UsageOverviewUnavailableError",
     "UnprocessableEntityError",
     "models",
 ]

@@ -62,13 +62,14 @@ export FI_SECRET_KEY="your_secret"
 - **🎨 Prompt Workbench** — Version control, A/B testing, and deployment labels for prompts
 - **📚 Knowledge Base** — Document management and retrieval for RAG applications
 - **📈 Analytics** — Model performance, token costs, and behavior insights
+- **🤖 Simulate** — Test your AI system against realistic scenarios before users hit it
 - **🔍 Observability** — OpenTelemetry-native tracing across 50+ frameworks
 
 ### Package Status and Migrations
 
 Active packages for Future AGI SDK workflows:
 
-- **Python SDK (`futureagi`):** unified package for platform APIs, datasets, prompts, experiments, sandboxes (`fi.sandbox`), fleet governance (`fi.fleet` / `FleetClient`), gateway access (`fi.gateway`), and the `futureagi` CLI (`futureagi sandbox`, `futureagi evals`).
+- **Python SDK (`futureagi`):** unified package for platform APIs, datasets, prompts, experiments, sandboxes (`fi.sandbox`), fleet governance (`fi.fleet` / `FleetClient`), gateway access (`fi.gateway`), and the `futureagi-py` command (`futureagi-py sandbox`, `futureagi-py evals`, `futureagi-py experiments`). The command `futureagi` belongs to the [Future AGI CLI](https://www.npmjs.com/package/@future-agi/cli) (`@future-agi/cli` on npm).
 - **TypeScript SDK (`@future-agi/sdk`):** unified package for platform APIs, datasets (`ModelTypes`, `Dataset`), prompts, experiments, sandboxes, and telemetry.
 - **Agent Learning Kit (`agent-learning-kit` / `@future-agi/agent-learning-kit`):** local agent evaluations (`fi.evals`), optimization, and environment evaluation workflows.
 
@@ -76,12 +77,12 @@ Legacy packages superseded by the packages above:
 
 | Legacy Package | Ecosystem | Status | Replacement |
 | --- | --- | --- | --- |
-| `ai-evaluation` | PyPI | Retired | `pip install agent-learning-kit` (`fi.evals`) or `pip install futureagi` (hosted eval runs via `futureagi evals run`) |
+| `ai-evaluation` | PyPI | Retired | `pip install agent-learning-kit` (`fi.evals`) or `pip install futureagi` (hosted eval runs via `futureagi-py evals run`) |
 | `@future-agi/ai-evaluation` | npm | Retired | `npm install @future-agi/agent-learning-kit` or `npm install @future-agi/sdk` |
 | `agent-opt` | PyPI | Retired | `pip install agent-learning-kit` |
 | `agentcc` | PyPI | Deprecated | `pip install futureagi` (`from fi.gateway import Gateway, AgentCC`) |
-| `@agentcc/client`, `@agentcc/vercel`, `@agentcc/langchain`, `@agentcc/llamaindex`, `@agentcc/react` | npm | Deprecated | `npm install @future-agi/sdk` (`@future-agi/sdk/gateway`) |
-| `simulate-sdk` | GitHub / Python | Retired | `pip install agent-learning-kit` |
+| `@agentcc/client`, `@agentcc/vercel`, `@agentcc/langchain`, `@agentcc/llamaindex`, `@agentcc/react` | npm | Deprecated | TypeScript gateway client is not shipped in `@future-agi/sdk` yet (for Python, use `fi.gateway` in `futureagi`) |
+| `agent-simulate` | PyPI | Retired | `pip install agent-learning-kit` |
 
 Users running `futureagi` `0.5.x` releases should upgrade to `futureagi>=0.8.1` to receive current dependency constraints and evaluation APIs.
 
@@ -171,13 +172,16 @@ rows = [
     ]),
 ]
 
-# Create or reuse the dataset so reruns succeed cleanly
+# Create the dataset with its rows, or use the one that is there, so that the script can run again
 config = DatasetConfig(name="qa_dataset", model_type=ModelTypes.GENERATIVE_LLM)
 dataset = Dataset(dataset_config=config)
 if not dataset.dataset_config.id:
     dataset = dataset.create()
     dataset = dataset.add_columns(columns=columns)
     dataset = dataset.add_rows(rows=rows)
+
+# The results of an evaluation are a column with its name
+if not dataset.get_column_id("factual_accuracy"):
     dataset.add_evaluation(
         name="factual_accuracy",
         eval_template="is_factually_consistent",
@@ -189,8 +193,6 @@ if not dataset.dataset_config.id:
         },
         run=True,
     )
-else:
-    dataset = dataset.add_rows(rows=rows)
 
 print("✓ Dataset ready with automated evaluations")
 ```
@@ -225,7 +227,7 @@ client.template.messages = [
     {"role": "system", "content": "You are a concise, empathetic customer support agent."},
     {"role": "user", "content": "Help {{customer_name}} resolve {{issue_type}}."},
 ]
-client.save_current_draft()
+client.create_new_version()  # Open v2 as a draft with the new messages
 client.commit_current_version("Concise variant")
 
 # Create labels explicitly and assign them to committed versions
@@ -238,9 +240,14 @@ client.assign_label("variant-b", version="v2")
 # Compile with variables
 compiled = client.compile(customer_name="Bob", issue_type="refund")
 print(compiled)
+# [{'role': 'system', 'content': 'You are a concise, empathetic customer support agent.'}, {'role': 'user', 'content': 'Help Bob resolve refund.'}]
 ```
 
 **A/B Testing Example:**
+
+Install the optional provider client with `pip install openai`; the base
+`futureagi` installation does not include it. Set `OPENAI_API_KEY` to your
+OpenAI API key, separately from `FI_API_KEY` and `FI_SECRET_KEY`.
 
 ```python
 import os
@@ -265,9 +272,13 @@ print(f"Response: {response.choices[0].message.content}")
 
 ### 📚 Knowledge Base (RAG)
 
-Manage documents for retrieval-augmented generation:
+Manage documents for retrieval-augmented generation. Supply existing local files
+in the supported formats: PDF, DOCX, TXT, RTF or Markdown (`.md`). The example expects
+`manual.pdf`, `faq.txt`, `guide.docx` and `updates.pdf` in the current directory. It
+deletes the example knowledge base at the end.
 
 ```python
+import time
 from fi.kb import KnowledgeBase
 
 # Initialize client
@@ -285,6 +296,18 @@ kb = kb_client.create_kb(
 print(f"✓ Knowledge base created: {kb.kb.name}")
 print(f"  Files uploaded: {len(kb.kb.files)}")
 
+# The platform reads the files now. It takes no update before it has finished.
+for _ in range(60):
+    status = KnowledgeBase(
+        kb_name="product_docs",
+        fi_api_key="your_api_key",
+        fi_secret_key="your_secret_key"
+    ).kb.status
+    if status == "Completed":
+        break
+    time.sleep(5)
+print(f"  Status: {status}")
+
 # Update with more files
 updated_kb = kb_client.update_kb(
     kb_name=kb.kb.name,
@@ -300,7 +323,7 @@ kb_client.delete_kb(kb_ids=[kb.kb.id])
 
 ### 🧪 Sandboxes (Python, TypeScript, and CLI)
 
-Create isolated sandboxes and run commands via Python (`fi.sandbox` / `FutureAGIClient`), TypeScript (`@future-agi/sdk`), or the `futureagi sandbox` CLI:
+Create isolated sandboxes and run commands via Python (`fi.sandbox` / `FutureAGIClient`), TypeScript (`@future-agi/sdk`), or the `futureagi-py sandbox` CLI. `FI_API_KEY` and `FI_SECRET_KEY` must be a personal API key, which you create in the app under Build > Keys:
 
 ```python
 import os
@@ -310,12 +333,13 @@ from fi.sandbox import Sandbox, AsyncSandbox
 client = FutureAGIClient(
     api_key=os.environ["FI_API_KEY"],
     secret_key=os.environ["FI_SECRET_KEY"],
-    platform_base_url=os.environ.get("OMEGA_BASE_URL", "https://api.futureagi.com/omega/api"),
 )
 with client.sandboxes.create(body={"name": "hello"}) as sbx:
     res = sbx.commands.run("python3 -c 'print(6 * 7)'")
     print(res.stdout)
 ```
+
+A command that fails does not raise. It succeeded only when `res.exit_code == 0`. A command that was killed, for example because memory ran out, has either `exit_code` 137 or no exit code (`None`) with `signal` set, such as `SIGKILL`. `exit_code == 0` is false in both cases. `timeout_seconds=` sets how long a command may run, in whole seconds; `res.timed_out` says that the service stopped it at its limit.
 
 In async code, `AsyncSandbox.create(...)` can be awaited or used directly as an async context manager; leaving the `async with` block deletes the sandbox (pass `auto_delete=False` to keep it) and closes the client it opened. Without `client=...`, `AsyncSandbox` reads `FI_API_KEY`, `FI_SECRET_KEY` and `FI_BASE_URL` from the environment:
 
@@ -324,16 +348,18 @@ import asyncio
 from fi.sandbox import AsyncSandbox
 
 async def main():
-    async with AsyncSandbox.create(template="python") as sbx:
+    async with AsyncSandbox.create() as sbx:
         res = await sbx.commands.run("python3 -c 'print(6 * 7)'")
         print(res.stdout)
 
-    sbx = await AsyncSandbox.create(template="python")  # awaiting works too
+    sbx = await AsyncSandbox.create(env={"GREETING": "hello"})  # awaiting works too
     async with sbx:
-        print((await sbx.exec("echo hello")).stdout)
+        print((await sbx.exec("echo $GREETING")).stdout)
 
 asyncio.run(main())
 ```
+
+A sandbox gets the server's default template, unless you pass `template=` or `image=`. `Sandbox.templates()`, or `futureagi-py sandbox templates`, lists the templates and sizes the server has.
 
 ```typescript
 import { FutureAGIClient, Sandbox } from "@future-agi/sdk";
@@ -341,7 +367,6 @@ import { FutureAGIClient, Sandbox } from "@future-agi/sdk";
 const client = new FutureAGIClient({
   apiKey: process.env.FI_API_KEY,
   secretKey: process.env.FI_SECRET_KEY,
-  platformBaseUrl: process.env.OMEGA_BASE_URL ?? "https://api.futureagi.com/omega/api",
 });
 const sbx = await client.sandboxes.create({ body: { name: "hello" } });
 const res = await sbx.commands.run("node -e 'console.log(6 * 7)'");
@@ -350,8 +375,10 @@ await sbx.delete();
 ```
 
 ```bash
-futureagi sandbox --help
+futureagi-py sandbox --help
 ```
+
+Sandbox requests go to `platform_base_url`, or to `/omega/api` under `base_url`. Without either argument the address comes from the environment: `FI_PLATFORM_BASE_URL`, then `OMEGA_BASE_URL`, then `/omega/api` under `FI_BASE_URL`. `Sandbox`, `AsyncSandbox` and the command line use the same rule. A client that you pass as `client=` is used as it is.
 
 ## 🎯 Core Use Cases
 
@@ -406,6 +433,7 @@ Future AGI works seamlessly with your existing AI stack:
 - **[Prompt Workbench Guide](https://docs.futureagi.com/docs/prompt/reference/sdk-api)**
 - **[Knowledge Base Guide](https://docs.futureagi.com/docs/knowledge-base)**
 - **[API Reference](https://docs.futureagi.com)**
+- **[Changelog](https://github.com/future-agi/futureagi-sdk/releases)**
 
 ---
 
@@ -480,7 +508,7 @@ pip install futureagi --upgrade
 <details>
 <summary><strong>Authentication Error: Invalid API credentials</strong></summary>
 
-1. Check your API keys at [Dashboard](https://app.futureagi.com/settings/api-keys)
+1. Check your API keys at [Dashboard](https://app.futureagi.com/dashboard/keys)
 2. Ensure environment variables are set correctly:
 ```bash
 [ -n "$FI_API_KEY" ] && echo "FI_API_KEY is set" || echo "FI_API_KEY is not set"

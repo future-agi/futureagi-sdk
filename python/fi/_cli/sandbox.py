@@ -1,19 +1,21 @@
-"""`futureagi sandbox` CLI commands: logs (--follow), fork, templates, pause/hibernate, resume, list."""
+"""`futureagi-py sandbox` CLI commands: logs (--follow), fork, templates, pause/hibernate, resume, list."""
 
 from __future__ import annotations
 
 import argparse
 import base64
-import shlex
-from pathlib import Path
 import json
+import posixpath
+import shlex
 import sys
 import time
 from collections import Counter
-from typing import Any, Callable, Dict, Iterable, List, Optional, TextIO
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, Optional, TextIO
+from urllib.parse import quote
 
-from fi.platform import Client
-from fi.sandbox import Sandbox, Sandboxes, SandboxError, SandboxHibernatedError, SandboxNotFoundError
+if TYPE_CHECKING:
+    from fi.sandbox import ExecResult, Sandboxes
 
 
 class _Output:
@@ -54,23 +56,31 @@ def _ids(items: Any) -> str:
 
 def _format_activity_line(entry: Dict[str, Any]) -> str:
     ts = entry.get("timestamp") or entry.get("at") or entry.get("created_at") or ""
-    event = entry.get("event") or entry.get("type") or entry.get("action") or "activity"
+    event = entry.get("verb") or entry.get("event") or entry.get("type") or entry.get("action") or "activity"
     detail = entry.get("message") or entry.get("detail") or entry.get("command") or ""
-    parts = [p for p in (str(ts), str(event), str(detail)) if p]
+    if isinstance(detail, dict):
+        detail = json.dumps(detail, ensure_ascii=False)
+    parts = [p for p in (str(ts), str(event), str(entry.get("outcome") or ""), str(detail)) if p]
     return "  ".join(parts) if parts else json.dumps(entry, sort_keys=True)
 
 
+def _state(record: Dict[str, Any], default: str = "") -> str:
+    return str(record.get("state") or record.get("status") or default)
+
+
 def _next_step(error: BaseException, args: argparse.Namespace) -> str:
+    from fi.sandbox import SandboxHibernatedError, SandboxNotFoundError
+
     cmd = getattr(args, "sandbox_command", None)
     if cmd in ("fork", "logs", "pause"):
         if isinstance(error, SandboxNotFoundError):
             if getattr(args, "snapshot_id", None):
-                return ". Check the snapshot id with: futureagi sandbox snapshot list SANDBOX_ID"
-            return ". Check the sandbox id with: futureagi sandbox list"
+                return ". Check the snapshot id with: futureagi-py sandbox snapshot list SANDBOX_ID"
+            return ". Check the sandbox id with: futureagi-py sandbox list"
         if isinstance(error, SandboxHibernatedError):
             return ". Resume the sandbox first"
     if isinstance(error, SandboxHibernatedError) and getattr(args, "id", None):
-        return f". It is hibernated; start it first with: futureagi sandbox resume {args.id}"
+        return f". It is hibernated; start it first with: futureagi-py sandbox resume {args.id}"
     return ""
 
 
@@ -78,7 +88,9 @@ def _build_api(args: argparse.Namespace) -> Sandboxes:
     factory = getattr(args, "_sandbox_api_factory", None)
     if callable(factory):
         return factory()
-    return Sandboxes(Client())
+    from fi.sandbox import Sandboxes
+
+    return Sandboxes()
 
 
 def _cmd_list(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
@@ -88,7 +100,7 @@ def _cmd_list(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
     else:
         for sb in data.get("sandboxes") or []:
             if isinstance(sb, dict):
-                out.line(f"{sb.get('id', '')}\t{sb.get('status', '')}")
+                out.line(f"{sb.get('id', '')}\t{_state(sb)}")
             else:
                 out.line(str(sb))
     return 0
@@ -109,17 +121,29 @@ def _cmd_create(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
     elif getattr(args, "format", None) == "id":
         out.line(sb_id)
     else:
-        out.line(f"{sb_id}\t{record.get('status', 'running')}")
+        out.line(f"{sb_id}\t{_state(record, 'active')}")
     return 0
 
 
 def _cmd_exec(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
     cmd_parts = list(args.command or [])
+    # argparse takes everything after the id as the command, also `--timeout 5` in `exec ID --timeout 5 -- ls`.
+    if cmd_parts and cmd_parts[0].startswith("--") and cmd_parts[0] != "--":
+        options = argparse.ArgumentParser(prog="futureagi-py sandbox exec SANDBOX_ID")
+        options.add_argument("--json", action="store_true", help="output JSON")
+        _add_exec_arguments(options)
+        args = options.parse_args(cmd_parts, args)
+        cmd_parts, out.json = list(args.command), args.json
     if cmd_parts and cmd_parts[0] == "--":
         cmd_parts = cmd_parts[1:]
+    # The words form a shell line, so `ls '|' wc -l` is a pipeline. One of several that holds a space stays one word.
+    if len(cmd_parts) > 1:
+        cmd_parts = [shlex.quote(part) if any(char.isspace() for char in part) else part for part in cmd_parts]
     command_str = " ".join(cmd_parts).strip()
     if not command_str:
         raise ValueError("command is required")
+    from fi.sandbox import Sandbox
+
     res = Sandbox(args.id, api).exec(
         command_str,
         cwd=args.cwd,
@@ -144,10 +168,25 @@ def _cmd_exec(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
             if not res.stderr.endswith("\n"):
                 sys.stderr.write("\n")
             sys.stderr.flush()
-    return 0 if res.exit_code == 0 else res.exit_code
+    return _exit_code(res)
+
+
+def _exit_code(res: ExecResult) -> int:
+    """The exit code of the command, 124 at its time limit (as `timeout` has it) and 1 when it has none. Says on stderr
+    what the output cannot show."""
+    if res.timed_out:
+        sys.stderr.write("error: the command reached its time limit and was stopped\n")
+        return 124
+    if res.exit_code is None:
+        sys.stderr.write(f"error: the command has no exit code: {res.error or res.signal or 'no reason given'}\n")
+    if res.truncated:
+        sys.stderr.write("warning: the output is cut: it was longer than the service returns\n")
+    return 1 if res.exit_code is None else res.exit_code
 
 
 def _cmd_delete(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
+    from fi.sandbox import Sandbox
+
     res = Sandbox(args.id, api).delete()
     if out.json:
         out.record(res)
@@ -166,6 +205,8 @@ def _cmd_templates(args: argparse.Namespace, api: Sandboxes, out: _Output) -> in
 
 
 def _cmd_fork(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
+    from fi.sandbox import Sandbox
+
     copies = Sandbox(args.id, api).fork(args.snapshot_id, count=args.count)
     if out.json:
         out.record([copy.info for copy in copies])
@@ -182,6 +223,8 @@ def _cmd_logs(
     *,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> int:
+    from fi.sandbox import Sandbox
+
     sandbox = Sandbox(args.id, api)
     seen: Counter = Counter()
     cursor: Optional[str] = None
@@ -222,18 +265,22 @@ def _cmd_logs(
 
 def _cmd_state_change(action: str) -> Callable[[argparse.Namespace, Sandboxes, _Output], int]:
     def _run(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
+        from fi.sandbox import Sandbox
+
         sb = Sandbox(args.id, api)
         res = getattr(sb, action)()
         if out.json:
             out.record(res)
         else:
-            out.line(f"{args.id}: {res.get('status', action)}")
+            out.line(f"{args.id}: {_state(res, action)}")
         return 0
 
     return _run
 
 
 def _exec_file_op(api: Sandboxes, sandbox_id: str, command: str, out: _Output) -> int:
+    from fi.sandbox import Sandbox
+
     res = Sandbox(sandbox_id, api).exec(command)
     if out.json:
         out.record({"stdout": res.stdout, "stderr": res.stderr, "exit_code": res.exit_code})
@@ -248,7 +295,7 @@ def _exec_file_op(api: Sandboxes, sandbox_id: str, command: str, out: _Output) -
             if not res.stderr.endswith("\n"):
                 sys.stderr.write("\n")
             sys.stderr.flush()
-    return int(res.exit_code or 0)
+    return _exit_code(res)
 
 
 def _cmd_get(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
@@ -298,9 +345,23 @@ def _cmd_rm(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
     return _exec_file_op(api, args.id, f"rm {flag_str}-- {shlex.quote(args.path)}", out)
 
 
+_MAX_COMMAND_BYTES = 16 * 1024  # what the service takes as one command
+
+
+def _file_route(action: str, sandbox_id: str, path: str) -> str:
+    """The route for a file that does not fit in a command or its output. It serves the files under /workspace, where
+    commands start."""
+    relative = posixpath.relpath(posixpath.join("/workspace", path), "/workspace")
+    if relative.split("/")[0] in ("..", "."):
+        raise ValueError(f"{path} is too large to copy from or to a place outside /workspace; copy it under /workspace")
+    return f"/workspace/sandboxes/{quote(sandbox_id, safe='')}/{action}/{quote(relative)}"
+
+
 def _cmd_cp(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
     src = args.src
     dst = args.dst
+    from fi.sandbox import ExecResult, Sandbox
+
     sb = Sandbox(args.id, api)
     if src.startswith("local:"):
         local_path = Path(src[len("local:"):])
@@ -311,24 +372,38 @@ def _cmd_cp(args: argparse.Namespace, api: Sandboxes, out: _Output) -> int:
                 f"import base64, pathlib; p=pathlib.Path({dst!r}); p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(base64.b64decode({encoded!r}))"
             )
         )
-        res = sb.exec(cmd)
-        if out.json:
-            out.record({"copied": "local_to_sandbox", "src": str(local_path), "dst": dst, "exit_code": res.exit_code})
+        if len(cmd.encode()) > _MAX_COMMAND_BYTES:
+            with sb._target():
+                api._raw("PUT", _file_route("files", args.id, dst), body={"content": encoded, "encoding": "base64"})
+            res = ExecResult()
         else:
+            res = sb.exec(cmd)
+        exit_code = _exit_code(res)
+        if out.json:
+            out.record({"copied": "local_to_sandbox", "src": str(local_path), "dst": dst, "exit_code": exit_code})
+        elif exit_code == 0:
             out.line(f"copied {local_path} -> {args.id}:{dst}")
-        return int(res.exit_code or 0)
+        if exit_code != 0:
+            sys.stderr.write(f"error: could not write {dst} in {args.id}\n{res.stderr}".rstrip("\n") + "\n")
+        return exit_code
     if dst.startswith("local:"):
         local_path = Path(dst[len("local:"):])
         cmd = "python3 -c " + shlex.quote(
             f"import base64, pathlib, sys; sys.stdout.write(base64.b64encode(pathlib.Path({src!r}).read_bytes()).decode('ascii'))"
         )
         res = sb.exec(cmd)
-        if int(res.exit_code or 0) != 0:
-            if res.stderr:
-                sys.stderr.write(res.stderr + ("\n" if not res.stderr.endswith("\n") else ""))
-            return int(res.exit_code or 1)
+        if res.truncated:
+            with sb._target():
+                content = api._client._transport.raw("GET", _file_route("download", args.id, src), decode="bytes") or b""
+        else:
+            exit_code = _exit_code(res)
+            if exit_code != 0:
+                if res.stderr:
+                    sys.stderr.write(res.stderr + ("\n" if not res.stderr.endswith("\n") else ""))
+                return exit_code
+            content = base64.b64decode(res.stdout.strip().encode("ascii"))
         local_path.parent.mkdir(parents=True, exist_ok=True)
-        local_path.write_bytes(base64.b64decode(res.stdout.strip().encode("ascii")))
+        local_path.write_bytes(content)
         if out.json:
             out.record({"copied": "sandbox_to_local", "src": src, "dst": str(local_path), "exit_code": 0})
         else:
@@ -354,7 +429,7 @@ def _cmd_snapshot_list(args: argparse.Namespace, api: Sandboxes, out: _Output) -
     else:
         for snap in snaps:
             if isinstance(snap, dict):
-                out.line(f"{snap.get('id', '')}\t{snap.get('status', '')}")
+                out.line(f"{snap.get('id', '')}\t{snap.get('createdAt') or _state(snap)}")
             else:
                 out.line(str(snap))
     return 0
@@ -365,7 +440,7 @@ def _cmd_snapshot_restore(args: argparse.Namespace, api: Sandboxes, out: _Output
     if out.json:
         out.record(res)
     else:
-        out.line(f"{args.id}: restored {args.snapshot_id}")
+        out.line(f"{args.id}: restored {args.snapshot_id} as {res.get('id', '')}")
     return 0
 
 
@@ -394,11 +469,13 @@ def _cmd_network_policy_set(args: argparse.Namespace, api: Sandboxes, out: _Outp
 
 def _dispatch(fn: Callable[[argparse.Namespace, Sandboxes, _Output], int]) -> Callable[[argparse.Namespace], int]:
     def _handler(args: argparse.Namespace) -> int:
+        from fi.sandbox import SandboxError
+
         api = _build_api(args)
         out = _Output(as_json=bool(getattr(args, "json", False)))
         try:
             return fn(args, api, out)
-        except (SandboxError, ValueError) as exc:
+        except (SandboxError, ValueError, OSError) as exc:
             hint = _next_step(exc, args)
             sys.stderr.write(f"error: {exc}{hint}\n")
             return 1
@@ -408,13 +485,19 @@ def _dispatch(fn: Callable[[argparse.Namespace, Sandboxes, _Output], int]) -> Ca
     return _handler
 
 
+def _add_exec_arguments(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--cwd", default=None, help="working directory inside the sandbox")
+    p.add_argument("--timeout", type=int, default=None, help="command timeout in whole seconds")
+    p.add_argument("command", nargs=argparse.REMAINDER, help="command and its arguments, or one quoted shell line")
+
+
 def register(subparsers: argparse._SubParsersAction) -> None:
     sb_parser = subparsers.add_parser(
         "sandbox",
         help="manage Future AGI platform sandboxes (requires FI_API_KEY and FI_SECRET_KEY)",
         description=(
             "Manage Future AGI platform sandboxes. Targets the Future AGI platform "
-            "(FI_BASE_URL) using workspace credentials (FI_API_KEY and FI_SECRET_KEY); "
+            "(FI_BASE_URL) using a personal API key (FI_API_KEY and FI_SECRET_KEY); "
             "distinct from Omega local or server runtime workflows."
         ),
     )
@@ -430,8 +513,8 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     p.add_argument("--limit", type=int, default=None, help="maximum sandboxes to return")
 
     p = add("create", "create a new sandbox", _cmd_create)
-    p.add_argument("--template", default="python", help="sandbox template (default: python)")
-    p.add_argument("--image", default=None, help="container image override")
+    p.add_argument("--template", default=None, help="sandbox template (default: the server's; see `sandbox templates`)")
+    p.add_argument("--image", default=None, help="container image, instead of a template")
     p.add_argument("--size", default=None, help="sandbox size preset")
     p.add_argument("--cpu", type=int, default=None, help="vCPU count")
     p.add_argument("--memory-mb", type=int, default=None, dest="memory_mb", help="memory limit in MiB")
@@ -440,9 +523,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
 
     p = add("exec", "run a command inside a sandbox", _cmd_exec)
     p.add_argument("id", metavar="SANDBOX_ID", help="sandbox id")
-    p.add_argument("--cwd", default=None, help="working directory inside the sandbox")
-    p.add_argument("--timeout", type=float, default=None, help="command timeout in seconds")
-    p.add_argument("command", nargs=argparse.REMAINDER, help="command to execute")
+    _add_exec_arguments(p)
 
     p = add("delete", "delete a sandbox", _cmd_delete)
     p.add_argument("id", metavar="SANDBOX_ID", help="sandbox id")

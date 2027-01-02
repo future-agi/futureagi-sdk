@@ -1,14 +1,41 @@
-from typing import Dict, Optional
+import threading
+from typing import Dict, List, Optional
 
+from fi.api._server_errors import RequestRefused
 from fi.api.auth import APIKeyAuth
 from fi.utils._user_agent import handwritten_user_agent
-from fi.api.types import HttpMethod, RequestConfig
+from fi.api.types import HttpMethod, RequestConfig, Timeout
+from fi.utils.constants import DEFAULT_TIMEOUT
 from fi.utils.errors import PromptLabelNotFound, SDKException
 from fi.utils.logging import logger
 from fi.utils.routes import Routes
+from fi.prompt.types import PromptTemplate
 
 # Upper bound on pages read in one lookup, so a server that never ends its ``next`` chain cannot loop forever.
 _MAX_PAGES = 1000
+
+_NEW_TEMPLATES = threading.Lock()  # for ``_new_template_labels``: threads can share a client
+
+
+class LookupRefused(SDKException, RequestRefused):
+    """The server refused to look up a template or one of its versions by name."""
+
+    def __init__(self, message: Optional[str] = None, response=None) -> None:
+        SDKException.__init__(self, message)
+        self.response = response
+        self.request = getattr(response, "request", None)
+
+    __reduce__ = RequestRefused.__reduce__  # as in InvalidAuthHTTPError
+
+
+def _look_up(lookup, *args: str):
+    """``lookup(*args)``, where a refusal of the server is also an ``SDKException``, which released callers catch."""
+    try:
+        return lookup(*args)
+    except RequestRefused as exc:
+        if isinstance(exc, SDKException):
+            raise
+        raise LookupRefused(str(exc), exc.response) from None
 
 
 class LabelManagementMixin:
@@ -82,6 +109,8 @@ class LabelManagementMixin:
 
     def _find_version_entry(self, template_id: str, version: str) -> Optional[Dict]:
         """Find a version's history row by name, filtering on the server and reading every page."""
+        from fi.prompt.client import VersionListResponseHandler  # here, because that module imports this one
+
         url = self._base_url + "/" + Routes.get_template_version_history.value
         for page in range(1, _MAX_PAGES + 1):
             data = self.request(
@@ -90,7 +119,7 @@ class LabelManagementMixin:
                     url=url,
                     params={"template_id": template_id, "template_version": version, "page": page},
                 ),
-                response_handler=self._get_simple_json_response_handler(),
+                response_handler=VersionListResponseHandler,
             )
             for entry in data.get("results", []):
                 if str(entry.get("template_version")) == version:
@@ -106,14 +135,53 @@ class LabelManagementMixin:
                 return str(entry[key])
         return None
 
+    def _waiting_labels(self, template: Optional[PromptTemplate] = None) -> List[str]:
+        """The labels that wait for the commit of ``template``, else of the current one. A client may work on several."""
+        template = self.template if template is None else template
+        if template.id:
+            return self._pending_labels.setdefault(str(template.id), [])
+        # Not created yet: the labels belong to this very object, because another one can have the same name.
+        with _NEW_TEMPLATES:
+            for known, labels in self._new_template_labels:
+                if known is template:
+                    return labels
+            labels = []
+            self._new_template_labels.append((template, labels))
+            return labels
+
+    def _move_waiting_labels(self, template: PromptTemplate, stored: PromptTemplate) -> None:
+        """Let the labels given to ``template`` without an id wait for ``stored``, the same prompt on the server."""
+        with _NEW_TEMPLATES:
+            waiting = [label for known, labels in self._new_template_labels if known is template for label in labels]
+            self._new_template_labels = [entry for entry in self._new_template_labels if entry[0] is not template]
+        for label in waiting:
+            self._queue_label(label, stored)
+
+    def _queue_label(self, label: str, template: Optional[PromptTemplate] = None) -> None:
+        """Remember ``label`` for the next commit of ``template``, else of the current one. Case does not matter."""
+        waiting = self._waiting_labels(template)
+        if label.lower() not in (queued.lower() for queued in waiting):
+            waiting.append(label)
+
+    def _unqueue_label(self, label: str, version: Optional[str]) -> bool:
+        """Forget a label that waits for the commit of the current draft. False when it does not wait."""
+        waiting = self._waiting_labels()
+        kept = [queued for queued in waiting if queued.lower() != label.lower()]
+        if version != self.template.version or len(kept) == len(waiting):
+            return False
+        waiting[:] = kept
+        return True
+
     def assign_label(self, label: str, *, version: Optional[str] = None) -> Dict:
-        """Assign a label by name to the given or current version (creates the label if missing)."""
+        """Assign a label by name to the given or current version (creates the label if missing).
+
+        A draft gets its labels when it is committed: every label assigned to it before, and the one given to
+        ``commit_current_version``. ``remove_label`` takes a waiting label back.
+        """
         # Prevent assignment to drafts
-        if version is None and self._current_version_is_draft():
-            self._pending_label = label
-            return {"detail": "Label will be assigned after commit", "queued": True}
-        if version is not None and version == (self.template.version if self.template else None) and self._current_version_is_draft():
-            self._pending_label = label
+        is_current = version is None or version == (self.template.version if self.template else None)
+        if is_current and self._current_version_is_draft():
+            self._queue_label(label)
             return {"detail": "Label will be assigned after commit", "queued": True}
         return self._assign_label_by_name(label, version=version)
 
@@ -121,6 +189,8 @@ class LabelManagementMixin:
         """Detach a label by name from the client's current version."""
         if not self.template or not self.template.id or not self.template.version:
             raise ValueError("Template and current version must be loaded")
+        if self._unqueue_label(label, self.template.version):
+            return {"detail": "Label will not be assigned after commit", "queued": False}
         return self._remove_label_by_name(label, self.template.version)
 
     def remove_label(self, label: str, *, version: Optional[str] = None) -> Dict:
@@ -130,6 +200,8 @@ class LabelManagementMixin:
         version_name = version or self.template.version
         if not version_name:
             raise ValueError("Version must be specified or available on the client")
+        if self._unqueue_label(label, version_name):
+            return {"detail": "Label will not be assigned after commit", "queued": False}
         return self._remove_label_by_name(label, version_name)
 
     @classmethod
@@ -143,6 +215,7 @@ class LabelManagementMixin:
         fi_secret_key: Optional[str] = None,
         fi_base_url: Optional[str] = None,
         allow_insecure_http: Optional[bool] = None,
+        timeout: Timeout = DEFAULT_TIMEOUT,
     ) -> Dict:
         """Assign a label by name to a template/version using only names."""
         client = cls(
@@ -150,6 +223,7 @@ class LabelManagementMixin:
             fi_secret_key=fi_secret_key,
             fi_base_url=fi_base_url,
             allow_insecure_http=allow_insecure_http,
+            timeout=timeout,
         )
         try:
             return client._assign_label_to_template_version_by_names(template_name, version, label)
@@ -167,6 +241,7 @@ class LabelManagementMixin:
         fi_secret_key: Optional[str] = None,
         fi_base_url: Optional[str] = None,
         allow_insecure_http: Optional[bool] = None,
+        timeout: Timeout = DEFAULT_TIMEOUT,
     ) -> Dict:
         """Remove a label by name from a template/version using only names."""
         client = cls(
@@ -174,6 +249,7 @@ class LabelManagementMixin:
             fi_secret_key=fi_secret_key,
             fi_base_url=fi_base_url,
             allow_insecure_http=allow_insecure_http,
+            timeout=timeout,
         )
         try:
             return client._remove_label_from_template_version_by_names(template_name, version, label)
@@ -190,6 +266,7 @@ class LabelManagementMixin:
         fi_secret_key: Optional[str] = None,
         fi_base_url: Optional[str] = None,
         allow_insecure_http: Optional[bool] = None,
+        timeout: Timeout = DEFAULT_TIMEOUT,
     ) -> Dict:
         """Set default version for a template by name."""
         client = APIKeyAuth(
@@ -197,6 +274,7 @@ class LabelManagementMixin:
             fi_secret_key=fi_secret_key,
             fi_base_url=fi_base_url,
             allow_insecure_http=allow_insecure_http,
+            timeout=timeout,
             user_agent=handwritten_user_agent(),
         )
         try:
@@ -206,9 +284,9 @@ class LabelManagementMixin:
                     url=client._base_url + "/" + Routes.prompt_label_set_default.value,
                     json={"template_name": template_name, "version": version},
                 ),
-                response_handler=None,  # Will use SimpleJsonResponseHandler when called
+                response_handler=cls._get_simple_json_response_handler(),
             )
-            return response.json()
+            return response
         finally:
             client.close()
 
@@ -222,6 +300,7 @@ class LabelManagementMixin:
         fi_secret_key: Optional[str] = None,
         fi_base_url: Optional[str] = None,
         allow_insecure_http: Optional[bool] = None,
+        timeout: Timeout = DEFAULT_TIMEOUT,
     ) -> Dict:
         """List versions and labels for a template by name or id. Returns raw JSON."""
         if not template_name and not template_id:
@@ -231,6 +310,7 @@ class LabelManagementMixin:
             fi_secret_key=fi_secret_key,
             fi_base_url=fi_base_url,
             allow_insecure_http=allow_insecure_http,
+            timeout=timeout,
             user_agent=handwritten_user_agent(),
         )
         try:
@@ -241,9 +321,9 @@ class LabelManagementMixin:
                     url=client._base_url + "/" + Routes.prompt_label_template_labels.value,
                     params=params,
                 ),
-                response_handler=None,  # Will use SimpleJsonResponseHandler when called
+                response_handler=cls._get_simple_json_response_handler(),
             )
-            return response.json()
+            return response
         finally:
             client.close()
 
@@ -321,10 +401,10 @@ class LabelManagementMixin:
         """Internal: assign label to template/version using only names."""
         
         # 1) Resolve template_id
-        template_id = self._resolve_template_id_by_name(template_name)
+        template_id = _look_up(self._resolve_template_id_by_name, template_name)
 
         # 2) Ensure version exists and is not draft
-        matched = self._find_version_entry(template_id, version)
+        matched = _look_up(self._find_version_entry, template_id, version)
         if not matched:
             raise PromptLabelNotFound(
                 "version", version, f"No version '{version}' found for template '{template_name}'"
@@ -355,10 +435,10 @@ class LabelManagementMixin:
         """Internal: remove label from template/version using only names."""
         
         # 1) Resolve template_id
-        template_id = self._resolve_template_id_by_name(template_name)
+        template_id = _look_up(self._resolve_template_id_by_name, template_name)
 
         # 2) Resolve version_id
-        entry = self._find_version_entry(template_id, version)
+        entry = _look_up(self._find_version_entry, template_id, version)
         version_id = self._entry_version_id(entry) if entry else None
         if not version_id:
             raise PromptLabelNotFound(
@@ -388,7 +468,8 @@ class LabelManagementMixin:
         entry = self._find_version_entry(str(self.template.id), version_name)
         return self._entry_version_id(entry) if entry else None
 
-    def _get_simple_json_response_handler(self):
+    @staticmethod
+    def _get_simple_json_response_handler():
         """Return the SimpleJsonResponseHandler class for use in requests."""
         # Import here to avoid circular imports
         from fi.prompt.client import SimpleJsonResponseHandler

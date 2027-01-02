@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
+from urllib.parse import urlencode
 
 from fi.gateway._agentcc_params import (
     build_extra_headers,
@@ -11,7 +13,18 @@ from fi.gateway._agentcc_params import (
 )
 from fi.gateway._base_client import RequestOptions
 from fi.gateway._constants import NOT_GIVEN
+from fi.gateway._utils import path_segment
 from fi.gateway.types.files import FileDeleted, FileList, FileObject
+from fi.gateway._uploads import open_upload
+
+
+def _list_url(purpose: str | None) -> str:
+    """The route of the files of one purpose. A purpose that is already escaped (``a%20b``) is sent as given."""
+    if purpose is None:
+        return "/v1/files"
+    if re.search("%[0-9A-Fa-f]{2}", str(purpose)):
+        return f"/v1/files?purpose={purpose}"
+    return f"/v1/files?{urlencode({'purpose': purpose})}"
 
 
 class Files:
@@ -35,6 +48,8 @@ class Files:
         extra_headers: dict[str, str] | None = None,
         timeout: Any = NOT_GIVEN,
     ) -> FileObject:
+        """Upload a file. ``file`` is a ``pathlib.Path``, an open binary file, the content as bytes or text, or
+        ``(name, content)``. Text is the content, also when it is the path of a file; that logs a warning."""
         agentcc_params = collect_agentcc_params(
             session_id=session_id, trace_id=trace_id,
             request_metadata=request_metadata,
@@ -44,7 +59,7 @@ class Files:
             extra_headers=extra_headers, properties=properties,
             user_id=user_id, request_id=request_id,
         )
-        extra_hdrs = merge_session_headers(self._client, extra_hdrs)
+        extra_hdrs = merge_session_headers(self._client, extra_hdrs, agentcc_params)
 
         from fi.gateway._utils import parse_timeout
 
@@ -59,7 +74,8 @@ class Files:
         )
         opts.body = {"purpose": purpose}
         opts.files = {"file": file}
-        return self._client._get_base_client()._request_with_retry(opts, FileObject, agentcc_params)
+        with open_upload(opts):
+            return self._client._get_base_client()._request_with_retry(opts, FileObject, agentcc_params)
 
     def list(
         self,
@@ -70,13 +86,9 @@ class Files:
     ) -> FileList:
         from fi.gateway._utils import parse_timeout
 
-        url = "/v1/files"
-        if purpose is not None:
-            url = f"/v1/files?purpose={purpose}"
-
         opts = RequestOptions(
             method="GET",
-            url=url,
+            url=_list_url(purpose),
             headers=extra_headers or {},
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )
@@ -93,7 +105,7 @@ class Files:
 
         opts = RequestOptions(
             method="GET",
-            url=f"/v1/files/{file_id}",
+            url=f"/v1/files/{path_segment(file_id, 'file_id')}",
             headers=extra_headers or {},
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )
@@ -110,7 +122,8 @@ class Files:
 
         opts = RequestOptions(
             method="GET",
-            url=f"/v1/files/{file_id}/content",
+            url=f"/v1/files/{path_segment(file_id, 'file_id')}/content",
+            may_answer_html=True,
             headers=extra_headers or {},
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )
@@ -127,7 +140,7 @@ class Files:
 
         opts = RequestOptions(
             method="DELETE",
-            url=f"/v1/files/{file_id}",
+            url=f"/v1/files/{path_segment(file_id, 'file_id')}",
             headers=extra_headers or {},
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )
@@ -155,6 +168,8 @@ class AsyncFiles:
         extra_headers: dict[str, str] | None = None,
         timeout: Any = NOT_GIVEN,
     ) -> FileObject:
+        """Upload a file. ``file`` is a ``pathlib.Path``, an open binary file, the content as bytes or text, or
+        ``(name, content)``. Text is the content, also when it is the path of a file; that logs a warning."""
         agentcc_params = collect_agentcc_params(
             session_id=session_id, trace_id=trace_id,
             request_metadata=request_metadata,
@@ -164,7 +179,7 @@ class AsyncFiles:
             extra_headers=extra_headers, properties=properties,
             user_id=user_id, request_id=request_id,
         )
-        extra_hdrs = merge_session_headers(self._client, extra_hdrs)
+        extra_hdrs = merge_session_headers(self._client, extra_hdrs, agentcc_params)
 
         from fi.gateway._utils import parse_timeout
 
@@ -178,7 +193,8 @@ class AsyncFiles:
         )
         opts.body = {"purpose": purpose}
         opts.files = {"file": file}
-        return await self._client._get_base_client()._request_with_retry(opts, FileObject, agentcc_params)
+        with open_upload(opts):
+            return await self._client._get_base_client()._request_with_retry(opts, FileObject, agentcc_params)
 
     async def list(
         self,
@@ -189,13 +205,9 @@ class AsyncFiles:
     ) -> FileList:
         from fi.gateway._utils import parse_timeout
 
-        url = "/v1/files"
-        if purpose is not None:
-            url = f"/v1/files?purpose={purpose}"
-
         opts = RequestOptions(
             method="GET",
-            url=url,
+            url=_list_url(purpose),
             headers=extra_headers or {},
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )
@@ -212,7 +224,7 @@ class AsyncFiles:
 
         opts = RequestOptions(
             method="GET",
-            url=f"/v1/files/{file_id}",
+            url=f"/v1/files/{path_segment(file_id, 'file_id')}",
             headers=extra_headers or {},
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )
@@ -229,7 +241,8 @@ class AsyncFiles:
 
         opts = RequestOptions(
             method="GET",
-            url=f"/v1/files/{file_id}/content",
+            url=f"/v1/files/{path_segment(file_id, 'file_id')}/content",
+            may_answer_html=True,
             headers=extra_headers or {},
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )
@@ -246,7 +259,7 @@ class AsyncFiles:
 
         opts = RequestOptions(
             method="DELETE",
-            url=f"/v1/files/{file_id}",
+            url=f"/v1/files/{path_segment(file_id, 'file_id')}",
             headers=extra_headers or {},
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )

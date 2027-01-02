@@ -6,7 +6,9 @@ import inspect
 import json
 import logging
 import math
+import os
 import random
+import re
 import time
 from abc import ABC
 from collections.abc import Callable, Iterator
@@ -32,9 +34,13 @@ from fi.gateway._constants import (
     RETRYABLE_STATUS_CODES,
     __version__,
 )
+from fi.gateway._env import check_headers
 from fi.gateway._exceptions import APIConnectionError, APIStatusError, APITimeoutError
-from fi.gateway._utils import parse_timeout, serialize_agentcc_param
+from fi.gateway._transport_errors import no_attempt_error, not_json_error, transport_errors
+from fi.gateway._utils import parse_timeout, request_for_error, serialize_agentcc_param
 from fi.utils import _http_guard as _guard
+from fi.utils._retry_after import retry_after_seconds
+from fi.utils._timeouts import for_call
 
 logger = logging.getLogger("agentcc")
 
@@ -78,15 +84,28 @@ class RequestOptions:
     timeout: httpx.Timeout | None = None
     max_retries: int | None = None
     idempotent: bool = True  # False: resent only when the server did not act on it
+    may_answer_html: bool = False  # True: a web page can be the answer itself, such as a stored file
+    answers_json: bool = False  # True for a raw call whose answer, if it has one, is JSON
 
 
-def _callback_response(result: Any) -> Any:
+def _callback_response(
+    result: Any,
+    response: httpx.Response | None = None,
+) -> Any:
     """What on_request_end hands to callbacks: the status, headers and metadata of the response."""
     from fi.gateway.callbacks.base import CallbackResponse
+    from fi.gateway.types.agentcc_metadata import AgentCCMetadata
 
     meta = getattr(result, "agentcc", None)
-    http = getattr(meta, "http_response", None)
-    body = result.model_dump() if hasattr(result, "model_dump") else None
+    http = getattr(meta, "http_response", None) or response
+    if meta is None and http is not None:
+        meta = AgentCCMetadata.from_headers(dict(http.headers), http_response=http)
+    if hasattr(result, "model_dump"):
+        body: Any = result.model_dump()
+    elif isinstance(result, (dict, list, bytes)):
+        body = result
+    else:
+        body = None
     return CallbackResponse(
         status_code=getattr(http, "status_code", 200),
         headers=dict(getattr(http, "headers", None) or {}),
@@ -128,11 +147,12 @@ _REDACTED = "[REDACTED]"
 
 
 def redact_callback_request(options: RequestOptions) -> RequestOptions:
-    """A copy of the request for callbacks only, with the message content removed. The body the
-    provider receives is untouched."""
+    """A copy of the request for callbacks only, with its texts and uploaded files removed. The
+    body the provider receives is untouched."""
     from fi.gateway.callbacks.base import redact_body
 
-    return replace(options, body=redact_body(options.body))
+    files = dict.fromkeys(options.files, _REDACTED) if options.files else options.files
+    return replace(options, body=redact_body(options.body), files=files)
 
 
 def _stream_result(stream: Any) -> Any:
@@ -164,11 +184,28 @@ def _payload(options: RequestOptions) -> dict[str, Any]:
     """JSON body, or multipart form fields plus files for uploads."""
     if not options.files:
         return {"json": options.body}
-    data = {
+    data: dict[str, Any] = {
         k: v if isinstance(v, str) else json.dumps(v) if isinstance(v, (list, dict)) else str(v)
         for k, v in (options.body or {}).items()
     }
+    for k, v in (options.body or {}).items():
+        if k.endswith("[]") and isinstance(v, (list, tuple)):
+            data[k] = [str(item) for item in v]  # one form field per value
     return {"data": data, "files": options.files}
+
+
+def _is_transcript_text(options: RequestOptions, response: httpx.Response) -> bool:
+    """Whether the caller asked for a transcript as text, srt or vtt and the answer is one. Its content type does not
+    say so: it is the provider's own, and the gateway labels an answer without one as JSON."""
+    if (options.body or {}).get("response_format") not in ("text", "srt", "vtt"):
+        return False
+    content_type = response.headers.get("content-type", "").lower()
+    if "html" in content_type or "event-stream" in content_type:
+        return False
+    try:
+        return not isinstance(response.json(), dict)
+    except ValueError:
+        return True
 
 
 def _file_marks(options: RequestOptions) -> list[tuple[Any, int]] | None:
@@ -261,6 +298,40 @@ def _is_pre_dispatch_error(
         has_response_hooks = bool(getattr(client, "event_hooks", {}).get("response"))
         return not (has_response_hooks and not _raised_in_transport(exc))
     return False
+
+
+# A body that starts with "<", after white space, in UTF-8 or in UTF-16 of either byte order, with or without a mark.
+_WEB_PAGE = re.compile(rb"(?:\xef\xbb\xbf)?\s*<|(?:\xff\xfe)?(?:\s\x00)*<\x00|(?:\xfe\xff)?(?:\x00\s)*\x00<")
+
+
+def _is_json(content: bytes) -> bool:
+    try:
+        json.loads(content)
+    except ValueError:
+        return False
+    return True
+
+
+def _refuse_web_page(response: httpx.Response, options: RequestOptions) -> None:
+    """Raise when the answer to a call for raw bytes is a web page, such as a proxy's sign-in page. Sound that only
+    has that label is returned. A call that is answered with JSON or nothing also raises for any other text with
+    that label."""
+    content_type = response.headers.get("content-type", "")
+    if options.may_answer_html or not content_type.lower().startswith("text/html"):
+        return
+    content = response.content
+    if _WEB_PAGE.match(content):
+        found = "is a web page"
+    elif options.answers_json and content.strip() and not _is_json(content):
+        found = "is not JSON"
+    else:
+        return
+    raise APIStatusError(
+        f"The answer {found} ({content_type}). Check that base_url is the address of the gateway.",
+        status_code=response.status_code,
+        response=response,
+        request_id=response.headers.get("x-agentcc-request-id"),
+    )
 
 
 def _try_rewind(marks: list[tuple[Any, int]]) -> bool:
@@ -358,7 +429,9 @@ class BaseClient(ABC):
 
         # 5. Config headers (GatewayConfig.to_headers() — Step 10)
         if self._config is not None and hasattr(self._config, "to_headers"):
-            _put_headers(headers, self._config.to_headers())
+            from ._header_contract import headers_for_request
+
+            _put_headers(headers, headers_for_request(self._config.to_headers(), options.method, options.url, stream))
 
         # 6. Per-request AgentCC params
         if agentcc_params:
@@ -376,8 +449,28 @@ class BaseClient(ABC):
 
         # 7. Per-request extra_headers (from options)
         _put_headers(headers, options.headers)
+        from ._header_contract import leave_out_surplus_labels
+        leave_out_surplus_labels(headers, options.url, options.body)
 
+        try:
+            check_headers(headers, self._api_key)
+        except httpx.LocalProtocolError as error:
+            url = self._build_url(options.url)
+            error.request = request_for_error(httpx.Request(options.method, url, params=self._query(url)))
+            raise
         return headers
+
+    def _folds_final_chunk(
+        self, options: RequestOptions, agentcc_params: dict[str, Any] | None, chunk_cls: type[Any]
+    ) -> bool:
+        """Whether a stream hides the gateway's final chunk, which has no choices: yes, unless the caller asked for
+        it with ``stream_options.include_usage`` or an ``x-agentcc-include-metadata`` header."""
+        if "choices" not in getattr(chunk_cls, "model_fields", {}):
+            return False
+        stream_options = (options.body or {}).get("stream_options")
+        if isinstance(stream_options, dict) and stream_options.get("include_usage"):
+            return False
+        return all(name.lower() != HEADER_INCLUDE_METADATA for name in self._build_headers(options, agentcc_params))
 
     @staticmethod
     def _limits() -> httpx.Limits:
@@ -400,14 +493,23 @@ class BaseClient(ABC):
 
         if not self._owns_client and _guard.in_process_transport(client, url):
             return
-        if _guard.requires_direct(url, _guard.carries_key(headers), self._allow_insecure_http, AgentCCError) and not self._owns_client:
+        keyed = _guard.carries_key(headers)
+        if _guard.requires_direct(url, keyed, self._allow_insecure_http, AgentCCError) and not self._owns_client:
             _guard.refuse_proxied_client(client, url, AgentCCError)
+        if not keyed:
+            _guard.warn_other_token(url, headers, self._allow_insecure_http)
 
     def _build_url(self, path: str) -> str:
         """Join base_url and path, handling slashes correctly."""
         if path.startswith("http://") or path.startswith("https://"):
             return path
         return self._base_url + "/" + path.lstrip("/")
+
+    def _query(self, url: str) -> httpx.QueryParams | None:
+        """The client's ``default_query`` with the query of ``url``, whose values win. ``None`` keeps ``url`` as it is."""
+        if not self._default_query:
+            return None
+        return httpx.QueryParams(self._default_query).merge(httpx.URL(url).params)
 
     def _should_retry(self, status_code: int, attempt: int, max_retries: int) -> bool:
         # When a retry_policy is set, use per-status-code retry limits
@@ -436,14 +538,9 @@ class BaseClient(ABC):
 
         # Check Retry-After header
         if rc.respect_retry_after and response_headers:
-            retry_after = response_headers.get("retry-after") or response_headers.get("Retry-After")
+            retry_after = retry_after_seconds(response_headers.get("retry-after") or response_headers.get("Retry-After"))
             if retry_after is not None:
-                try:
-                    parsed = float(retry_after)
-                    if math.isfinite(parsed) and parsed >= 0:
-                        return min(parsed, rc.backoff_max)
-                except (ValueError, TypeError):
-                    pass
+                return min(retry_after, rc.backoff_max)
 
         # Exponential backoff with jitter
         delay = rc.backoff_factor * (2**attempt)
@@ -470,9 +567,9 @@ class BaseClient(ABC):
 
     def _for_callback_stream_info(self, info: Any) -> Any:
         if self._redacts_messages():
-            from fi.gateway.callbacks.base import StreamInfo, redact_agentcc_metadata
+            from fi.gateway.callbacks.base import redact_agentcc_metadata
 
-            return StreamInfo(agentcc=redact_agentcc_metadata(info.agentcc), chunk_count=info.chunk_count)
+            return replace(info, agentcc=redact_agentcc_metadata(info.agentcc))
         return info
 
     def _for_callback_stream_payload(self, payload: Any) -> Any:
@@ -515,10 +612,13 @@ class BaseClient(ABC):
             return
         cumulative = owner._track_cost(cost)
         if cumulative is not None and cost > 0:
-            self._dispatch_callback("on_cost_update", options, cost, cumulative)
+            self._dispatch_callback("on_cost_update", self._for_callbacks(options), cost, cumulative)
 
     def _dispatch_callback(self, method_name: str, *args: Any) -> None:
-        """Call a method on all registered callbacks, swallowing exceptions."""
+        """Call a method on all registered callbacks, swallowing exceptions, then the methods of the more
+        specific events it means (a cache hit, a fallback, a guardrail result)."""
+        from fi.gateway.callbacks.base import events_after
+
         for callback in self._callbacks:
             fn = getattr(callback, method_name, None)
             if fn is not None:
@@ -528,22 +628,41 @@ class BaseClient(ABC):
                     logger.debug(
                         "Callback %s.%s raised an exception", type(callback).__name__, method_name, exc_info=True
                     )
+        for event in events_after(method_name, args) if self._callbacks else ():
+            self._dispatch_callback(*event)
 
     @contextmanager
     def _request_callbacks(self, request: RequestOptions) -> Iterator[None]:
         """Report one start and only errors that escape the entire retry loop."""
         self._dispatch_callback("on_request_start", request)
         try:
-            yield
+            with transport_errors():
+                yield
         except Exception as exc:
             self._dispatch_callback("on_error", request, self._for_callback_error(exc))
             raise
 
-    def _process_response_body(self, response: httpx.Response, response_cls: type[T]) -> T:
-        """Parse response JSON into a Pydantic model and attach AgentCCMetadata."""
+    def _transcript_from_text(self, response: httpx.Response, response_cls: Any) -> Any:
         from fi.gateway.types.agentcc_metadata import AgentCCMetadata
 
-        body = response.json()
+        result = response_cls(text=response.text)
+        metadata = AgentCCMetadata.from_headers(dict(response.headers), http_response=response)
+        object.__setattr__(result, "agentcc", metadata)
+        return result
+
+    def _process_response_body(self, response: httpx.Response, response_cls: type[T], options: RequestOptions) -> T:
+        """Parse response JSON into a Pydantic model and attach AgentCCMetadata."""
+        from fi.gateway.types.audio import Transcription, Translation
+
+        if response_cls in (Transcription, Translation) and _is_transcript_text(options, response):
+            return self._transcript_from_text(response, response_cls)
+
+        from fi.gateway.types.agentcc_metadata import AgentCCMetadata
+
+        try:
+            body = response.json()
+        except ValueError as exc:
+            raise not_json_error(response, cause=exc) from None
 
         # Plain dict/list responses (control-plane resources) — return as-is
         if response_cls is dict or response_cls is list:
@@ -573,9 +692,12 @@ class SyncBaseClient(BaseClient):
 
     _client: httpx.Client | None
     _owns_client: bool
+    # The base client whose pool this one uses, for a client made by ``with_options()``.
+    _shared_from: SyncBaseClient | None = None
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
+        self._pid = os.getpid()
         self._client = None
         self._owns_client = True
         if self._custom_http_client is not None:
@@ -583,30 +705,37 @@ class SyncBaseClient(BaseClient):
             self._owns_client = False
 
     def _ensure_client(self) -> httpx.Client:
-        if self._client is None:
+        # The connections of a client made before a fork are the parent's, and both would read from them.
+        # The pid is set last: until then every other thread makes a client too, and none uses the parent's.
+        if self._client is None or (self._owns_client and self._pid != os.getpid()):
             self._client = httpx.Client(
                 mounts=_guard.direct_mounts(self._limits()),
                 timeout=self._timeout,
                 limits=self._limits(),
             )
             self._owns_client = True
+            self._pid = os.getpid()
+        elif self._shared_from is not None and self._pid != os.getpid():
+            self._client = self._shared_from._ensure_client()
+            self._pid = os.getpid()
         return self._client
 
-    def _request(
+    def _request_with_response(
         self,
         options: RequestOptions,
         response_cls: type[T],
         agentcc_params: dict[str, Any] | None = None,
-    ) -> T:
-        """Execute a single HTTP request and return the parsed response."""
+    ) -> tuple[T, httpx.Response]:
+        """Execute a single HTTP request and return ``(parsed_response, http_response)``."""
         url = self._build_url(options.url)
         headers = self._build_headers(options, agentcc_params)
-        timeout = options.timeout or self._timeout
+        timeout = for_call(options.timeout, self._timeout) or self._timeout
         client = self._ensure_client()
         self._guard_send(url, headers, client)
         request = client.build_request(
             method=options.method,
             url=url,
+            params=self._query(url),
             headers=headers,
             timeout=timeout,
             **_payload(options),
@@ -617,12 +746,14 @@ class SyncBaseClient(BaseClient):
         try:
             response = client.send(request, follow_redirects=False)
         except httpx.TimeoutException as e:
-            err = APITimeoutError(f"Request timed out: {e}")
-            err._pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)  # type: ignore[attr-defined]
+            pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)
+            err = APITimeoutError(f"Request timed out: {e}", request_not_sent=pre_dispatch)
+            err._pre_dispatch = pre_dispatch  # type: ignore[attr-defined]
             raise err from e
         except httpx.ConnectError as e:
-            err = APIConnectionError(f"Connection error: {e}")
-            err._pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)  # type: ignore[attr-defined]
+            pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)
+            err = APIConnectionError(f"Connection error: {e}", request_not_sent=pre_dispatch)
+            err._pre_dispatch = pre_dispatch  # type: ignore[attr-defined]
             raise err from e
 
         # 246 is a guardrail warning — request succeeded but with a warning
@@ -632,7 +763,16 @@ class SyncBaseClient(BaseClient):
         if response.status_code >= 300:
             self._process_error(response)
 
-        return self._process_response_body(response, response_cls)
+        return self._process_response_body(response, response_cls, options), response
+
+    def _request(
+        self,
+        options: RequestOptions,
+        response_cls: type[T],
+        agentcc_params: dict[str, Any] | None = None,
+    ) -> T:
+        """Execute a single HTTP request and return the parsed response."""
+        return self._request_with_response(options, response_cls, agentcc_params)[0]
 
     def _request_with_retry(
         self,
@@ -665,10 +805,14 @@ class SyncBaseClient(BaseClient):
         with self._request_callbacks(cb):
             for attempt in range(loop_max + 1):
                 try:
-                    result = self._request(options, response_cls, agentcc_params)
+                    result, http_response = self._request_with_response(options, response_cls, agentcc_params)
                     self._record_cost(cb, result)
                     if self._callbacks:
-                        self._dispatch_callback("on_request_end", cb, self._for_callback_response(_callback_response(result)))
+                        self._dispatch_callback(
+                            "on_request_end",
+                            cb,
+                            self._for_callback_response(_callback_response(result, response=http_response)),
+                        )
                     _track_session(session, result)
                     return result
                 except APIStatusError as exc:
@@ -711,22 +855,23 @@ class SyncBaseClient(BaseClient):
 
             if last_exc is not None:
                 raise last_exc
-            raise RuntimeError("Retry loop exited unexpectedly")  # pragma: no cover
+            raise no_attempt_error(loop_max, self._retry_policy)
 
-    def _request_raw(
+    def _request_raw_with_response(
         self,
         options: RequestOptions,
         agentcc_params: dict[str, Any] | None = None,
-    ) -> bytes:
-        """Execute a single HTTP request and return the raw response bytes."""
+    ) -> tuple[bytes, httpx.Response]:
+        """Execute a single HTTP request and return ``(raw_bytes, http_response)``."""
         url = self._build_url(options.url)
         headers = self._build_headers(options, agentcc_params)
-        timeout = options.timeout or self._timeout
+        timeout = for_call(options.timeout, self._timeout) or self._timeout
         client = self._ensure_client()
         self._guard_send(url, headers, client)
         request = client.build_request(
             method=options.method,
             url=url,
+            params=self._query(url),
             headers=headers,
             timeout=timeout,
             **_payload(options),
@@ -737,22 +882,35 @@ class SyncBaseClient(BaseClient):
         try:
             response = client.send(request, follow_redirects=False)
         except httpx.TimeoutException as e:
-            err = APITimeoutError(f"Request timed out: {e}")
-            err._pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)  # type: ignore[attr-defined]
+            pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)
+            err = APITimeoutError(f"Request timed out: {e}", request_not_sent=pre_dispatch)
+            err._pre_dispatch = pre_dispatch  # type: ignore[attr-defined]
             raise err from e
         except httpx.ConnectError as e:
-            err = APIConnectionError(f"Connection error: {e}")
-            err._pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)  # type: ignore[attr-defined]
+            pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)
+            err = APIConnectionError(f"Connection error: {e}", request_not_sent=pre_dispatch)
+            err._pre_dispatch = pre_dispatch  # type: ignore[attr-defined]
             raise err from e
 
         if response.status_code == 246:
             self._process_guardrail_warning(response)
 
+        if response.status_code < 300:
+            _refuse_web_page(response, options)
+
         if response.status_code >= 300:
             self._process_error(response)
 
         self._record_raw_cost(options, response)
-        return response.content
+        return response.content, response
+
+    def _request_raw(
+        self,
+        options: RequestOptions,
+        agentcc_params: dict[str, Any] | None = None,
+    ) -> bytes:
+        """Execute a single HTTP request and return the raw response bytes."""
+        return self._request_raw_with_response(options, agentcc_params)[0]
 
     def _request_raw_with_retry(
         self,
@@ -782,9 +940,14 @@ class SyncBaseClient(BaseClient):
         with self._request_callbacks(cb):
             for attempt in range(loop_max + 1):
                 try:
-                    result = self._request_raw(options, agentcc_params)
+                    result, http_response = self._request_raw_with_response(options, agentcc_params)
                     if self._callbacks:
-                        self._dispatch_callback("on_request_end", cb, _callback_response(result))
+                        self._dispatch_callback(
+                            "on_request_end",
+                            cb,
+                            self._for_callback_response(_callback_response(result, response=http_response)),
+                        )
+                    _track_session(session, _callback_response(result, response=http_response))
                     return result
                 except APIStatusError as exc:
                     last_exc = exc
@@ -793,7 +956,7 @@ class SyncBaseClient(BaseClient):
                             dict(exc.response.headers) if exc.response and hasattr(exc.response, "headers") else None
                         )
                         delay = self._calculate_delay(attempt, resp_headers)
-                        self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
+                        self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
                         time.sleep(delay)
                         continue
                     raise
@@ -804,7 +967,7 @@ class SyncBaseClient(BaseClient):
                     )
                     if attempt < effective_max:
                         delay = self._calculate_delay(attempt)
-                        self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
+                        self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
                         time.sleep(delay)
                         continue
                     raise
@@ -817,14 +980,14 @@ class SyncBaseClient(BaseClient):
                     )
                     if attempt < effective_max:
                         delay = self._calculate_delay(attempt)
-                        self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
+                        self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
                         time.sleep(delay)
                         continue
                     raise
 
             if last_exc is not None:
                 raise last_exc
-            raise RuntimeError("Retry loop exited unexpectedly")  # pragma: no cover
+            raise no_attempt_error(loop_max, self._retry_policy)
 
     def _stream_request(
         self,
@@ -834,24 +997,32 @@ class SyncBaseClient(BaseClient):
         """Execute a streaming request and return the raw response."""
         url = self._build_url(options.url)
         headers = self._build_headers(options, agentcc_params, stream=True)
-        timeout = options.timeout or self._timeout
+        timeout = for_call(options.timeout, self._timeout) or self._timeout
         client = self._ensure_client()
         self._guard_send(url, headers, client)
         request = client.build_request(
             method=options.method,
             url=url,
+            params=self._query(url),
             json=options.body,
             headers=headers,
             timeout=timeout,
         )
         self._guard_send(str(request.url), request.headers, client)
 
+        dispatched = _attach_dispatch_tracker(request)
         try:
             response = client.send(request, follow_redirects=False, stream=True)
         except httpx.TimeoutException as e:
-            raise APITimeoutError(f"Request timed out: {e}") from e
+            pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)
+            err = APITimeoutError(f"Request timed out: {e}", request_not_sent=pre_dispatch)
+            err._pre_dispatch = pre_dispatch  # type: ignore[attr-defined]
+            raise err from e
         except httpx.ConnectError as e:
-            raise APIConnectionError(f"Connection error: {e}") from e
+            pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)
+            err = APIConnectionError(f"Connection error: {e}", request_not_sent=pre_dispatch)
+            err._pre_dispatch = pre_dispatch  # type: ignore[attr-defined]
+            raise err from e
 
         if response.status_code >= 300 or response.status_code == 246:
             try:
@@ -868,9 +1039,10 @@ class SyncBaseClient(BaseClient):
         """A `Stream` over a streaming request, with the same callbacks and session accounting as
         a plain request: `on_request_start` now, `on_stream_start` once the response is in,
         `on_stream_chunk` per event, and when the stream closes `on_stream_end`, `on_request_end`
-        and the session's counters (`on_error` instead if it failed or was closed before its end,
-        and then nothing is added to the session). The session is the one active when the
-        request starts, as for a plain request."""
+        and the session's counters (`on_error` instead if it failed, and then nothing is added to
+        the session). A stream that the program stops before its end did not fail: its
+        `StreamInfo` says `stopped_early`. The session is the one active when the request starts,
+        as for a plain request."""
         from fi.gateway._streaming import Stream
         from fi.gateway.callbacks.base import CallbackResponse, StreamInfo
 
@@ -878,7 +1050,8 @@ class SyncBaseClient(BaseClient):
         session = _session_of(self)
         self._dispatch_callback("on_request_start", cb)
         try:
-            response = self._stream_request(options, agentcc_params)
+            with transport_errors():
+                response = self._stream_request(options, agentcc_params)
         except Exception as exc:
             self._dispatch_callback("on_error", cb, self._for_callback_error(exc))
             raise
@@ -889,7 +1062,11 @@ class SyncBaseClient(BaseClient):
                 return
             stream_result = _stream_result(stream)
             self._record_cost(cb, stream_result)
-            info = self._for_callback_stream_info(StreamInfo(agentcc=stream.agentcc, chunk_count=stream.chunk_count))
+            info = self._for_callback_stream_info(
+                StreamInfo(
+                    agentcc=stream.agentcc, chunk_count=stream.chunk_count, usage=stream.usage, stopped_early=stream.stopped_early
+                )
+            )
             self._dispatch_callback("on_stream_end", cb, info, self._for_callback_stream_payload(stream.completion))
             if self._callbacks:
                 self._dispatch_callback(
@@ -911,6 +1088,7 @@ class SyncBaseClient(BaseClient):
             chunk_cls,
             on_chunk=lambda chunk: self._dispatch_callback("on_stream_chunk", cb, self._for_callback_stream_payload(chunk)),
             on_finish=on_finish,
+            fold_final_chunk=self._folds_final_chunk(options, agentcc_params, chunk_cls),
         )
         self._dispatch_callback("on_stream_start", cb, self._for_callback_stream_info(StreamInfo(agentcc=stream.agentcc)))
         return stream
@@ -946,20 +1124,21 @@ class AsyncBaseClient(BaseClient):
             self._owns_client = True
         return self._client
 
-    async def _request(
+    async def _request_with_response(
         self,
         options: RequestOptions,
         response_cls: type[T],
         agentcc_params: dict[str, Any] | None = None,
-    ) -> T:
+    ) -> tuple[T, httpx.Response]:
         url = self._build_url(options.url)
         headers = self._build_headers(options, agentcc_params)
-        timeout = options.timeout or self._timeout
+        timeout = for_call(options.timeout, self._timeout) or self._timeout
         client = self._ensure_client()
         self._guard_send(url, headers, client)
         request = client.build_request(
             method=options.method,
             url=url,
+            params=self._query(url),
             headers=headers,
             timeout=timeout,
             **_payload(options),
@@ -970,12 +1149,14 @@ class AsyncBaseClient(BaseClient):
         try:
             response = await client.send(request, follow_redirects=False)
         except httpx.TimeoutException as e:
-            err = APITimeoutError(f"Request timed out: {e}")
-            err._pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)  # type: ignore[attr-defined]
+            pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)
+            err = APITimeoutError(f"Request timed out: {e}", request_not_sent=pre_dispatch)
+            err._pre_dispatch = pre_dispatch  # type: ignore[attr-defined]
             raise err from e
         except httpx.ConnectError as e:
-            err = APIConnectionError(f"Connection error: {e}")
-            err._pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)  # type: ignore[attr-defined]
+            pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)
+            err = APIConnectionError(f"Connection error: {e}", request_not_sent=pre_dispatch)
+            err._pre_dispatch = pre_dispatch  # type: ignore[attr-defined]
             raise err from e
 
         if response.status_code == 246:
@@ -984,7 +1165,16 @@ class AsyncBaseClient(BaseClient):
         if response.status_code >= 300:
             self._process_error(response)
 
-        return self._process_response_body(response, response_cls)
+        return self._process_response_body(response, response_cls, options), response
+
+    async def _request(
+        self,
+        options: RequestOptions,
+        response_cls: type[T],
+        agentcc_params: dict[str, Any] | None = None,
+    ) -> T:
+        result, _ = await self._request_with_response(options, response_cls, agentcc_params)
+        return result
 
     async def _request_with_retry(
         self,
@@ -1016,10 +1206,14 @@ class AsyncBaseClient(BaseClient):
         with self._request_callbacks(cb):
             for attempt in range(loop_max + 1):
                 try:
-                    result = await self._request(options, response_cls, agentcc_params)
+                    result, http_response = await self._request_with_response(options, response_cls, agentcc_params)
                     self._record_cost(cb, result)
                     if self._callbacks:
-                        self._dispatch_callback("on_request_end", cb, self._for_callback_response(_callback_response(result)))
+                        self._dispatch_callback(
+                            "on_request_end",
+                            cb,
+                            self._for_callback_response(_callback_response(result, response=http_response)),
+                        )
                     _track_session(session, result)
                     return result
                 except APIStatusError as exc:
@@ -1062,22 +1256,23 @@ class AsyncBaseClient(BaseClient):
 
             if last_exc is not None:
                 raise last_exc
-            raise RuntimeError("Retry loop exited unexpectedly")  # pragma: no cover
+            raise no_attempt_error(loop_max, self._retry_policy)
 
-    async def _request_raw(
+    async def _request_raw_with_response(
         self,
         options: RequestOptions,
         agentcc_params: dict[str, Any] | None = None,
-    ) -> bytes:
-        """Execute a single HTTP request and return the raw response bytes."""
+    ) -> tuple[bytes, httpx.Response]:
+        """Execute a single HTTP request and return ``(raw_bytes, http_response)``."""
         url = self._build_url(options.url)
         headers = self._build_headers(options, agentcc_params)
-        timeout = options.timeout or self._timeout
+        timeout = for_call(options.timeout, self._timeout) or self._timeout
         client = self._ensure_client()
         self._guard_send(url, headers, client)
         request = client.build_request(
             method=options.method,
             url=url,
+            params=self._query(url),
             headers=headers,
             timeout=timeout,
             **_payload(options),
@@ -1088,22 +1283,36 @@ class AsyncBaseClient(BaseClient):
         try:
             response = await client.send(request, follow_redirects=False)
         except httpx.TimeoutException as e:
-            err = APITimeoutError(f"Request timed out: {e}")
-            err._pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)  # type: ignore[attr-defined]
+            pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)
+            err = APITimeoutError(f"Request timed out: {e}", request_not_sent=pre_dispatch)
+            err._pre_dispatch = pre_dispatch  # type: ignore[attr-defined]
             raise err from e
         except httpx.ConnectError as e:
-            err = APIConnectionError(f"Connection error: {e}")
-            err._pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)  # type: ignore[attr-defined]
+            pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)
+            err = APIConnectionError(f"Connection error: {e}", request_not_sent=pre_dispatch)
+            err._pre_dispatch = pre_dispatch  # type: ignore[attr-defined]
             raise err from e
 
         if response.status_code == 246:
             self._process_guardrail_warning(response)
 
+        if response.status_code < 300:
+            _refuse_web_page(response, options)
+
         if response.status_code >= 300:
             self._process_error(response)
 
         self._record_raw_cost(options, response)
-        return response.content
+        return response.content, response
+
+    async def _request_raw(
+        self,
+        options: RequestOptions,
+        agentcc_params: dict[str, Any] | None = None,
+    ) -> bytes:
+        """Execute a single HTTP request and return the raw response bytes."""
+        result, _ = await self._request_raw_with_response(options, agentcc_params)
+        return result
 
     async def _request_raw_with_retry(
         self,
@@ -1133,9 +1342,14 @@ class AsyncBaseClient(BaseClient):
         with self._request_callbacks(cb):
             for attempt in range(loop_max + 1):
                 try:
-                    result = await self._request_raw(options, agentcc_params)
+                    result, http_response = await self._request_raw_with_response(options, agentcc_params)
                     if self._callbacks:
-                        self._dispatch_callback("on_request_end", cb, _callback_response(result))
+                        self._dispatch_callback(
+                            "on_request_end",
+                            cb,
+                            self._for_callback_response(_callback_response(result, response=http_response)),
+                        )
+                    _track_session(session, _callback_response(result, response=http_response))
                     return result
                 except APIStatusError as exc:
                     last_exc = exc
@@ -1144,7 +1358,7 @@ class AsyncBaseClient(BaseClient):
                             dict(exc.response.headers) if exc.response and hasattr(exc.response, "headers") else None
                         )
                         delay = self._calculate_delay(attempt, resp_headers)
-                        self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
+                        self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
                         await anyio.sleep(delay)
                         continue
                     raise
@@ -1155,7 +1369,7 @@ class AsyncBaseClient(BaseClient):
                     )
                     if attempt < effective_max:
                         delay = self._calculate_delay(attempt)
-                        self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
+                        self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
                         await anyio.sleep(delay)
                         continue
                     raise
@@ -1168,14 +1382,14 @@ class AsyncBaseClient(BaseClient):
                     )
                     if attempt < effective_max:
                         delay = self._calculate_delay(attempt)
-                        self._dispatch_callback("on_retry", cb, exc, attempt + 1, delay)
+                        self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
                         await anyio.sleep(delay)
                         continue
                     raise
 
             if last_exc is not None:
                 raise last_exc
-            raise RuntimeError("Retry loop exited unexpectedly")  # pragma: no cover
+            raise no_attempt_error(loop_max, self._retry_policy)
 
     async def _stream_request(
         self,
@@ -1184,24 +1398,32 @@ class AsyncBaseClient(BaseClient):
     ) -> httpx.Response:
         url = self._build_url(options.url)
         headers = self._build_headers(options, agentcc_params, stream=True)
-        timeout = options.timeout or self._timeout
+        timeout = for_call(options.timeout, self._timeout) or self._timeout
         client = self._ensure_client()
         self._guard_send(url, headers, client)
         request = client.build_request(
             method=options.method,
             url=url,
+            params=self._query(url),
             json=options.body,
             headers=headers,
             timeout=timeout,
         )
         self._guard_send(str(request.url), request.headers, client)
 
+        dispatched = _attach_dispatch_tracker(request, is_async=True)
         try:
             response = await client.send(request, follow_redirects=False, stream=True)
         except httpx.TimeoutException as e:
-            raise APITimeoutError(f"Request timed out: {e}") from e
+            pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)
+            err = APITimeoutError(f"Request timed out: {e}", request_not_sent=pre_dispatch)
+            err._pre_dispatch = pre_dispatch  # type: ignore[attr-defined]
+            raise err from e
         except httpx.ConnectError as e:
-            raise APIConnectionError(f"Connection error: {e}") from e
+            pre_dispatch = _is_pre_dispatch_error(e, dispatched=dispatched(), client=client)
+            err = APIConnectionError(f"Connection error: {e}", request_not_sent=pre_dispatch)
+            err._pre_dispatch = pre_dispatch  # type: ignore[attr-defined]
+            raise err from e
 
         if response.status_code >= 300 or response.status_code == 246:
             try:
@@ -1223,7 +1445,8 @@ class AsyncBaseClient(BaseClient):
         session = _session_of(self)
         self._dispatch_callback("on_request_start", cb)
         try:
-            response = await self._stream_request(options, agentcc_params)
+            with transport_errors():
+                response = await self._stream_request(options, agentcc_params)
         except Exception as exc:
             self._dispatch_callback("on_error", cb, self._for_callback_error(exc))
             raise
@@ -1234,7 +1457,11 @@ class AsyncBaseClient(BaseClient):
                 return
             stream_result = _stream_result(stream)
             self._record_cost(cb, stream_result)
-            info = self._for_callback_stream_info(StreamInfo(agentcc=stream.agentcc, chunk_count=stream.chunk_count))
+            info = self._for_callback_stream_info(
+                StreamInfo(
+                    agentcc=stream.agentcc, chunk_count=stream.chunk_count, usage=stream.usage, stopped_early=stream.stopped_early
+                )
+            )
             self._dispatch_callback("on_stream_end", cb, info, self._for_callback_stream_payload(stream.completion))
             if self._callbacks:
                 self._dispatch_callback(
@@ -1256,6 +1483,7 @@ class AsyncBaseClient(BaseClient):
             chunk_cls,
             on_chunk=lambda chunk: self._dispatch_callback("on_stream_chunk", cb, self._for_callback_stream_payload(chunk)),
             on_finish=on_finish,
+            fold_final_chunk=self._folds_final_chunk(options, agentcc_params, chunk_cls),
         )
         self._dispatch_callback("on_stream_start", cb, self._for_callback_stream_info(StreamInfo(agentcc=stream.agentcc)))
         return stream

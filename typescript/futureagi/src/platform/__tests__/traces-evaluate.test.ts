@@ -67,6 +67,10 @@ function makeFakeFetch(): { fetch: FetchLike; taskBodies: Record<string, unknown
     if (method === "GET" && path === `/tracer/eval-task/${TASK}/`) {
       return reply({ id: TASK, status: "completed" });
     }
+    if (method === "GET" && path === "/tracer/eval-task/get_usage/") {
+      // A server that does not list what a task has written: the results come from the traces.
+      return new Response(JSON.stringify({ detail: "Not found." }), { status: 404, headers: { "content-type": "application/json" } });
+    }
     if (method === "GET" && path.startsWith("/tracer/trace/")) {
       const tid = path.replace(/\/$/, "").split("/").pop() ?? "";
       const idx = reads[tid] ?? 0;

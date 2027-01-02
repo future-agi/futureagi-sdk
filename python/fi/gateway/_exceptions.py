@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copyreg
 from typing import Any
 
 
@@ -14,6 +15,10 @@ class AgentCCError(Exception):
         super().__init__(message)
         self.message = message
 
+    def __reduce__(self) -> Any:
+        # The default rebuilds with ``cls(*args)``, which fails for subclasses with keyword-only arguments.
+        return copyreg.__newobj__, (type(self), *self.args), self.__dict__  # type: ignore[attr-defined]
+
     def __str__(self) -> str:
         return self.message
 
@@ -25,20 +30,34 @@ class AgentCCError(Exception):
 
 
 class APIConnectionError(AgentCCError):
-    """Network-level errors: DNS failures, connection refused, etc."""
+    """Network errors; ``request_not_sent`` is True only with pre-send proof."""
 
     request: Any  # httpx.Request | None
+    request_not_sent: bool = False
 
-    def __init__(self, message: str, *, request: Any = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        request: Any = None,
+        request_not_sent: bool = False,
+    ) -> None:
         super().__init__(message)
         self.request = request
+        self.request_not_sent = bool(request_not_sent)
 
 
 class APITimeoutError(APIConnectionError):
     """Request timed out."""
 
-    def __init__(self, message: str = "Request timed out", *, request: Any = None) -> None:
-        super().__init__(message, request=request)
+    def __init__(
+        self,
+        message: str = "Request timed out",
+        *,
+        request: Any = None,
+        request_not_sent: bool = False,
+    ) -> None:
+        super().__init__(message, request=request, request_not_sent=request_not_sent)
 
 
 # --- HTTP status errors ---
@@ -72,7 +91,9 @@ class APIStatusError(AgentCCError):
         self.type = type
         self.code = code
         self.param = param
-        self.response = response
+        from fi.gateway._utils import response_for_error
+
+        self.response = response_for_error(response)
         self.body = body
         self.request_id = request_id
 
@@ -117,6 +138,8 @@ class APIStatusError(AgentCCError):
 
         # Look up exception class
         exc_cls = _STATUS_CODE_MAP.get(status_code, APIStatusError)
+        if status_code == 403 and error_type == "guardrail_error":
+            exc_cls = GuardrailBlockedError
 
         exc = exc_cls(
             message=message,
@@ -135,6 +158,8 @@ class APIStatusError(AgentCCError):
 
         if isinstance(exc, (GuardrailBlockedError,)) and hasattr(response, "headers"):
             exc._parse_guardrail_headers(response.headers)
+            if status_code == 403:
+                exc._parse_guardrail_text(str(message))  # a proxy may send a list or an object
 
         return exc
 
@@ -144,6 +169,13 @@ class APIStatusError(AgentCCError):
 
 class BadRequestError(APIStatusError):
     """400 — Invalid parameters, missing model, bad JSON."""
+
+
+class MissingModelError(BadRequestError, ValueError):
+    """An image request without a model. It is not sent: the gateway answers it with this status and code."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, status_code=400, type="invalid_request_error", code="missing_model")
 
 
 class AuthenticationError(APIStatusError):
@@ -217,8 +249,15 @@ class GatewayTimeoutError(APIStatusError):
 # --- Guardrail errors ---
 
 
-class GuardrailBlockedError(APIStatusError):
-    """446 — Guardrail blocked the request."""
+class GuardrailBlockedError(PermissionDeniedError):
+    """A guardrail blocked the request: 403 with the type ``guardrail_error``, or 446 from older gateways.
+
+    ``code`` says why, for example ``content_blocked``. The gateway names the check in its message only, so
+    ``guardrail_name`` is ``None`` when that text has no name.
+
+    With ``stream=True``, a check that blocks the answer ends the stream with a ``StreamError`` instead, because
+    the call has already returned.
+    """
 
     guardrail_name: str | None
     guardrail_action: str | None
@@ -250,11 +289,22 @@ class GuardrailBlockedError(APIStatusError):
             except (ValueError, TypeError):
                 self.guardrail_confidence = None
 
+    def _parse_guardrail_text(self, message: str) -> None:
+        """Read what the 403 has no header for from "Request blocked by guardrail: <name> — <why>"."""
+        prefix, dash, why = message.partition(" — ")
+        named = dash and prefix.startswith("Request blocked by guardrail: ")
+        self.guardrail_name = self.guardrail_name or (prefix.partition(": ")[2] if named else None)
+        self.guardrail_action = self.guardrail_action or "block"
+        self.guardrail_message = self.guardrail_message or (why if named else "") or message
+
 
 class GuardrailWarning(APIStatusError):
     """246 — Guardrail fired with action='warn'. Request succeeded.
 
     The response body contains a valid completion. Access it via .completion.
+
+    Only older gateways answer 246. A current gateway answers a warning with 200, so the call returns its
+    reply; see ``guardrail_action`` and ``guardrails_triggered`` on ``reply.agentcc``.
     """
 
     guardrail_name: str | None
@@ -324,7 +374,28 @@ class GuardrailWarning(APIStatusError):
 
 
 class StreamError(AgentCCError):
-    """Error during streaming: malformed SSE, unexpected connection drop."""
+    """Error during streaming: malformed SSE, unexpected connection drop, or an error the gateway sent as an event."""
+
+    # When a guardrail blocked the streamed answer: the error the same block raises without `stream=True`.
+    _blocked: APIStatusError | None = None
+
+    @classmethod
+    def from_event(cls, error: Any, response: Any) -> StreamError:
+        """The exception for ``error``, the ``error`` field of an event in the stream ``response``."""
+        from types import SimpleNamespace
+
+        raised = cls(f"Stream error: {error}")
+        if isinstance(error, dict) and error.get("type") == "guardrail_error":
+            answer = SimpleNamespace(status_code=403, headers=response.headers, json=lambda: {"error": error})
+            raised._blocked = APIStatusError.from_response(answer)
+            raised._blocked.response = None
+        return raised
+
+    def __reduce__(self) -> Any:
+        # `_blocked` is for the callbacks of this client. A copy, such as the one a worker process sends back, goes
+        # without it: an `APIStatusError` cannot be rebuilt from its arguments.
+        rebuild, args = super().__reduce__()[:2]
+        return rebuild, args, {name: value for name, value in self.__dict__.items() if name != "_blocked"}
 
 
 # --- Status code → exception class mapping ---

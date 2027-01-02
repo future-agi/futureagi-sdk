@@ -112,8 +112,6 @@ def test_a_pinned_scope_ignores_an_extra_product_tool(paired_sync):
     # The product adds an Epoch tool the SDK catalog does not map yet.
     tool = {**copy.deepcopy(state["tools"]["get_epoch"]), "name": "get_epoch_tomorrow"}
     state["manifest"]["tools"].append(tool)
-    described = next(t for t in state["tools_yaml"]["tools"] if t["name"] == "get_epoch")
-    state["tools_yaml"]["tools"].append({**described, "name": "get_epoch_tomorrow"})
     with pytest.raises(ValueError, match=r"one catalog mapping per epoch tool: missing \['get_epoch_tomorrow'\]"):
         compose()
     assert compose(("skills",))["x-contract-sources"]["epoch"] == SPEC["x-contract-sources"]["epoch"]
@@ -202,7 +200,7 @@ def test_scoped_groups_come_from_one_commit_and_the_rest_from_the_baseline(scope
     assert set(sources) == {"sql", "epoch", "skills", "rl", "other"}
     assert sources["sql"]["tools"] == sorted(SQL_PROJECTIONS) and sources["epoch"]["tools"] == sorted(EPOCH_TOOLS)
     assert {k: v for k, v in sources["sql"].items() if k != "tools"} == {k: v for k, v in sources["epoch"].items() if k != "tools"}
-    assert len(sources["skills"]["tools"]) == 13
+    assert len(sources["skills"]["tools"]) == 16
     assert sources["epoch"]["backend_commit"] == "0" * 40 and sources["other"]["sdk_commit"] == "1" * 40
     assert sources["other"]["openapi_sha256"] == state["baseline"]["x-source-sha256"]
 
@@ -273,11 +271,18 @@ def test_an_epoch_catalog_entry_needs_a_product_epoch_tool(scoped_sync):
         compose()
 
 
-def test_scoped_sync_rejects_epoch_description_drift(scoped_sync):
+def test_an_input_the_product_leaves_out_of_a_tool_is_named_in_the_catalog(scoped_sync):
     compose, state = scoped_sync
-    entry = next(t for t in state["tools_yaml"]["tools"] if t["name"] == "list_epochs")
-    entry["description"] = entry["description"].replace("newest first", "newest  first")
-    with pytest.raises(ValueError, match="descriptions differ"):
+    tool = state["tools"]["create_evidence_import"]
+    assert "topic" not in tool["inputSchema"]["properties"]  # not_offered; the contract and the SDK have it
+    compose()
+    # Offered after all, or another input left out: the catalog has to follow.
+    tool["request"]["parameters"]["body"].append("topic")
+    with pytest.raises(ValueError, match=r"parameter placement mismatch: simulation\.environments\.evidence_imports\.create"):
+        compose()
+    tool["request"]["parameters"]["body"].remove("topic")
+    tool["request"]["parameters"]["body"].remove("dataset_id")
+    with pytest.raises(ValueError, match="parameter placement mismatch"):
         compose()
 
 
@@ -288,6 +293,73 @@ def test_a_nullable_input_must_stay_nullable_on_mcp(scoped_sync):
     props["cost_limit_usd"] = props["cost_limit_usd"]["anyOf"][0]
     with pytest.raises(ValueError, match=r"input schema mismatch: simulation\.epochs\.launch\.cost_limit_usd"):
         compose()
+
+
+_CONTEXTS = "/model-hub/skills/contexts/"
+_NULL = {"type": "null"}
+_ONE = {"type": "string"}
+_MANY = {"type": "array", "items": {"type": "string"}}
+# The product's tag and label filters: one value or several, sent as ?tag=a&tag=b.
+_REPEATED = {"type": "array", "items": {"type": "string"}, "maxItems": 20, "collectionFormat": "multi"}
+
+
+def _contexts_tag(state, openapi: dict, mcp: dict) -> None:
+    """The product's contexts.list `tag`: the OpenAPI query parameter `openapi`, the MCP input `mcp`."""
+    params = state["source"]["paths"][_CONTEXTS]["get"]["parameters"]
+    index = next(i for i, p in enumerate(params) if p["name"] == "tag")
+    params[index] = {"name": "tag", "in": "query", "required": False, **copy.deepcopy(openapi)}
+    state["tools"]["list_agent_contexts"]["inputSchema"]["properties"]["tag"] = {
+        **copy.deepcopy(mcp), "description": "Only contexts with this tag; a list matches any of them."}
+
+
+@pytest.mark.parametrize("members", [
+    [_ONE, _MANY, _NULL], [_ONE, _MANY], [_MANY, _ONE], [_NULL, _MANY, _ONE], [_MANY, _NULL, _ONE],
+])
+def test_a_one_or_many_mcp_input_is_a_repeated_key_query_array(scoped_sync, members):
+    compose, state = scoped_sync
+    _contexts_tag(state, _REPEATED, {"anyOf": members})
+    tag = next(p for p in compose()["paths"][_CONTEXTS]["get"]["parameters"] if p["name"] == "tag")
+    assert tag == {"name": "tag", "in": "query", "required": False, **_REPEATED}
+
+
+@pytest.mark.parametrize("openapi, mcp", [
+    # A one-or-many MCP input against an OpenAPI array sent any other way (csv is Swagger 2's default).
+    ({"type": "array", "items": {"type": "string"}}, {"anyOf": [_ONE, _MANY, _NULL]}),
+    ({"type": "array", "items": {"type": "string"}, "collectionFormat": "csv"}, {"anyOf": [_MANY, _ONE]}),
+    # A repeated-key OpenAPI array against an MCP input that is not one-or-many.
+    (_REPEATED, _MANY),
+    (_REPEATED, _ONE),
+    (_REPEATED, {"anyOf": [_MANY, _NULL]}),
+    # Both members name the same item, and the array member adds no constraint of its own.
+    (_REPEATED, {"anyOf": [{"type": "integer"}, _MANY, _NULL]}),
+    (_REPEATED, {"anyOf": [_ONE, {**_MANY, "default": []}]}),
+    (_REPEATED, {"anyOf": [_ONE, _MANY, _NULL, _NULL]}),
+])
+def test_a_one_or_many_mcp_input_needs_a_repeated_key_query_array(scoped_sync, openapi, mcp):
+    compose, state = scoped_sync
+    _contexts_tag(state, openapi, mcp)
+    with pytest.raises(ValueError, match=r"scoped MCP input schema mismatch: contexts\.list\.tag"):
+        compose()
+
+
+def test_the_nullable_wire_forms_are_unchanged(scoped_sync):
+    import sync_scoped_contract as sync
+
+    number = {"type": "number", "minimum": 0}
+    nullable = {"type": "number", "minimum": 0, "nullable": True}
+    assert sync._wire_schema({"anyOf": [number, _NULL]}) == nullable
+    assert sync._wire_schema({"anyOf": [_NULL, number], "description": "d"}) == nullable
+    assert sync._wire_schema({**number, "x-nullable": True, "description": "d"}) == nullable
+    # A nullable array is not a one-or-many input: it stays an array plus nullable, without a
+    # collectionFormat, on either side.
+    strings = {"type": "array", "items": {"type": "string"}, "nullable": True}
+    assert sync._wire_schema({"anyOf": [_MANY, _NULL]}) == strings
+    assert sync._wire_schema({**_MANY, "maxItems": 20, "x-nullable": True}) == strings
+    assert sync._wire_schema({"type": "array", "items": {"type": "string", "x-nullable": True}}) == {
+        "type": "array", "items": {"type": "string", "nullable": True}}
+    # The null member of a one-or-many input only lets the key be left out.
+    assert sync._wire_schema({"anyOf": [_ONE, _MANY, _NULL]}) == {
+        "type": "array", "items": {"type": "string"}, "collectionFormat": "multi"}
 
 
 @pytest.mark.parametrize("drift, message", [

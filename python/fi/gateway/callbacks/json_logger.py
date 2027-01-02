@@ -7,6 +7,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Any
 
+from fi.gateway._header_contract import warn_once
 from fi.gateway.callbacks.base import (
     CallbackHandler,
     CallbackRequest,
@@ -33,6 +34,8 @@ class JSONLoggingCallbackHandler(CallbackHandler):
     # ------------------------------------------------------------------
 
     def on_request_end(self, request: CallbackRequest, response: CallbackResponse) -> None:
+        body = response.body if isinstance(response.body, dict) else {}
+        usage = body.get("usage") or {}
         log_entry: dict[str, Any] = {
             "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
             "event": "request_complete",
@@ -41,11 +44,8 @@ class JSONLoggingCallbackHandler(CallbackHandler):
             "status_code": response.status_code,
             "latency_ms": response.agentcc.latency_ms if response.agentcc else None,
             "cost": response.agentcc.cost if response.agentcc else None,
-            "model": response.body.get("model") if isinstance(response.body, dict) else None,
-            "tokens": {
-                "prompt": response.body.get("usage", {}).get("prompt_tokens") if isinstance(response.body, dict) else None,
-                "completion": response.body.get("usage", {}).get("completion_tokens") if isinstance(response.body, dict) else None,
-            },
+            "model": body.get("model"),
+            "tokens": {"prompt": usage.get("prompt_tokens"), "completion": usage.get("completion_tokens")},
             "cache_hit": response.agentcc.cache_status if response.agentcc else None,
         }
         self._write_log(log_entry)
@@ -78,7 +78,10 @@ class JSONLoggingCallbackHandler(CallbackHandler):
     def _write_log(self, entry: dict[str, Any]) -> None:
         line = json.dumps(entry, default=str)
         if self._file_path:
-            with open(self._file_path, "a") as f:
-                f.write(line + "\n")
+            try:
+                with open(self._file_path, "a") as f:
+                    f.write(line + "\n")
+            except OSError as exc:
+                warn_once(f"json_logger {self._file_path}", f"fi.gateway: the JSON log cannot be written: {exc}")
         else:
-            self._logger.log(getattr(logging, self._log_level, logging.INFO), line)
+            self._logger.log(getattr(logging, self._log_level.upper(), logging.INFO), line)

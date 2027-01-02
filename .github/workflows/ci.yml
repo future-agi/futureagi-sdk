@@ -110,7 +110,7 @@ jobs:
       - name: The scoped contract slice matches the paired product commit
         # sdkgen/pair_check.py: the scoped sync's own checks
         # (sync_scoped_contract.check_scopes: the SQL, Epoch and Skills tool sets, their
-        # exposure, routes, inputs and epoch descriptions) pass against the
+        # exposure, routes and inputs) pass against the
         # product commit, the scoped operations and their definitions project
         # identically from that commit and from sdkgen/contracts/swagger.json,
         # and pair.json records the commit, the branch it came from and the
@@ -244,16 +244,17 @@ jobs:
         run: pnpm install --ignore-workspace --frozen-lockfile --ignore-scripts
       - name: Type check
         run: pnpm run typecheck
-      - name: Unit tests (platform client)
-        # src/kb and src/annotations carry jest suites that fail on dev as
-        # well (pre-existing); they are not part of the gate until fixed.
-        run: pnpm test -- src/platform
+      - name: Unit tests (every module)
+        # Every suite outside src/__tests__, also in a folder added later. The steps
+        # below run src/__tests__. Suites that need a server skip themselves here.
+        run: pnpm exec jest --testPathIgnorePatterns '/src/__tests__/'
       - name: Unit tests (prompt lookup by name)
         run: pnpm test -- src/__tests__/prompt-template-by-name.test.ts src/__tests__/prompt-open-options.test.ts
       - name: Build (CJS, ESM, ESNext)
         run: pnpm run build
       - name: Skills, Context, telemetry and API keys (including installed package without the optional peer)
-        run: pnpm exec jest --runInBand src/__tests__/r3_l10 src/__tests__/telemetry src/__tests__/apikeys
+        # Every subdirectory of src/__tests__.
+        run: pnpm exec jest --runInBand --testPathPattern 'src/__tests__/[^/]+/'
       - name: Node 24 for the key guard suites
         # Their test-only TLS helper (src/__tests__/support/proxy-sinks.cjs) needs
         # tls.getCACertificates / setDefaultCACertificates (Node 22.19+ or 24.5+).

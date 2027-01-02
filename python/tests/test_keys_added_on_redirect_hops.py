@@ -313,7 +313,7 @@ def test_key_added_on_a_hop_with_a_host_keyed_session_proxy_is_refused(hops, sen
 
 
 # ---------------------------------------------------------------------------------------------
-# a hop that may be sent (opt-in, or loopback): the key never goes through a proxy
+# a hop with the opt-in, or to loopback: the key never goes through a proxy
 # ---------------------------------------------------------------------------------------------
 
 
@@ -325,11 +325,8 @@ def test_opted_in_hop_never_carries_a_key_through_a_host_keyed_session_proxy(hop
     url, prefix = _plain_hop(hops)
     proxies = {f"{proxy_key}{PLAIN}": f"http://127.0.0.1:{hops.proxy.port}"}
     exc = sender(url, variant, prefix, allow_insecure_http=True, trust_env=trust_env, proxies=proxies)
-    hops.no_key_through_proxy()
-    if exc is None:
-        hops.delivered_direct()
-    else:
-        refused(exc, ValueError)
+    hops.nothing_reached_target_or_proxy()
+    refused(exc, ValueError)
 
 
 @pytest.mark.parametrize("variant", VARIANTS)
@@ -339,11 +336,8 @@ def test_opted_in_hop_never_carries_a_key_through_an_environment_proxy(monkeypat
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
     url, prefix = _plain_hop(hops)
     exc = sender(url, variant, prefix, allow_insecure_http=True)
-    hops.no_key_through_proxy()
-    if exc is None:
-        hops.delivered_direct()
-    else:
-        refused(exc, ValueError)
+    hops.nothing_reached_target_or_proxy()
+    refused(exc, ValueError)
 
 
 @pytest.mark.parametrize("variant", VARIANTS)
@@ -378,7 +372,7 @@ def test_hooks_a_session_subclass_adds_in_request_are_judged(hops):
 
 
 # ---------------------------------------------------------------------------------------------
-# controls: loopback to loopback, the opt-in, and digest authentication still work
+# controls: loopback to loopback and digest authentication still work; the opt-in does not allow a hop to another host
 # ---------------------------------------------------------------------------------------------
 
 
@@ -401,11 +395,11 @@ def test_key_added_on_a_hop_from_loopback_to_loopback_is_sent_directly(hops, sen
 
 @pytest.mark.parametrize("variant", VARIANTS)
 @pytest.mark.parametrize("sender", SENDERS)
-def test_key_added_on_an_opted_in_hop_is_sent_directly(hops, sender, variant):
+def test_key_added_on_an_opted_in_hop_to_another_host_is_refused(hops, sender, variant):
     url, prefix = _plain_hop(hops)
     exc = sender(url, variant, prefix, allow_insecure_http=True)
-    assert exc is None, repr(exc)
-    hops.delivered_direct()
+    hops.nothing_reached_target_or_proxy()
+    refused(exc, ValueError)
 
 
 @pytest.mark.parametrize("keyed", [pytest.param(True, id="keyed"), pytest.param(False, id="unkeyed")])

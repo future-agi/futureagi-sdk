@@ -32,16 +32,15 @@ MODEL_RESPONSE = {
     "owned_by": "openai",
 }
 
-ADMIN_TOKEN = "admin-token-test"
+GATEWAY_KEY = "sk-agentcc-test"
 BATCH_REQUESTS = [{"model": "stub-model", "messages": [{"role": "user", "content": "Hi"}]}]
 
 
 class _BatchGateway:
-    """The gateway's batch routes as the gateway registers them, not as the SDK calls them: an
-    admin-only ``/-/batches`` API whose create answers 202 with an ID the gateway picks, and whose
-    cancel answers with the ID and status only. The stub model never finishes, so a batch stays in
-    progress until it is cancelled. Any other path gets the router's 404. The synthetic admin is
-    the client's key as the SDK sends it. `first` is how the first create ends: "stored-502" and
+    """The batch routes the gateway serves to a gateway key: a ``/v1/batches`` API whose create
+    answers 202 with an ID the gateway picks, and whose cancel answers with the ID and status only.
+    The stub model never finishes, so a batch stays in progress until it is cancelled. Any other
+    path gets the router's 404. `first` is how the first create ends: "stored-502" and
     "stored-timeout" start the batch and lose the answer."""
 
     def __init__(self, first: str | None = None) -> None:
@@ -52,7 +51,7 @@ class _BatchGateway:
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
         self.paths.append(f"{request.method} {path}")
-        match = re.fullmatch(r"/-/batches(?:/([^/]+)(/cancel)?)?", path)
+        match = re.fullmatch(r"/v1/batches(?:/([^/]+)(/cancel)?)?", path)
         known = match and (
             (request.method == "POST" and match.group(1) is None)
             or (request.method == "GET" and match.group(1) and not match.group(2))
@@ -60,8 +59,8 @@ class _BatchGateway:
         )
         if not known:
             return httpx.Response(404, json={"error": {"message": "Unknown endpoint: " + path}})
-        if request.headers.get("authorization") != f"Bearer {ADMIN_TOKEN}":
-            return httpx.Response(401, json={"error": {"message": "admin token required"}})
+        if request.headers.get("authorization") != f"Bearer {GATEWAY_KEY}":
+            return httpx.Response(401, json={"error": {"message": "A valid API key is required"}})
         if match.group(1) is None:
             body = json.loads(request.content)
             batch_id = f"batch_{uuid.uuid4().hex}"
@@ -125,7 +124,7 @@ class TestBatches:
     def test_create_retrieve_and_cancel_one_batch(self) -> None:
         gateway = _BatchGateway()
         http = httpx.Client(transport=httpx.MockTransport(gateway))
-        client = AgentCC(api_key=ADMIN_TOKEN, base_url="http://gateway.test", max_retries=0, http_client=http)
+        client = AgentCC(api_key=GATEWAY_KEY, base_url="http://gateway.test", max_retries=0, http_client=http)
         created = client.batches.create(requests=BATCH_REQUESTS)
         assert created.agentcc.http_response.status_code == 202
         assert created.batch_id in gateway.batches and created.total == 1
@@ -136,18 +135,18 @@ class TestBatches:
         assert cancelled.batch_id == created.batch_id and cancelled.status == "cancelled"
         assert gateway.batches[created.batch_id]["status"] == "cancelled"
         assert gateway.paths == [
-            "POST /-/batches",
-            f"GET /-/batches/{created.batch_id}",
-            f"POST /-/batches/{created.batch_id}/cancel",
+            "POST /v1/batches",
+            f"GET /v1/batches/{created.batch_id}",
+            f"POST /v1/batches/{created.batch_id}/cancel",
         ]
 
     @respx.mock
     def test_create_and_retrieve_require_total(self) -> None:
         base = "https://gateway.test"
         body = {"batch_id": "batch-1", "status": "processing"}
-        respx.post(f"{base}/-/batches").respond(202, json=body)
-        respx.get(f"{base}/-/batches/batch-1").respond(200, json=body)
-        client = AgentCC(api_key=ADMIN_TOKEN, base_url=base)
+        respx.post(f"{base}/v1/batches").respond(202, json=body)
+        respx.get(f"{base}/v1/batches/batch-1").respond(200, json=body)
+        client = AgentCC(api_key=GATEWAY_KEY, base_url=base)
         with pytest.raises(ValidationError, match="total"):
             client.batches.create(requests=BATCH_REQUESTS)
         with pytest.raises(ValidationError, match="total"):
@@ -157,11 +156,11 @@ class TestBatches:
     def test_create_whose_answer_is_lost_starts_one_batch(self, first: str, error: type) -> None:
         gateway = _BatchGateway(first)
         http = httpx.Client(transport=httpx.MockTransport(gateway))
-        client = AgentCC(api_key=ADMIN_TOKEN, base_url="http://gateway.test", max_retries=2, http_client=http)
+        client = AgentCC(api_key=GATEWAY_KEY, base_url="http://gateway.test", max_retries=2, http_client=http)
         with pytest.raises(error):  # the gateway may have started it before the answer was lost
             client.batches.create(requests=BATCH_REQUESTS)
         assert len(gateway.batches) == 1
-        assert gateway.paths == ["POST /-/batches"]
+        assert gateway.paths == ["POST /v1/batches"]
 
 
 class TestAsyncBatches:
@@ -169,7 +168,7 @@ class TestAsyncBatches:
     async def test_async_create_retrieve_and_cancel_one_batch(self) -> None:
         gateway = _BatchGateway()
         http = httpx.AsyncClient(transport=httpx.MockTransport(gateway))
-        client = AsyncAgentCC(api_key=ADMIN_TOKEN, base_url="http://gateway.test", max_retries=0, http_client=http)
+        client = AsyncAgentCC(api_key=GATEWAY_KEY, base_url="http://gateway.test", max_retries=0, http_client=http)
         created = await client.batches.create(requests=BATCH_REQUESTS)
         assert created.agentcc.http_response.status_code == 202
         assert created.batch_id in gateway.batches and created.total == 1
@@ -180,9 +179,9 @@ class TestAsyncBatches:
         assert cancelled.batch_id == created.batch_id and cancelled.status == "cancelled"
         assert gateway.batches[created.batch_id]["status"] == "cancelled"
         assert gateway.paths == [
-            "POST /-/batches",
-            f"GET /-/batches/{created.batch_id}",
-            f"POST /-/batches/{created.batch_id}/cancel",
+            "POST /v1/batches",
+            f"GET /v1/batches/{created.batch_id}",
+            f"POST /v1/batches/{created.batch_id}/cancel",
         ]
 
     @pytest.mark.parametrize("first, error", [("stored-502", BadGatewayError), ("stored-timeout", APITimeoutError)])
@@ -190,11 +189,11 @@ class TestAsyncBatches:
     async def test_async_create_whose_answer_is_lost_starts_one_batch(self, first: str, error: type) -> None:
         gateway = _BatchGateway(first)
         http = httpx.AsyncClient(transport=httpx.MockTransport(gateway))
-        client = AsyncAgentCC(api_key=ADMIN_TOKEN, base_url="http://gateway.test", max_retries=2, http_client=http)
+        client = AsyncAgentCC(api_key=GATEWAY_KEY, base_url="http://gateway.test", max_retries=2, http_client=http)
         with pytest.raises(error):  # the gateway may have started it before the answer was lost
             await client.batches.create(requests=BATCH_REQUESTS)
         assert len(gateway.batches) == 1
-        assert gateway.paths == ["POST /-/batches"]
+        assert gateway.paths == ["POST /v1/batches"]
 
 
 class TestAsyncModels:

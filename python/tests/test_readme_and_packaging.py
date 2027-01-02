@@ -8,7 +8,10 @@ import re
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ROOT_README = REPO_ROOT / "README.md"
@@ -16,6 +19,46 @@ PY_README = REPO_ROOT / "python" / "README.md"
 TS_README = REPO_ROOT / "typescript" / "futureagi" / "README.md"
 PYPROJECT = REPO_ROOT / "python" / "pyproject.toml"
 TS_PACKAGE_JSON = REPO_ROOT / "typescript" / "futureagi" / "package.json"
+
+
+@pytest.mark.parametrize("path", [ROOT_README, PY_README], ids=["root", "python"])
+def test_the_knowledge_base_example_updates_only_a_finished_one(monkeypatch, path):
+    """The platform refuses an update while it reads the files of the knowledge base."""
+    import fi.kb
+
+    waited, calls = [], []
+
+    class FakeKnowledgeBase:
+        def __init__(self, kb_name=None, fi_api_key=None, fi_secret_key=None):
+            assert fi_api_key and fi_secret_key
+            self.kb = SimpleNamespace(id="kb-1", name="product_docs", files=["a"], status=self.now())
+
+        @staticmethod
+        def now():
+            return "Completed" if len(waited) >= 3 else "Processing"
+
+        def create_kb(self, name, file_paths):
+            calls.append("create")
+            return self
+
+        def update_kb(self, kb_name, file_paths):
+            assert self.now() == "Completed"
+            calls.append("update")
+            return self
+
+        def delete_files_from_kb(self, **_):
+            calls.append("delete files")
+
+        def delete_kb(self, kb_ids):
+            calls.append("delete")
+
+    monkeypatch.setattr(fi.kb, "KnowledgeBase", FakeKnowledgeBase)
+    monkeypatch.setattr("time.sleep", waited.append)
+    example = next(f for f in _extract_python_fences(path.read_text(encoding="utf-8")) if "create_kb(" in f)
+
+    exec(compile(example, f"{path.name}#knowledge-base", "exec"), {})
+
+    assert calls == ["create", "update", "delete files", "delete"]
 
 
 def _extract_python_fences(markdown: str) -> list[str]:
@@ -71,6 +114,23 @@ def test_root_and_python_readmes_share_canonical_examples_and_guidance():
     assert "python3 -m venv" in py_text
 
 
+def test_the_prompt_example_shows_the_result_that_compile_gives():
+    from fi.prompt import Prompt, PromptTemplate
+
+    for path in (ROOT_README, PY_README):
+        (snippet,) = [f for f in _extract_python_fences(path.read_text(encoding="utf-8")) if "print(compiled)" in f]
+        (messages,) = [
+            ast.literal_eval(node.value)
+            for node in ast.parse(snippet).body
+            if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "client.template.messages"
+        ]
+        shown = snippet.split("print(compiled)\n# ")[1].splitlines()[0]
+        # With an id the template is used as given, and nothing is fetched.
+        template = PromptTemplate(id="00000000-0000-4000-8000-000000000001", name="customer_support", messages=messages)
+        client = Prompt(template, fi_api_key="example-key", fi_secret_key="example-secret")
+        assert str(client.compile(customer_name="Bob", issue_type="refund")) == shown
+
+
 def test_root_readme_toc_anchors_exist():
     text = ROOT_README.read_text(encoding="utf-8").replace("\r\n", "\n")
     headings = re.findall(r"^#{1,6}\s+(.+)$", text, re.MULTILINE)
@@ -82,6 +142,11 @@ def test_root_readme_toc_anchors_exist():
     assert len(toc_links) >= 10
     missing = [slug for slug in toc_links if slug not in anchors]
     assert not missing, f"Dead TOC anchors in README.md: {missing}"
+
+
+def test_both_readmes_name_simulation_as_a_feature():
+    assert "- **🤖 Simulate** — " in ROOT_README.read_text(encoding="utf-8")
+    assert "- **🤖 Simulate your AI system** — " in PY_README.read_text(encoding="utf-8")
 
 
 def test_no_broken_links_secret_echoes_wrong_licenses_or_internal_notes():
@@ -110,6 +175,7 @@ def test_no_broken_links_secret_echoes_wrong_licenses_or_internal_notes():
         "Node.js >= 14",
         "Node 14+",
     ]
+    assert "Preview source build only" not in root_text + py_text
     for name, content in (
         ("README.md", root_text),
         ("python/README.md", py_text),
@@ -124,6 +190,7 @@ def test_no_broken_links_secret_echoes_wrong_licenses_or_internal_notes():
         "https://docs.futureagi.com/docs/sdk",
         "https://docs.futureagi.com/docs/dataset/guides/create-a-dataset",
         "https://docs.futureagi.com/docs/prompt/reference/sdk-api",
+        "[Changelog](https://github.com/future-agi/futureagi-sdk/releases)",
     ):
         assert expected_url in root_text
         assert expected_url in py_text
@@ -145,6 +212,7 @@ def test_license_and_metadata_across_python_and_typescript_packages():
     assert "license = \"Apache-2.0\"" in pyproj
     assert "[tool.poetry.urls]" in pyproj
     assert "Documentation =" in pyproj
+    assert 'Changelog = "https://github.com/future-agi/futureagi-sdk/releases"' in pyproj
 
     pkg = json.loads(TS_PACKAGE_JSON.read_text(encoding="utf-8"))
     assert pkg.get("license") == "Apache-2.0"
@@ -158,8 +226,9 @@ def test_license_and_metadata_across_python_and_typescript_packages():
         assert not (REPO_ROOT / "python" / "fi" / alk_sub).exists()
 
 
-def test_first_dataset_example_runs_twice_idempotently_against_local_server(monkeypatch):
-    state = {"created": False, "columns": [], "rows": [], "evals": []}
+@pytest.mark.parametrize("refusals", [0, 1], ids=["", "evaluation-refused-in-the-first-run"])
+def test_first_dataset_example_runs_twice_idempotently_against_local_server(monkeypatch, refusals):
+    state = {"created": False, "columns": [], "rows": [], "evals": [], "refusals": refusals}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):
@@ -191,7 +260,7 @@ def test_first_dataset_example_runs_twice_idempotently_against_local_server(monk
                         "dataType": c.get("dataType") or c.get("data_type", "text"),
                         "originType": c.get("originType", "OTHERS"), "isVisible": True,
                     }
-                    for i, c in enumerate(state["columns"], start=1)
+                    for i, c in enumerate([*state["columns"], *state["evals"]], start=1)
                 ]
                 self._send(200, {"status": True, "result": {"columnConfig": cols, "table": [], "totalPages": 1, "currentPage": 1}})
                 return
@@ -223,6 +292,10 @@ def test_first_dataset_example_runs_twice_idempotently_against_local_server(monk
                 self._send(200, {"status": True, "result": {"rows": state["rows"]}})
                 return
             if "add_user_eval" in self.path or "add-evaluation" in self.path or "add_evaluation" in self.path:
+                if state["refusals"]:
+                    state["refusals"] -= 1
+                    self._send(400, {"detail": "This deployment has no such model"})
+                    return
                 state["evals"].append(body)
                 self._send(200, {"status": True, "result": {"id": "ev_1", "status": "queued"}})
                 return
@@ -241,13 +314,18 @@ def test_first_dataset_example_runs_twice_idempotently_against_local_server(monk
         dataset_snippet = next(f for f in fences if "DatasetConfig(name=\"qa_dataset\"" in f)
 
         # Execute the exact README snippet twice in succession
-        exec(compile(dataset_snippet, "README.md#dataset-run-1", "exec"), {})
+        if refusals:
+            with pytest.raises(Exception, match="no such model"):
+                exec(compile(dataset_snippet, "README.md#dataset-run-1", "exec"), {})
+        else:
+            exec(compile(dataset_snippet, "README.md#dataset-run-1", "exec"), {})
         exec(compile(dataset_snippet, "README.md#dataset-run-2", "exec"), {})
 
+        # Each row and the evaluation are there once.
         assert state["created"] is True
         assert len(state["columns"]) == 3
-        assert len(state["rows"]) == 4
-        assert len(state["evals"]) == 1
+        assert len(state["rows"]) == 2
+        assert [evaluation["name"] for evaluation in state["evals"]] == ["factual_accuracy"]
     finally:
         server.shutdown()
         server.server_close()

@@ -2,47 +2,15 @@ import { Dataset, DatasetResponseHandler } from '../dataset';
 import { DatasetConfig, DatasetTable, HuggingfaceDatasetConfig, createColumn, createCell, createRow, DataTypeChoices, SourceChoices } from '../types';
 import { DatasetError, DatasetNotFoundError, DatasetValidationError } from '../../utils/errors';
 import { AxiosResponse } from 'axios';
+import FormData from 'form-data';
 import * as fs from 'fs';
 import { Readable } from 'stream';
 
 // Mock built-in modules
-jest.mock('axios');
 jest.mock('fs', () => ({
     ...jest.requireActual('fs'), // import and retain default behavior
     existsSync: jest.fn(),
     createReadStream: jest.fn(),
-}));
-
-// Mock the APIKeyAuth base class
-jest.mock('../../api/auth', () => ({
-    APIKeyAuth: class MockAPIKeyAuth {
-        protected _baseUrl = 'https://api.futureagi.com';
-        
-        constructor(config: any) {
-            // Mock constructor
-        }
-        
-        async request(config: any, responseHandler?: any): Promise<any> {
-            // Mock request method - will be overridden in tests
-            return {};
-        }
-    },
-    ResponseHandler: class MockResponseHandler {
-        static parse(response: any, handlerClass: any) {
-            return handlerClass._parseSuccess(response);
-        }
-        
-        static _parseSuccess(response: any) {
-            if (response.data) {
-                return response.data;
-            }
-            throw new Error("Mock _parseSuccess error: response.data is undefined");
-        }
-        
-        static _handleError(response: any) {
-            throw new Error('Mock error');
-        }
-    },
 }));
 
 describe('DatasetResponseHandler', () => {
@@ -302,16 +270,20 @@ describe('Dataset', () => {
             // Mock fs.existsSync to avoid file system check
             (fs.existsSync as jest.Mock).mockReturnValue(true);
             (fs.createReadStream as jest.Mock).mockReturnValue(new Readable());
+            const append = jest.spyOn(FormData.prototype, 'append');
 
             const result = await dataset.create('path/to/file.csv');
             expect(result).toBe(dataset);
             expect(mockRequest).toHaveBeenCalledWith(
                 expect.objectContaining({
                     method: 'POST',
-                    // Data is now a FormData object, which is harder to inspect directly
+                    data: expect.any(FormData),
                 }),
                 DatasetResponseHandler
             );
+            const fields = Object.fromEntries(append.mock.calls);
+            append.mockRestore();
+            expect(fields).toMatchObject({ file: expect.any(Readable), new_dataset_name: 'test-dataset' });
         });
 
         test('should create dataset from Hugging Face', async () => {
@@ -338,7 +310,7 @@ describe('Dataset', () => {
                 expect.objectContaining({
                     method: 'POST',
                     json: expect.objectContaining({
-                        new_dataset_name: 'test-dataset',
+                        name: 'test-dataset',
                         huggingface_dataset_name: 'squad',
                         huggingface_dataset_config: 'plain_text',
                         huggingface_dataset_split: 'train',
@@ -347,6 +319,7 @@ describe('Dataset', () => {
                 }),
                 DatasetResponseHandler
             );
+            expect(mockRequest.mock.calls[0][0].json).not.toHaveProperty('new_dataset_name');
         });
 
         test('should throw error when dataset config is not set', async () => {
@@ -628,7 +601,8 @@ describe('Dataset', () => {
                         name: 'my_prompt',
                         config: expect.objectContaining({
                             model: 'gpt-3.5-turbo',
-                            messages: options.messages,
+                            // The server takes the content of a message as a list of parts.
+                            messages: [{ role: 'user', content: [{ type: 'text', text: 'Hello' }] }],
                         }),
                     }),
                 }),
@@ -716,19 +690,18 @@ describe('Dataset', () => {
     });
 
     describe('static methods', () => {
+        const keys = { fiApiKey: 'test-key', fiSecretKey: 'test-secret' };
+
         test('should create dataset using static method', async () => {
             const config: DatasetConfig = {
                 name: 'test-dataset',
             };
 
-            const mockDatasetInstance = new Dataset();
+            const mockDatasetInstance = new Dataset(keys);
             const mockCreate = jest.fn().mockResolvedValue(mockDatasetInstance);
             jest.spyOn(Dataset.prototype, 'create').mockImplementation(mockCreate);
-            
-            const result = await Dataset.createDataset(config, undefined, {
-                fiApiKey: 'test-key',
-                fiSecretKey: 'test-secret',
-            });
+
+            const result = await Dataset.createDataset(config, undefined, keys);
 
             expect(result).toBeInstanceOf(Dataset);
             // This assertion is tricky because create is called on a new instance
@@ -746,7 +719,7 @@ describe('Dataset', () => {
             jest.spyOn(Dataset.prototype as any, '_fetchDatasetConfig').mockImplementation(mockFetchConfig);
             jest.spyOn(Dataset.prototype, 'download').mockImplementation(mockDownload);
 
-            const result = await Dataset.downloadDataset('test-dataset');
+            const result = await Dataset.downloadDataset('test-dataset', undefined, false, keys);
             expect(result).toBe('csv content');
             expect(mockDownload).toHaveBeenCalled();
         });
@@ -761,7 +734,7 @@ describe('Dataset', () => {
             jest.spyOn(Dataset.prototype as any, '_fetchDatasetConfig').mockImplementation(mockFetchConfig);
             jest.spyOn(Dataset.prototype, 'delete').mockImplementation(mockDelete);
 
-            await Dataset.deleteDataset('test-dataset');
+            await Dataset.deleteDataset('test-dataset', keys);
             expect(mockDelete).toHaveBeenCalled();
         });
     });

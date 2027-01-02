@@ -56,7 +56,7 @@ describe('DataTypeUtils', () => {
             const choices = DataTypeUtils.getSourceChoices();
             expect(choices).toBeInstanceOf(Array);
             expect(choices.length).toBeGreaterThan(0);
-            
+
             const evaluationChoice = choices.find(c => c.value === 'evaluation');
             expect(evaluationChoice).toBeDefined();
             expect(evaluationChoice?.displayName).toBe('Evaluation');
@@ -282,11 +282,102 @@ describe('DatasetTableUtils', () => {
             const json = DatasetTableUtils.toJson(mockTable);
             expect(json).toBeTruthy();
             expect(typeof json).toBe('string');
-            
+
             const parsed = JSON.parse(json);
             expect(parsed.id).toBe('table-123');
             expect(parsed.columns).toHaveLength(2);
             expect(parsed.rows).toHaveLength(2);
+        });
+
+        test('serializes structured cell values as JSON values', () => {
+            const table: DatasetTable = {
+                ...mockTable,
+                columns: [{ ...mockTable.columns[0], name: 'payload' }],
+                rows: [{
+                    ...mockTable.rows[0],
+                    cells: [createCell({ column_id: mockTable.columns[0].id, row_id: 'row-1', value: { x: [1] } })],
+                }],
+            };
+            expect(JSON.parse(DatasetTableUtils.toJson(table))).toEqual(table);
+            expect(DatasetTableUtils.toJsonl(table)).toBe('{"payload":{"x":[1]}}\n');
+        });
+
+        test('parses JSON and ARRAY string cells into real objects/arrays in toRecords and toJsonl', () => {
+            const table: DatasetTable = {
+                id: 'table-structured',
+                columns: [
+                    {
+                        id: 'col-json',
+                        name: 'meta',
+                        data_type: DataTypeChoices.JSON,
+                        source: SourceChoices.OTHERS,
+                        metadata: {},
+                        is_frozen: false,
+                        is_visible: true,
+                        eval_tags: [],
+                        order_index: 0,
+                    },
+                    {
+                        id: 'col-arr',
+                        name: 'tags',
+                        data_type: DataTypeChoices.ARRAY,
+                        source: SourceChoices.OTHERS,
+                        metadata: {},
+                        is_frozen: false,
+                        is_visible: true,
+                        eval_tags: [],
+                        order_index: 1,
+                    },
+                    {
+                        id: 'col-text',
+                        name: 'raw_text',
+                        data_type: DataTypeChoices.TEXT,
+                        source: SourceChoices.OTHERS,
+                        metadata: {},
+                        is_frozen: false,
+                        is_visible: true,
+                        eval_tags: [],
+                        order_index: 2,
+                    },
+                ],
+                rows: [
+                    {
+                        id: 'row-1',
+                        order: 0,
+                        cells: [
+                            createCell({
+                                column_id: 'col-json',
+                                row_id: 'row-1',
+                                value: '{"note":"it\'s working","count":2}',
+                            }),
+                            createCell({
+                                column_id: 'col-arr',
+                                row_id: 'row-1',
+                                value: '["it\'s","ok"]',
+                            }),
+                            createCell({
+                                column_id: 'col-text',
+                                row_id: 'row-1',
+                                value: '{"stay":"string"}',
+                            }),
+                        ],
+                    },
+                ],
+                metadata: {},
+            };
+
+            expect(DatasetTableUtils.toRecords(table)).toEqual([
+                {
+                    meta: { note: "it's working", count: 2 },
+                    tags: ["it's", "ok"],
+                    raw_text: '{"stay":"string"}',
+                },
+            ]);
+            expect(JSON.parse(DatasetTableUtils.toJsonl(table).trim())).toEqual({
+                meta: { note: "it's working", count: 2 },
+                tags: ["it's", "ok"],
+                raw_text: '{"stay":"string"}',
+            });
         });
     });
 
@@ -295,7 +386,7 @@ describe('DatasetTableUtils', () => {
             const csv = DatasetTableUtils.toCsv(mockTable);
             expect(csv).toBeTruthy();
             expect(typeof csv).toBe('string');
-            
+
             const lines = csv.split('\n');
             expect(lines[0]).toBe('name,age');
             expect(lines[1]).toBe('John,25');
@@ -309,7 +400,7 @@ describe('DatasetTableUtils', () => {
                 rows: [],
                 metadata: {},
             };
-            
+
             const csv = DatasetTableUtils.toCsv(emptyTable);
             expect(csv).toBe('');
         });
@@ -341,7 +432,7 @@ describe('DatasetTableUtils', () => {
                 ],
                 metadata: {},
             };
-            
+
             const csv = DatasetTableUtils.toCsv(tableWithCommas);
             expect(csv).toContain('"Hello, World!"');
         });
@@ -352,7 +443,7 @@ describe('DatasetTableUtils', () => {
             expect(DatasetTableUtils.convertValue(true, DataTypeChoices.BOOLEAN)).toBe(true);
             expect(DatasetTableUtils.convertValue('true', DataTypeChoices.BOOLEAN)).toBe(true);
             expect(DatasetTableUtils.convertValue('false', DataTypeChoices.BOOLEAN)).toBe(false);
-            expect(DatasetTableUtils.convertValue('anything', DataTypeChoices.BOOLEAN)).toBe(false);
+            expect(DatasetTableUtils.convertValue('anything', DataTypeChoices.BOOLEAN)).toBeNull();
         });
 
         test('should convert integer values', () => {
@@ -370,7 +461,7 @@ describe('DatasetTableUtils', () => {
             const jsonString = '{"key": "value"}';
             const result = DatasetTableUtils.convertValue(jsonString, DataTypeChoices.JSON);
             expect(result).toEqual({ key: 'value' });
-            
+
             const jsonObject = { key: 'value' };
             const result2 = DatasetTableUtils.convertValue(jsonObject, DataTypeChoices.JSON);
             expect(result2).toEqual(jsonObject);
@@ -380,10 +471,14 @@ describe('DatasetTableUtils', () => {
             const array = [1, 2, 3];
             const result = DatasetTableUtils.convertValue(array, DataTypeChoices.ARRAY);
             expect(result).toEqual(array);
-            
+
             const singleValue = 'test';
             const result2 = DatasetTableUtils.convertValue(singleValue, DataTypeChoices.ARRAY);
             expect(result2).toEqual(['test']);
+
+            const jsonArrayString = '["it\'s", "ok"]';
+            const result3 = DatasetTableUtils.convertValue(jsonArrayString, DataTypeChoices.ARRAY);
+            expect(result3).toEqual(["it's", "ok"]);
         });
 
         test('should convert datetime values', () => {
@@ -408,4 +503,4 @@ describe('DatasetTableUtils', () => {
             expect(result).toBe('invalid json');
         });
     });
-}); 
+});

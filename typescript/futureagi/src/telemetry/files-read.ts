@@ -1,6 +1,6 @@
 /** Per-file read evidence: version ordinals of managed files only, never paths. */
-import { createHash } from "node:crypto";
 import type { FileMetadata, SnapshotManifest } from "../context/types";
+import { sha256Hex } from "./sha256";
 
 export const FILES_READ_MAX = 32;
 export const FILES_READ_PREFIX = "fi.skill.files_read.";
@@ -37,7 +37,7 @@ export function manifestDigest(files: readonly FileMetadata[]): string {
     /[\u007f-\uffff]/g,
     (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
   );
-  return `sha256:${createHash("sha256").update(ascii, "utf8").digest("hex")}`;
+  return `sha256:${sha256Hex(surrogatePassBytes(ascii))}`;
 }
 
 // files_read is built only for a manifest that hashes to its identity digest.
@@ -73,20 +73,21 @@ function validVersion(version: readonly unknown[]): version is readonly string[]
 }
 /** UTF-8 bytes of a path as Python path.encode("utf-8", "surrogatepass") gives them:
  * a lone surrogate is its 3-byte form, not U+FFFD, so distinct lone surrogates stay distinct. */
-function surrogatePassBytes(path: string): Buffer {
-  const chunks: Buffer[] = [];
+function surrogatePassBytes(path: string): Uint8Array {
+  const bytes: number[] = [];
   for (const char of path) {
     const code = char.codePointAt(0)!;
-    chunks.push(code >= 0xd800 && code <= 0xdfff
-      ? Buffer.from([0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f)])
-      : Buffer.from(char, "utf8"));
+    if (code < 0x80) bytes.push(code);
+    else if (code < 0x800) bytes.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f));
+    else if (code < 0x10000) bytes.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
+    else bytes.push(0xf0 | (code >> 18), 0x80 | ((code >> 12) & 0x3f), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
   }
-  return Buffer.concat(chunks);
+  return Uint8Array.from(bytes);
 }
 /** The stable digest kept in memory for an unmanaged path; the path is not kept.
  * Same value as Python's sha256 of path.encode("utf-8", "surrogatepass"). */
 export function unmanagedKey(path: string): string {
-  return createHash("sha256").update(surrogatePassBytes(path)).digest("hex");
+  return sha256Hex(surrogatePassBytes(path));
 }
 /** One read batch -> Built, or undefined when nothing is new or the input is malformed.
  * unmanagedSeen holds the unmanagedKey digests already counted. */

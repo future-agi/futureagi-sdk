@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
-import math
+import logging
 import os
 import random
 import time
@@ -19,6 +19,10 @@ import httpx
 from pydantic import TypeAdapter, ValidationError
 
 from fi.utils import _http_guard as _guard
+from fi.utils._header_values import trimmed, unusable_header_text
+from fi.utils._retry_after import retry_after_seconds
+from fi.utils._timeouts import for_call
+from fi.utils.errors import EmptyBaseURLError
 
 from ._errors import (
     APIConnectionError,
@@ -30,12 +34,30 @@ from ._errors import (
 from ._pagination import AsyncPager, SyncPager, _get
 from ._wire import WireResponse
 
-# 429 means the server did not process the request, so any method may retry it. A
-# timeout, a 5xx or a dropped connection may have happened after a write was applied,
-# so those are retried only for methods that are safe to repeat.
-RETRY_ANY_METHOD = {429}
+logger = logging.getLogger(__name__)
+
+# A timeout, a 5xx or a dropped connection may have happened after a write was applied,
+# so those are retried only for methods that are safe to repeat. A 429 is no proof that
+# nothing happened either: the server may answer it after work (and billing) started, and
+# most endpoints ignore Idempotency-Key. So a 429 is retried for the same methods, plus a
+# POST or PATCH whose Idempotency-Key the generated code set for an operation the server
+# dedupes (see _mark_replay_safe); a caller's own key does not count. READS_WITH_POST
+# count as reads here.
+RETRY_RATE_LIMITED = {429}
 RETRY_IDEMPOTENT = {408, 500, 502, 503, 504}
 IDEMPOTENT_METHODS = {"GET", "HEAD", "OPTIONS", "PUT", "DELETE"}
+BODY_METHODS = frozenset({"POST", "PATCH"})
+# Operations that the server answers without a write. `sql.run` starts a job that runs read-only,
+# and the server gives its 429 before it creates the job.
+READS_WITH_POST = frozenset({
+    "dashboards.query",
+    "dashboards.widgets.query",
+    "evals.templates.list",
+    "file_knowledge_bases.files.list",
+    "simulation.environments.actors.validate",
+    "simulation.environments.readiness.get_for_scenarios",
+    "sql.run",
+})
 REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 MAX_REDIRECTS = 5
 
@@ -65,12 +87,16 @@ class NotGiven:
 NOT_GIVEN = NotGiven()
 
 
-def _can_retry(op: "Operation", status: int | None, attempt: int, max_retries: int) -> bool:
+def _can_retry(op: "Operation", status: int | None, attempt: int, max_retries: int, replay_safe: bool = False) -> bool:
+    """`replay_safe` (a generated, server-deduped Idempotency-Key is on the request, the POST only reads, or the
+    request is now a GET after a redirect) widens the 429 case only."""
     if attempt >= max_retries:
         return False
     if status is None:  # transport error: the request may have reached the server
         return op.method in IDEMPOTENT_METHODS
-    return status in RETRY_ANY_METHOD or (status in RETRY_IDEMPOTENT and op.method in IDEMPOTENT_METHODS)
+    if status in RETRY_RATE_LIMITED:
+        return op.method in IDEMPOTENT_METHODS or replay_safe
+    return status in RETRY_IDEMPOTENT and op.method in IDEMPOTENT_METHODS
 
 
 def _reports_completed_batch(response: httpx.Response) -> bool:
@@ -106,6 +132,9 @@ class Operation:
     # is removed whenever present even when `unwrap` names no key. `client.request(unwrap=None)`
     # turns that off: the caller gets the body exactly as sent.
     auto_unwrap: bool = True
+    # True: NaN, Infinity and -Infinity (which Python's json reads but JSON does not allow)
+    # make the body a non-JSON response, as JavaScript's JSON.parse does.
+    strict_json: bool = False
 
 
 def _header_token(value: str, name: str) -> str:
@@ -153,6 +182,9 @@ class RequestOptions:
     A resolution ID is a credential-bound lease, not bearer authority. Keep it
     on every immutable page/chunk/download/access check for the same snapshot.
     Never renew a lease by silently re-resolving a moving label.
+
+    `follow_redirects=False` makes a redirect answer (even one to the client's own
+    origin) an `APIError` with its 3xx status instead of a second request.
     """
 
     headers: Optional[Mapping[str, str]] = field(default=None, repr=False)
@@ -160,11 +192,34 @@ class RequestOptions:
     max_retries: Optional[int] = None
     resolution_id: Optional[str] = field(default=None, repr=False)
     idempotency_key: Optional[str] = None
+    follow_redirects: bool = True
+    # The Idempotency-Key that generated code put on these options for an operation the server
+    # dedupes; only then may a POST/PATCH answered 429 be sent again. Set by _mark_replay_safe alone:
+    # not a constructor argument (init=False), and dataclasses.replace() leaves it unset on the copy,
+    # so options rebuilt by anyone else lose it (and with it the 429 retry), never the other way round.
+    _replay_key: Optional[str] = field(default=None, init=False, repr=False, compare=False)
+
+
+def _mark_replay_safe(options: RequestOptions, key: str) -> RequestOptions:
+    """Mark generated options as safe to send again after a 429, for exactly `key`: the transport
+    retries only while the Idempotency-Key it sends is this one."""
+    object.__setattr__(options, "_replay_key", key)
+    return options
+
+
+def _replay_safe(options: RequestOptions | None, headers: Mapping[str, str]) -> bool:
+    """Whether the request about to be sent carries the Idempotency-Key generated code marked."""
+    key = options._replay_key if options is not None else None
+    return key is not None and any(name.lower() == "idempotency-key" and value == key for name, value in headers.items())
 
 
 def operation_options(options: RequestOptions | None, headers: Mapping[str, Any], *, required: tuple[str, ...] = ()) -> RequestOptions:
-    """Merge generated, allowlisted operation headers without overwriting a caller's key."""
+    """Merge generated, allowlisted operation headers without overwriting a caller's key.
+
+    Generated code passes `headers` only for catalog operations that declare them; an Idempotency-Key
+    given here (not one already in `options`) makes a 429 on the call safe to retry with that key."""
     merged = dict(options.headers or {}) if options else {}
+    generated_key: str | None = None
     for name, value in headers.items():
         if name.lower() not in _OPERATION_HEADERS:
             raise ValueError("operation headers may only carry idempotency or resolution IDs")
@@ -178,7 +233,10 @@ def operation_options(options: RequestOptions | None, headers: Mapping[str, Any]
         if any(v != value for v in existing) or (typed is not None and typed != value):
             raise ValueError(f"conflicting {name} values")
         merged = _merge_headers(merged, {name: value})
-    return replace(options or RequestOptions(), headers=merged)
+        if name.lower() == "idempotency-key":
+            generated_key = value
+    result = replace(options or RequestOptions(), headers=merged)
+    return _mark_replay_safe(result, generated_key) if generated_key is not None else result
 
 
 def with_idempotency_key(options: RequestOptions | None, key: str | None) -> RequestOptions:
@@ -189,7 +247,7 @@ def with_idempotency_key(options: RequestOptions | None, key: str | None) -> Req
     given = next((value for name, value in headers.items() if name.lower() == "idempotency-key"), None)
     headers = {name: value for name, value in headers.items() if name.lower() != "idempotency-key"}
     headers["Idempotency-Key"] = key or given or (options.idempotency_key if options else None) or str(uuid.uuid4())
-    return replace(options or RequestOptions(), headers=headers)
+    return _mark_replay_safe(replace(options or RequestOptions(), headers=headers), headers["Idempotency-Key"])
 
 
 # What a caller may pass for a file parameter: a path, raw bytes, an open binary
@@ -274,6 +332,21 @@ def _follow_redirect(base_url: str, response: httpx.Response, method: str) -> tu
     return target, method
 
 
+def _log_redirected_write(transport: SyncTransport | AsyncTransport, status: int, method: str, target: str) -> None:
+    """One line for each client: its writes work, but each of them takes a second request."""
+    if method not in BODY_METHODS or transport._logged_redirected_write:
+        return
+    transport._logged_redirected_write = True
+    address = httpx.URL(target).copy_with(username="", password="", query=None, fragment=None)
+    logger.warning("%s redirect: %s was sent again to %s. Check that FI_BASE_URL is the final address of your server.", status, method, address)
+
+
+def _follows(options: RequestOptions | None) -> bool:
+    """Whether a redirect is followed for this call; `follow_redirects=False` turns the 3xx
+    into an `APIError` instead."""
+    return options is None or options.follow_redirects
+
+
 @dataclass
 class Config:
     api_key: str | None = field(repr=False)
@@ -288,6 +361,7 @@ class Config:
     allow_insecure_http: Optional[bool] = None
 
     def __post_init__(self) -> None:
+        self.api_key, self.secret_key = trimmed(self.api_key), trimmed(self.secret_key)
         if self.auth is not None:
             if not isinstance(self.auth, (ApiKeyAuth, ContextAuth)):
                 raise TypeError("auth must be ApiKeyAuth or ContextAuth")
@@ -409,6 +483,11 @@ def _payload(op: Operation, body: Any, files: Dict[str, Any] | None) -> Dict[str
     return {"json": _clean(body, keep_none=True)}
 
 
+def _not_json(token: str) -> Any:
+    """`parse_constant` for `Operation.strict_json`: NaN and the infinities are not JSON."""
+    raise ValueError(f"{token} is not a JSON value")
+
+
 def _decode(op: Operation, response: httpx.Response) -> Any:
     if op.decode == "bytes" and response.status_code != 204:
         return response.content
@@ -418,7 +497,7 @@ def _decode(op: Operation, response: httpx.Response) -> Any:
     if op.decode == "text" or (op.decode == "auto" and "json" not in content_type):
         return response.text  # e.g. a CSV export: the body is the result
     try:
-        data = response.json()
+        data = response.json(parse_constant=_not_json) if op.strict_json else response.json()
     except ValueError:
         content_type = response.headers.get("content-type", "unknown")
         raise APIError(
@@ -438,6 +517,20 @@ def _adapter(model: Any) -> TypeAdapter:
     return TypeAdapter(model)
 
 
+def _parse_older_text(op: Operation, model: Any, data: Any, strict: bool) -> Any:
+    """The answer to a write of a server that sends a text where the contract has an object since 0.9.0, read as
+    0.9.0 read it; `None` for every other answer. The write is done, so it must not end in an error."""
+    if op.id == "experiments.create" and isinstance(data, str):
+        return data
+    if op.id == "annotation_queues.items.add" and isinstance(data, dict):
+        refused = data.get("errors")
+        if refused and isinstance(refused, list) and all(isinstance(text, str) for text in refused):
+            result = _adapter(model).validate_python({**data, "errors": []}, context={"strict": strict})
+            result.errors = refused
+            return result
+    return None
+
+
 def _parse(op: Operation, model: Any, data: Any, strict: bool) -> Any:
     """Validate into the generated model (or `List[model]`); untyped responses pass through.
 
@@ -450,6 +543,10 @@ def _parse(op: Operation, model: Any, data: Any, strict: bool) -> Any:
     if data is None and not (strict and isinstance(model, type) and issubclass(model, WireResponse)):
         return data
     try:
+        older = _parse_older_text(op, model, data, strict)
+        if older is not None:
+            warnings.warn(f"{op.id}: the server did not send an object, but the text of an older release", ResponseShapeWarning, stacklevel=4)
+            return older
         # strict: the generated models also check the contract's required fields (see models._Model)
         return _adapter(model).validate_python(data, context={"strict": strict})
     except ValidationError as exc:
@@ -485,23 +582,28 @@ def _check_send(config: Config, url: str, headers: Mapping[str, str], client: An
         _guard.refuse_proxied_client(client, url, ValueError)
 
 
+def _never_sendable(config: Config, exc: httpx.TransportError, request: httpx.Request) -> str | None:
+    """What the caller has to correct when httpx refused to send `request`; another attempt cannot help."""
+    if isinstance(exc, httpx.UnsupportedProtocol) and not config.base_url:
+        return str(EmptyBaseURLError())
+    return unusable_header_text(exc, request.headers)
+
+
+# A wait of up to a minute is kept as the server asks for it. For a longer one the call is tried again after 30 seconds:
+# a job that went through a short maintenance with futureagi 0.9.0 must not end at the first answer.
+_LONGEST_WAIT_SECONDS = 60.0
 _MAX_RETRY_AFTER_SECONDS = 30.0
 
 
 def _parse_retry_after(response: httpx.Response | None) -> float | None:
-    retry_after = response.headers.get("retry-after") if response is not None else None
-    if not retry_after:
+    """The wait the server asks for. A date more than 30 seconds ahead is left out: the normal backoff applies."""
+    if response is None:
         return None
-    try:
-        parsed = float(retry_after)
-    except ValueError:
-        return None
-    if math.isfinite(parsed) and parsed >= 0:
-        return parsed
-    return None
+    return retry_after_seconds(response.headers.get("retry-after"), latest=_MAX_RETRY_AFTER_SECONDS)
 
 
 def _retry_after_exceeds_budget(response: httpx.Response | None) -> bool:
+    """Whether the server asks for more than 30 seconds. The sandbox client for platform tokens stops then."""
     parsed = _parse_retry_after(response)
     return parsed is not None and parsed > _MAX_RETRY_AFTER_SECONDS
 
@@ -509,11 +611,13 @@ def _retry_after_exceeds_budget(response: httpx.Response | None) -> bool:
 def _backoff(attempt: int, response: httpx.Response | None) -> float:
     parsed = _parse_retry_after(response)
     if parsed is not None:
-        return min(parsed, _MAX_RETRY_AFTER_SECONDS)
+        return parsed if parsed <= _LONGEST_WAIT_SECONDS else _MAX_RETRY_AFTER_SECONDS
     return min(0.5 * 2**attempt, 8.0) * (0.75 + random.random() / 2)
 
 
 class SyncTransport:
+    _logged_redirected_write = False
+
     def __init__(self, config: Config, http_client: httpx.Client | None = None) -> None:
         self.config = config
         # A caller's client is used as given (absolute URLs, per-request timeout) and never
@@ -521,23 +625,40 @@ class SyncTransport:
         self._owns_http = http_client is None
         # Redirects are followed here, not by httpx: only to the client's own origin (see _follow_redirect).
         # Every request also says so itself, because a caller's client may have follow_redirects=True.
-        self._http = http_client or httpx.Client(follow_redirects=False, mounts=_guard.direct_mounts())
+        self._http = http_client or self._new_http()
+        self._pid = os.getpid()
         config.validate_http_client(self._http)
 
-    def request(self, op: Operation, *, path=None, query=None, body=None, files=None, options: RequestOptions | None = None) -> Any:
-        """One HTTP call for `op`: auth, retries, envelope unwrap, typed errors. Returns decoded JSON."""
+    @staticmethod
+    def _new_http() -> httpx.Client:
+        return httpx.Client(follow_redirects=False, mounts=_guard.direct_mounts())
+
+    def request(self, op: Operation, *, path=None, query=None, body=None, files=None, options: RequestOptions | None = None, before_send=None) -> Any:
+        """One HTTP call for `op`: auth, retries, envelope unwrap, typed errors. Returns decoded JSON.
+
+        `before_send`, when given, is called with every built request (each attempt and
+        redirect) immediately before it is sent; an exception it raises stops the call.
+        """
+        if self._owns_http and self._pid != os.getpid() and not self._http.is_closed:
+            # In a forked child: the open connections are the parent's, and both would read from them.
+            self._http, self._pid = self._new_http(), os.getpid()
         url, method = self.config.base_url + _url(op, path), op.method
         payload = _payload(op, body, files)
         headers, timeout, retries = self.config.headers(options), self.config.timeout_for(options), self.config.retries_for(options)
+        replay_safe = op.id in READS_WITH_POST or _replay_safe(options, headers)  # judged on the headers every attempt sends
         attempt = redirects = 0
         while True:
             self.config.validate_http_client(self._http)
             _check_send(self.config, url, headers, self._http, self._owns_http)
-            request = self._http.build_request(method, url, params=_clean(query), headers=headers, timeout=timeout, **payload)
+            request = self._http.build_request(method, url, params=_clean(query), headers=headers, timeout=for_call(timeout, self.config.timeout), **payload)
             _check_send(self.config, str(request.url), request.headers, self._http, self._owns_http)
+            if before_send is not None:
+                before_send(request)
             try:
                 response = self._http.send(request, follow_redirects=False, **({"auth": None} if self.config.auth is not None else {}))
             except httpx.TransportError as exc:
+                if refused := _never_sendable(self.config, exc, request):
+                    raise APIConnectionError(refused) from None
                 if isinstance(exc, httpx.RemoteProtocolError) and "location header" in str(exc).lower():
                     if _is_context_or_lease(self.config, headers):
                         raise APIConnectionError("Context credentials and resolution leases cannot follow redirects") from exc
@@ -551,33 +672,34 @@ class SyncTransport:
                 raise APIConnectionError(str(exc)) from exc
             if 300 <= response.status_code < 400 and response.status_code != 304 and _is_context_or_lease(self.config, headers):
                 raise APIConnectionError("Context credentials and resolution leases cannot follow redirects")
-            if response.status_code in REDIRECT_STATUSES and response.headers.get("location"):
+            if response.status_code in REDIRECT_STATUSES and response.headers.get("location") and _follows(options):
                 redirects += 1
                 if redirects > MAX_REDIRECTS:
                     raise APIConnectionError(f"{op.id}: more than {MAX_REDIRECTS} redirects")
                 url, method = _follow_redirect(self.config.base_url, response, method)
+                _log_redirected_write(self, response.status_code, method, url)
                 query = None  # the target URL carries whatever query it needs
                 if method != op.method:
                     payload = {}  # re-issued as a GET: no body
                 continue
+            # A write re-issued as a GET after a redirect (the only method change _follow_redirect makes) repeats only that GET.
             if (
-                _can_retry(op, response.status_code, attempt, retries)
+                _can_retry(op, response.status_code, attempt, retries, replay_safe or method in IDEMPOTENT_METHODS)
                 and not _reports_completed_batch(response)
-                and not _retry_after_exceeds_budget(response)
             ):
                 time.sleep(_backoff(attempt, response))
                 attempt += 1
                 continue
             if response.status_code >= 300:  # a redirect without a target is not a result
-                raise error_from_response(response)
+                raise error_from_response(response, strict_json=op.strict_json, route=f"{op.method} {op.path}")
             return _decode(op, response)
 
     def raw(self, method: str, path: str, *, query=None, body=None, files=None, unwrap: str | None = "result", multipart: bool = False, decode: str = "json", options: RequestOptions | None = None) -> Any:
         """Call an endpoint the catalog does not describe; the usual auth, retries and errors apply."""
         return self.request(raw_operation(method, path, unwrap=unwrap, multipart=multipart, decode=decode), query=query, body=body, files=files, options=options)
 
-    def call(self, op: Operation, *, path=None, query=None, body=None, files=None, model=None, options: RequestOptions | None = None) -> Any:
-        data = self.request(op, path=path, query=query, body=body, files=files, options=options)
+    def call(self, op: Operation, *, path=None, query=None, body=None, files=None, model=None, options: RequestOptions | None = None, before_send=None) -> Any:
+        data = self.request(op, path=path, query=query, body=body, files=files, options=options, before_send=before_send)
         return _parse(op, model, data, self.config.strict_responses)
 
     def paginate(self, op: Operation, *, path=None, query=None, model=None, options: RequestOptions | None = None) -> SyncPager:
@@ -595,25 +717,32 @@ class SyncTransport:
 
 
 class AsyncTransport:
+    _logged_redirected_write = False
+
     def __init__(self, config: Config, http_client: httpx.AsyncClient | None = None) -> None:
         self.config = config
         self._owns_http = http_client is None
         self._http = http_client or httpx.AsyncClient(follow_redirects=False, mounts=_guard.direct_async_mounts())
         config.validate_http_client(self._http)
 
-    async def request(self, op: Operation, *, path=None, query=None, body=None, files=None, options: RequestOptions | None = None) -> Any:
+    async def request(self, op: Operation, *, path=None, query=None, body=None, files=None, options: RequestOptions | None = None, before_send=None) -> Any:
         url, method = self.config.base_url + _url(op, path), op.method
         payload = _payload(op, body, files)
         headers, timeout, retries = self.config.headers(options), self.config.timeout_for(options), self.config.retries_for(options)
+        replay_safe = op.id in READS_WITH_POST or _replay_safe(options, headers)  # judged on the headers every attempt sends
         attempt = redirects = 0
         while True:
             self.config.validate_http_client(self._http)
             _check_send(self.config, url, headers, self._http, self._owns_http)
-            request = self._http.build_request(method, url, params=_clean(query), headers=headers, timeout=timeout, **payload)
+            request = self._http.build_request(method, url, params=_clean(query), headers=headers, timeout=for_call(timeout, self.config.timeout), **payload)
             _check_send(self.config, str(request.url), request.headers, self._http, self._owns_http)
+            if before_send is not None:
+                before_send(request)
             try:
                 response = await self._http.send(request, follow_redirects=False, **({"auth": None} if self.config.auth is not None else {}))
             except httpx.TransportError as exc:
+                if refused := _never_sendable(self.config, exc, request):
+                    raise APIConnectionError(refused) from None
                 if isinstance(exc, httpx.RemoteProtocolError) and "location header" in str(exc).lower():
                     if _is_context_or_lease(self.config, headers):
                         raise APIConnectionError("Context credentials and resolution leases cannot follow redirects") from exc
@@ -627,32 +756,33 @@ class AsyncTransport:
                 raise APIConnectionError(str(exc)) from exc
             if 300 <= response.status_code < 400 and response.status_code != 304 and _is_context_or_lease(self.config, headers):
                 raise APIConnectionError("Context credentials and resolution leases cannot follow redirects")
-            if response.status_code in REDIRECT_STATUSES and response.headers.get("location"):
+            if response.status_code in REDIRECT_STATUSES and response.headers.get("location") and _follows(options):
                 redirects += 1
                 if redirects > MAX_REDIRECTS:
                     raise APIConnectionError(f"{op.id}: more than {MAX_REDIRECTS} redirects")
                 url, method = _follow_redirect(self.config.base_url, response, method)
+                _log_redirected_write(self, response.status_code, method, url)
                 query = None  # the target URL carries whatever query it needs
                 if method != op.method:
                     payload = {}
                 continue
+            # A write re-issued as a GET after a redirect (the only method change _follow_redirect makes) repeats only that GET.
             if (
-                _can_retry(op, response.status_code, attempt, retries)
+                _can_retry(op, response.status_code, attempt, retries, replay_safe or method in IDEMPOTENT_METHODS)
                 and not _reports_completed_batch(response)
-                and not _retry_after_exceeds_budget(response)
             ):
                 await asyncio.sleep(_backoff(attempt, response))
                 attempt += 1
                 continue
             if response.status_code >= 300:
-                raise error_from_response(response)
+                raise error_from_response(response, strict_json=op.strict_json, route=f"{op.method} {op.path}")
             return _decode(op, response)
 
     async def raw(self, method: str, path: str, *, query=None, body=None, files=None, unwrap: str | None = "result", multipart: bool = False, decode: str = "json", options: RequestOptions | None = None) -> Any:
         return await self.request(raw_operation(method, path, unwrap=unwrap, multipart=multipart, decode=decode), query=query, body=body, files=files, options=options)
 
-    async def acall(self, op: Operation, *, path=None, query=None, body=None, files=None, model=None, options: RequestOptions | None = None) -> Any:
-        data = await self.request(op, path=path, query=query, body=body, files=files, options=options)
+    async def acall(self, op: Operation, *, path=None, query=None, body=None, files=None, model=None, options: RequestOptions | None = None, before_send=None) -> Any:
+        data = await self.request(op, path=path, query=query, body=body, files=files, options=options, before_send=before_send)
         return _parse(op, model, data, self.config.strict_responses)
 
     def apaginate(self, op: Operation, *, path=None, query=None, model=None, options: RequestOptions | None = None) -> AsyncPager:

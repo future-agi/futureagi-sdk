@@ -2,7 +2,7 @@
 
 `sdkgen` generates the platform client for both SDKs (`fi.Client` in Python, `new Client()` in TypeScript) from the backend's API contract plus a small catalog. The catalog records, for each operation, the MCP tool it corresponds to in the monorepo (`futureagi/mcp_server/catalog/tools.yaml`), so an operation has the same name in the SDKs and in MCP; the MCP server itself is generated and served from the monorepo, not here.
 
-It covers all 243 of the product's MCP tools (same names), the
+It names all 278 of the product's MCP tools (16 of them have no SDK method yet), and covers the
 SDK-only dataset/prompt/KB/queue/annotation surface, and F12 isolated context/leaf
 consumption. The catalog parity gate checks exact MCP tool-name agreement; snapshot,
 installer and runtime adapters reuse these generated operations and the shared transport.
@@ -56,7 +56,7 @@ await client.fileKnowledgeBases.create({ name: "docs", file: ["./notes.txt", { n
 - **Async:** Python's `AsyncClient` has the same methods (`await`, `async for`); the TypeScript client is async throughout.
 - **Envelope removed:** the backend's `{status, result}` wrapper is unwrapped before you get the result.
 - **Typed errors:** `BadRequestError`, `NotFoundError`, `AuthenticationError`, ..., carrying the backend's `type`, `code` and `detail`.
-- **Retries:** 429 is retried for every call. Timeouts, 5xx and dropped connections are retried only for calls that are safe to repeat (GET, PUT, DELETE), so a POST the server already applied is never sent twice.
+- **Retries:** 429, timeouts, 5xx and dropped connections are retried only for calls that are safe to repeat (GET, HEAD, OPTIONS, PUT, DELETE), so a POST the server already applied is never sent twice. A POST or PATCH answered 429 is retried only when generated code set its Idempotency-Key for an operation the server dedupes (`surfaces.sdk.idempotency_key`, or a declared `Idempotency-Key` header parameter); a caller's own key does not count. In Python, a POST that only reads (`READS_WITH_POST` in `fi/platform/_transport.py`) is also retried after a 429.
 - **Your own HTTP client:** `Client(http_client=...)` (httpx) in Python, `new Client({ fetch })` in TypeScript; used as given.
 - **Redirects stay home:** a redirect is followed only within the client's own origin (up to 5 hops; 303 and a redirected POST become GET). One that leaves the origin raises `APIConnectionError`, because the API keys travel in custom headers that neither httpx nor browsers strip on a cross-origin redirect.
 - **Omitted vs. null:** every optional argument defaults to `NOT_GIVEN` (`fi.platform.NOT_GIVEN`) and is left out of the request; an explicit `None` is sent as JSON `null`, which is how a nullable field is cleared (`client.prompts.update(id, prompt_folder=None)`). TypeScript: `undefined` is left out, `null` is sent. Query strings and form fields have no null, so there `None` is dropped too.
@@ -256,8 +256,9 @@ python -I -m fi.skills recover --project /path/to/project --quiescent
 
 Restore requires current scoped ownership and verifies the retained version ID/digest;
 updates preserve pins and refuse same-name identity replacement. Each invocation plans
-one skill without erasing other installed entries. Tag-wide/batch install and reviewed
-push remain unavailable. Context helpers live in `fi.context.materialize`; standalone
+one skill without erasing other installed entries. Tag-wide/batch install remains
+unavailable. `SkillsClient` writes versions and unprotected labels; protected labels move
+only through a reviewed release request. Context helpers live in `fi.context.materialize`; standalone
 helpers live in `fi.skills.installer`; both share `fi.context.journal`.
 
 ### Optional backend and qualification gates
@@ -374,8 +375,7 @@ The `docs` target writes `docs/sdk-reference/`: the platform SDK reference for d
 
 The operation descriptions in `catalog/operations.yaml` are the source for both
 SDKs' method documentation and the generated reference. Regenerate them with
-`python sdkgen/generate.py`. Their contract comes from the product `dev` sync that
-includes product TH-11282.
+`python sdkgen/generate.py`. Their contract comes from the product `dev` sync.
 
 `upload_bundle(file=...)` takes an **authoring archive**, including `contract.json`,
 `scenarios/`, `handlers/`, optional `schema.sql`, and `environment-bundle/`.
@@ -436,10 +436,10 @@ Live testing showed the contract is often wrong about responses. The SDK handles
 - **The generator** loosens patterns drf-yasg always gets wrong. Every `SerializerMethodField` comes out as a read-only `string`, and untyped `ListField`s come out as lists of strings; both are typed `Any` / `unknown`. Free-form `object` fields are `Any`. Output list items may be null. Numbers are accepted where the contract says string.
 - **The generator** also makes every PATCH body partial (the backend accepts any subset of the fields; drf-yasg documents the create serializer's required fields), types `x-json-value` inputs as any JSON value (`Any` / `JsonValue`: a string or number as much as an object), and lists each response model's contract-required fields in `__required__` for strict mode.
 - **`contract_fix`** in the catalog corrects one operation, with a `note` naming the backend bug; the generation target stays the selected surface, and the fix is the narrowest that makes it right. Response-side options: `returns: Definition` (the response is really another definition of the contract, e.g. a create that answers with the detail serializer), `returns: {field: type}` (an object the contract has no definition for; one named `<Resource><Method>Result` is generated, and a field type may name a definition of the contract, `EvalGroup` or `EvalGroup[]`), `definitions: {Name: {field: type}}` beside it (objects nested in that response that the contract lacks too, generated under their own names for `returns` to use, e.g. `members: 'EvalGroupMember[]'`; a declared name the contract later defines fails the build), `optional_in_response: [field]` (a write-only input the serializer also documents as a required output), `page_items` (an "array" that is really a page object) and `untyped` (the schema is simply wrong). Request-side options: `body_fields: {field: type}` patches single fields and keeps the rest of the contract's body, so a field the backend adds later still reaches the SDK; `body: {field: type}` replaces the whole body, only for a contract that documents the wrong serializer altogether (drf-yasg often shows the *response* serializer as the request body); `body_required: [...]` overrides which fields are required (e.g. a PATCH that is not partial); `query: {field: type}` adds filters the contract leaves out, or, for a query field the contract has, only renames its argument with `as` (a query `id` beside a path `id`). Types are `string | integer | number | boolean | object | array | file | json`, or `X[]` for a list; a value may be `{type: T, as: argument_name}` when the wire name makes a poor argument. **Every fix is checked against the contract:** once the backend has fixed its contract, a fix that no longer changes anything (`body` equal to the contract's body, a `query` field the contract has, a `returns` the contract already states, ...) fails the build, so it gets removed instead of becoming a second permanent contract.
-- **`operation.multipart: true`** sends body fields as form data and `file`-typed params as uploads (`client.file_knowledge_bases.create(name=..., files=[path, ("a.txt", b"...")])`). A file argument is a path, bytes, an open binary file, or a `(filename, bytes)` pair; in TypeScript a path, `Uint8Array`, `Blob`, or `{ name, data }`.
+- **`operation.multipart: true`** sends body fields as form data and `file`-typed params as uploads (`client.file_knowledge_bases.create(name=..., files=[path, ("a.txt", b"...")])`). A file argument is a path, bytes, an open binary file, or a `(filename, bytes)` pair; in TypeScript a path, bytes (a `Buffer`, an `ArrayBuffer`, any typed array), a `Blob`, or `{ name, data }`.
 - **`operation.decode: text | auto`** for a response that is not JSON: `text` returns the body as a string, `auto` does so unless the response says it is JSON (`annotation_queues.export`, which returns CSV for `export_format=csv`). The method's return type becomes `str` / `Any` (`string` / `unknown`).
 
-By default, a Python response that still doesn't match gives you the raw JSON and a `ResponseShapeWarning`, so a backend change never breaks a user's call; a field the response leaves out is simply `None`. `Client(strict_responses=True)` separates tolerant parsing from contract validation: a response missing a field the contract marks required (and not nullable) raises `ResponseValidationError`, as does one that does not parse. The live tests run strict, so a backend that stops sending a required field fails them. For catalog entries with `sdk.strict_wire: true`, strict Python reads validate the uncoerced JSON against the projected public response schema: a required key must exist even when its value may be null. For the same opted-in operations, TypeScript `strictResponses: true` validates the uncoerced JSON against that projection; other TypeScript reads retain their existing runtime behavior.
+By default, a Python response that still doesn't match gives you the raw JSON and a `ResponseShapeWarning`, so a backend change never breaks a user's call; a field the response leaves out is simply `None`. `Client(strict_responses=True)` separates tolerant parsing from contract validation: a response missing a field the contract marks required (and not nullable) raises `ResponseValidationError`, as does one that does not parse. A field that the contract began to require after a published release (`ADDED_REQUIRED` in `generator/python.py`) gives a `ResponseShapeWarning` instead, because servers of that time do not send it. So do the two writes that such a server answers with a text where the contract has an object now (`_parse_older_text` in `python/fi/platform/_transport.py`). The live tests run strict and turn that warning into an error, so a backend that stops sending a required field fails them. For catalog entries with `sdk.strict_wire: true`, strict Python reads validate the uncoerced JSON against the projected public response schema: a required key must exist even when its value may be null. For the same opted-in operations, TypeScript `strictResponses: true` validates the uncoerced JSON against that projection; other TypeScript reads retain their existing runtime behavior.
 
 **The packages as installed.** `python/consumer/consumer.py` and `typescript/futureagi/consumer/consumer-types.mts` hold the public calls that must work from a user's project: CI builds the wheel and the npm tarball, installs each into an empty environment and runs / type-checks the consumer there (`mypy --strict`; `tsc --strict` against the published `.d.ts`, `typescript/futureagi/scripts/check-consumer.sh`). An internal build can pass while a public call does not type-check; that is what these catch.
 
@@ -510,7 +510,7 @@ The one-time setup is required before automatic releases work. Missing app crede
 ### Reproduce the scoped contract
 
 The mixed slice in `sdkgen/contracts/swagger.json` has four `x-contract-sources`
-records. `sql` (4 tools), `epoch` (26 tools), and `skills` (13 tools plus 11
+records. `sql` (4 tools), `epoch` (27 tools), and `skills` (13 tools plus 11
 SDK-only consumption and credential operations) share one immutable product commit.
 Each record fingerprints the product OpenAPI, generated MCP manifest and `tools.yaml`.
 `other` identifies the SDK baseline slice, its byte hash, and the OpenAPI digest
@@ -530,7 +530,6 @@ python sdkgen/generate.py
 python sdkgen/generate.py --check
 python sdkgen/check_skills_baseline.py
 python sdkgen/check_mcp_parity.py --tools "$catalog/tools.generated.json"
-python sdkgen/check_mcp_descriptions.py --tools-yaml "$catalog/tools.yaml"
 python sdkgen/pair_check.py --product "$PRODUCT_REPO" --sha "$product_commit" --out pair.json
 ```
 
@@ -541,11 +540,15 @@ product dev plus `generate.py`. Apply it unedited as its own commit, with a `Con
 trailer on that commit; the job then runs `sync_scoped_contract.py` with that commit as the SDK
 baseline. Apply that patch as the next commit.
 
-The sync reads Git blobs, verifies all scoped MCP mappings and Epoch descriptions,
+The sync reads Git blobs, verifies all scoped MCP mappings,
 and projects routes and transitive definitions, including SDK-only Skills routes.
 Pairing repeats the checks against the selected product and compares the projections
-and auth schemes. MCP name parity is exact: against the product commit above the
-catalog names all 243 product tools, with none missing and none extra.
+and auth schemes. MCP name parity is exact: the catalog names every product tool, with
+none missing and none extra. A tool that no entry maps is named in
+`mcp_tools_without_entry`, at the top of the catalog. An optional input of a route that
+the product leaves out of the tool is named in the entry's `mcp.not_offered`; the SDK method
+keeps it. The texts of the SDK are its own: the product writes those of a tool for an agent,
+whose answers are shortened and redacted.
 `check_skills_baseline.py` also compares non-Skills catalog rows, auth, paths,
 definitions, tool names and emitted Python/TypeScript operation records to the SDK
 baseline. These checks qualify the preview contract, not a release image. The

@@ -11,6 +11,7 @@ import asyncio
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -22,6 +23,8 @@ from fi.api.types import HttpMethod, RequestConfig
 from fi.gateway import AgentCCError, APIStatusError, AsyncGateway, Gateway
 from fi.gateway._utils import check_valid_key, health_check
 from fi.platform import Client
+from fi.utils import _http_guard
+from fi.utils.errors import ChangedWriteError, DatasetError, SDKException
 from tests.test_plain_http_key_guards import CODE, KEY, PLAIN, SECRET, _attempt, _marker_forms, net, refused  # noqa: F401
 
 KEYED = {"X-Api-Key": KEY, "X-Secret-Key": SECRET}
@@ -332,14 +335,14 @@ def test_redirect_of_a_request_keyed_by_session_authentication_is_refused(net):
     refused(exc, ValueError)
 
 
-def test_opted_in_redirect_from_https_to_plain_http_is_delivered_directly(net):
+def test_opted_in_redirect_from_https_to_plain_http_is_refused(net):
     adapter = RedirectingAdapter(f"http://{PLAIN}:{net.target.port}/x")
     session = FuturesSession()
     session.mount("https://", adapter)
     client = HttpClient(base_url="https://api.futureagi.com", default_headers=KEYED, session=session, allow_insecure_http=True)
     exc = _attempt(lambda: send(client, "https://api.futureagi.com/v1/ping"))
-    assert exc is None, repr(exc)
-    net.delivered_direct()
+    net.nothing_sent()
+    refused(exc, ValueError)
 
 
 def test_opted_in_redirect_from_https_that_an_environment_proxy_would_carry_is_refused(monkeypatch, net):
@@ -417,14 +420,212 @@ def test_loopback_redirect_to_a_named_plain_http_host_is_refused(net, sites, sta
     refused(exc, ValueError)
 
 
-def test_opted_in_redirect_is_followed_directly_past_environment_proxy(monkeypatch, net, sites):
+def test_opted_in_redirect_within_the_origin_is_followed_directly_past_environment_proxy(monkeypatch, net, sites):
     monkeypatch.setenv("HTTP_PROXY", f"http://127.0.0.1:{net.proxy.port}")
     monkeypatch.setenv("ALL_PROXY", f"http://127.0.0.1:{net.proxy.port}")
     monkeypatch.setenv("NO_PROXY", "")
-    site = sites(lambda method, path: (302, {"Location": f"http://{PLAIN}:{net.target.port}/x"}, b""))
+    site = sites(lambda method, path: ok() if path == "/final" else (302, {"Location": "/final"}, b""))
+    base = f"http://{PLAIN}:{site.port}"
+    client = HttpClient(base_url=base, default_headers=KEYED, allow_insecure_http=True)
+    assert send(client, base + "/v1/ping").status_code == 200
+    assert site.requests == [("GET", "/v1/ping"), ("GET", "/final")]
+    assert net.proxy.connections == 0, net.report()
+
+
+@pytest.mark.parametrize("opt_in", ["argument", "environment"])
+@pytest.mark.parametrize("location", [
+    pytest.param("http://api.futureagi.com:{port}/x", id="other-host"),
+    pytest.param("https://api.futureagi.com:{port}/x", id="other-host-https"),
+    pytest.param("http://" + PLAIN + ":{port}/x", id="other-port"),
+    pytest.param("https://" + PLAIN + ".:{port}/x", id="same-host-with-a-dot-https"),
+    pytest.param("https://sub." + PLAIN + ":{port}/x", id="name-below-the-host-https"),
+    pytest.param("https://" + PLAIN + "@api.futureagi.com:{port}/x", id="other-host-after-userinfo-https"),
+])
+@pytest.mark.parametrize("call", [
+    pytest.param(lambda base, **kwargs: send(HttpClient(base_url=base, default_headers=KEYED, **kwargs), base + "/v1/ping"), id="http-client"),
+    pytest.param(lambda base, **kwargs: _kb(base, **kwargs).create_kb(name="docs"), id="knowledge-base"),
+])
+def test_opted_in_redirect_to_another_origin_is_refused(monkeypatch, net, sites, call, location, opt_in):
+    kwargs = {}
+    if opt_in == "argument":
+        kwargs["allow_insecure_http"] = True
+    else:
+        monkeypatch.setenv("FI_ALLOW_INSECURE_HTTP", "1")
+    site = sites(lambda method, path: (307, {"Location": location.format(port=net.target.port)}, b""))
+    exc = _attempt(lambda: call(f"http://{PLAIN}:{site.port}", **kwargs))
+    assert len(site.requests) == 1
+    net.nothing_sent()
+    refused(exc, ValueError)
+
+
+@pytest.mark.parametrize("opt_in", ["argument", "environment"])
+@pytest.mark.parametrize("host", [PLAIN, PLAIN.upper()], ids=["as-written", "upper-case"])
+@pytest.mark.parametrize("call", [
+    pytest.param(lambda base, **kwargs: send(HttpClient(base_url=base, default_headers=KEYED, **kwargs), base + "/v1/ping"), id="http-client"),
+    pytest.param(lambda base, **kwargs: _kb(base, **kwargs).create_kb(name="docs"), id="knowledge-base"),
+])
+def test_opted_in_redirect_to_https_on_the_same_host_is_followed(monkeypatch, net, sites, call, host, opt_in):
+    kwargs = {}
+    if opt_in == "argument":
+        kwargs["allow_insecure_http"] = True
+    else:
+        monkeypatch.setenv("FI_ALLOW_INSECURE_HTTP", "1")
+    site = sites(lambda method, path: (307, {"Location": f"https://{host}:{net.target.port}/x"}, b""))
+    exc = _attempt(lambda: call(f"http://{PLAIN}:{site.port}", **kwargs))
+    # The listener speaks no TLS, so the handshake fails: the client connected, and sent no key in plain text.
+    assert net.target.connections >= 1, net.report()
+    assert net.target.marker_bytes() == 0
+    assert not isinstance(getattr(exc, "code", None), str)
+
+
+def _to_https(net, sites, status: int, call):
+    """What ``call`` raises when the opted-in site answers each request with ``status`` and an https address on the
+    same host, where a listener without TLS waits."""
+    site = sites(lambda method, path: (status, {"Location": f"https://{PLAIN}:{net.target.port}/x"}, b""))
+    base = f"http://{PLAIN}:{site.port}"
+    exc = _attempt(lambda: call(base))
+    assert site.requests
+    return site, exc
+
+
+def _call(method: HttpMethod, **extra):
+    return lambda base: send(
+        HttpClient(base_url=base, default_headers=KEYED, allow_insecure_http=True), base + "/v1/ping", method=method, **extra
+    )
+
+
+CHANGED_WRITES = {
+    "post": _call(HttpMethod.POST, json={"a": 1}),
+    "post-without-data": _call(HttpMethod.POST),
+    "post-file": _call(HttpMethod.POST, files={"file": ("a.txt", b"a")}),
+    "put": _call(HttpMethod.PUT, json={"a": 1}),
+    "patch": _call(HttpMethod.PATCH, json={"a": 1}),
+    "delete": _call(HttpMethod.DELETE, json={"a": 1}, retry_attempts=3),
+    "knowledge-base-create": lambda base: _kb(base, allow_insecure_http=True).create_kb(name="docs"),
+    "knowledge-base-delete": lambda base: _kb(base, allow_insecure_http=True).delete_kb(kb_ids=KB_ID),
+    "knowledge-base-files": lambda base: _kb_with_id(base).delete_files_from_kb(["a.txt"]),
+}
+
+
+def _kb_with_id(base: str):
+    from fi.kb.types import KnowledgeBaseConfig
+
+    kb = _kb(base, allow_insecure_http=True)
+    kb.kb = KnowledgeBaseConfig(id=KB_ID, name="docs")
+    return kb
+
+
+@pytest.mark.parametrize("status", [301, 302, 303])
+@pytest.mark.parametrize("call", CHANGED_WRITES.values(), ids=CHANGED_WRITES)
+def test_a_write_that_the_redirect_to_https_would_change_is_refused(net, sites, call, status):
+    site, exc = _to_https(net, sites, status, call)
+    assert len(site.requests) == 1
+    net.nothing_sent()
+    refused(exc, ValueError)
+    assert isinstance(exc, SDKException)  # what a program that catches the failed call has caught before
+    assert f"https://{PLAIN}:{net.target.port} with HTTP {status}" in str(exc)
+    assert "base URL" in str(exc)
+
+
+@pytest.mark.parametrize("status", [301, 302, 303])
+@pytest.mark.parametrize("call", [
+    pytest.param(lambda dataset: dataset.delete(), id="delete"),
+    pytest.param(lambda dataset: dataset.add_columns([{"name": "c", "data_type": "text"}]), id="add-columns"),
+])
+def test_a_dataset_write_that_the_redirect_to_https_would_change_is_a_dataset_error(net, sites, call, status):
+    from fi.datasets import Dataset, DatasetConfig
+
+    config = DatasetConfig(id=KB_ID, name="d", model_type="GenerativeLLM")
+    options = {"fi_api_key": KEY, "fi_secret_key": SECRET, "allow_insecure_http": True}
+    site, exc = _to_https(net, sites, status, lambda base: call(Dataset(config, fi_base_url=base, **options)))
+    assert len(site.requests) == 1
+    net.nothing_sent()
+    refused(exc, DatasetError)
+    assert f"https://{PLAIN}:{net.target.port} with HTTP {status}" in str(exc)
+
+
+SAME_AFTER_REDIRECT = [
+    *(pytest.param(_call(HttpMethod.GET), status, id=f"get-{status}") for status in (301, 302, 303, 307, 308)),
+    *(pytest.param(CHANGED_WRITES[name], status, id=f"{name}-{status}") for name in ("post", "delete") for status in (307, 308)),
+    pytest.param(_call(HttpMethod.DELETE), 301, id="delete-without-data-301"),
+]
+
+
+@pytest.mark.parametrize("call, status", SAME_AFTER_REDIRECT)
+def test_a_request_that_the_redirect_to_https_does_not_change_is_followed(net, sites, call, status):
+    _, exc = _to_https(net, sites, status, call)
+    # The listener speaks no TLS, so the handshake fails: the client connected, and sent no key in plain text.
+    assert net.target.connections >= 1, net.report()
+    assert net.target.marker_bytes() == 0
+    assert getattr(exc, "code", None) != CODE
+
+
+@pytest.mark.parametrize("name, target", [("127.0.0.1", "localhost"), ("localhost", "127.0.0.1"), ("localhost", "localhost")])
+def test_the_same_holds_between_loopback_names_without_the_opt_in(net, sites, name, target):
+    status = 302
+    site = sites(lambda method, path: (status, {"Location": f"https://{target}:{net.target.port}/x"}, b""))
+    base = f"http://{name}:{site.port}"
+    client = HttpClient(base_url=base, default_headers=KEYED)
+
+    for write in (lambda: _kb(base).delete_kb(kb_ids=KB_ID), lambda: send(client, base + "/x", method=HttpMethod.POST, json={"a": 1})):
+        exc = _attempt(write)
+        refused(exc, ChangedWriteError)
+        assert f"https://{target}:{net.target.port} with HTTP 302" in str(exc)
+    net.nothing_sent()
+    assert len(site.requests) == 2
+
+    # A read, and a write that is passed on as it was sent, connect to the listener, which speaks no TLS.
+    assert getattr(_attempt(lambda: send(client, base + "/x")), "code", None) != CODE
+    read = net.target.connections
+    assert read >= 1, net.report()
+    status = 307
+    assert getattr(_attempt(lambda: send(client, base + "/x", method=HttpMethod.POST, json={"a": 1})), "code", None) != CODE
+    assert net.target.connections > read, net.report()
+
+
+@pytest.mark.parametrize("status", [301, 302, 303])
+def test_a_write_redirected_within_the_origin_is_sent_as_before(sites, status):
+    site = sites(lambda method, path: ok() if path == "/final" else (status, {"Location": "/final"}, b""))
+    client = HttpClient(base_url=site.base, default_headers=KEYED)
+    assert send(client, site.base + "/v1/ping", method=HttpMethod.POST, json={"a": 1}).status_code == 200
+    assert site.requests == [("POST", "/v1/ping"), ("GET", "/final")]
+
+
+@pytest.mark.parametrize("status", [301, 302, 303])
+def test_a_knowledge_base_is_found_when_only_its_status_cannot_be_read(net, sites, status):
+    def route(method, path):
+        if path.startswith(KB_LIST_PATH):
+            return _kb_route(status)(method, path)
+        return status, {"Location": f"https://{PLAIN}:{net.target.port}{path}"}, b""
+
+    site = sites(route)
+    kb = _kb(f"http://{PLAIN}:{site.port}", kb_name="docs", allow_insecure_http=True)
+    assert str(kb.kb.id) == KB_ID
+    assert kb.kb.status == "Unknown"
+    net.nothing_sent()
+
+
+@pytest.mark.parametrize("location", [
+    pytest.param("http://" + PLAIN + "/final", id="back-to-http"),
+    pytest.param("https://api.futureagi.com/final", id="on-to-another-host"),
+    pytest.param("https://" + PLAIN + ":8443/final", id="on-to-another-port"),
+])
+def test_a_redirect_after_the_one_to_https_is_judged_from_there(location):
+    hook = _http_guard.requests_redirect_check(keyed=True, allow_insecure_http=True)
+    response = SimpleNamespace(
+        is_redirect=True, url=f"https://{PLAIN}/v1/ping", headers={"location": location}, request=SimpleNamespace(headers=KEYED)
+    )
+    with pytest.raises(ValueError, match="across origins"):
+        hook(response)
+
+
+@pytest.mark.parametrize("scheme", ["http", "https"])
+def test_loopback_redirect_to_a_name_under_localhost_is_refused(net, sites, scheme):
+    site = sites(lambda method, path: (302, {"Location": f"{scheme}://console.localhost:{net.target.port}/x"}, b""))
     client = HttpClient(base_url=site.base, default_headers=KEYED, allow_insecure_http=True)
-    _attempt(lambda: send(client, site.base + "/v1/ping"))
-    net.delivered_direct()
+    exc = _attempt(lambda: send(client, site.base + "/v1/ping"))
+    net.nothing_sent()
+    refused(exc, ValueError)
 
 
 def _kb(base: str, **kwargs):
@@ -465,7 +666,9 @@ def test_knowledge_base_update_follows_a_loopback_redirect(sites, status, tmp_pa
     site = sites(_kb_route(status))
     kb = _kb(site.base, kb_name="docs").update_kb(kb_name="docs", new_name="docs", file_paths=[str(tmp_path / "notes.txt")])
     assert str(kb.kb.id) == KB_ID
-    assert [entry for entry in site.requests if not entry[1].startswith(KB_LIST_PATH)] == [("PATCH", KB_PATH), ("PATCH", "/moved" + KB_PATH)]
+    # The lookups: the list, and the file listing the constructor reads the status from.
+    lookups = (KB_LIST_PATH, KB_PATH + "files/")
+    assert [entry for entry in site.requests if not entry[1].startswith(lookups)] == [("PATCH", KB_PATH), ("PATCH", "/moved" + KB_PATH)]
 
 
 def test_knowledge_base_create_redirect_to_a_named_plain_http_host_is_refused(net, sites):

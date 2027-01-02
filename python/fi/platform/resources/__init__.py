@@ -10,8 +10,9 @@ To swap a class, subclass the client and override `_resources`:
 
 from __future__ import annotations
 
-from typing import Dict
+from typing import TYPE_CHECKING, Dict
 
+from .. import _client
 from .._resource import ResourceSet
 from .account import Account, AsyncAccount
 from .agents import Agents, AsyncAgents
@@ -118,6 +119,12 @@ class AsyncResources(ResourceSet):
     usage: AsyncUsage
     workspaces: AsyncWorkspaces
     _resources: Dict[str, type] = {'account': AsyncAccount, 'agents': AsyncAgents, 'alerts': AsyncAlerts, 'annotation_queues': AsyncAnnotationQueues, 'annotations': AsyncAnnotations, 'context_credentials': AsyncContextCredentials, 'contexts': AsyncContexts, 'dashboards': AsyncDashboards, 'datasets': AsyncDatasets, 'error_clusters': AsyncErrorClusters, 'evals': AsyncEvals, 'experiments': AsyncExperiments, 'file_knowledge_bases': AsyncFileKnowledgeBases, 'gateway': AsyncGateway, 'integrations': AsyncIntegrations, 'knowledge_bases': AsyncKnowledgeBases, 'models': AsyncModels, 'optimizations': AsyncOptimizations, 'projects': AsyncProjects, 'prompts': AsyncPrompts, 'provider_keys': AsyncProviderKeys, 'scores': AsyncScores, 'sessions': AsyncSessions, 'simulation': AsyncSimulation, 'skill_consumption': AsyncSkillConsumption, 'skills': AsyncSkills, 'spans': AsyncSpans, 'sql': AsyncSql, 'traces': AsyncTraces, 'usage': AsyncUsage, 'workspaces': AsyncWorkspaces}
+
+
+# The base class of each client exists before this module is loaded: it becomes the class above.
+if not TYPE_CHECKING:
+    Resources = _client.load_into(_client._SyncClientBase, Resources)
+    AsyncResources = _client.load_into(_client._AsyncClientBase, AsyncResources)
 
 
 __all__ = [

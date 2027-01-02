@@ -9,7 +9,8 @@ if [[ "$(uname -s)" != Linux ]] || ! grep -qi Google /sys/class/dmi/id/product_n
 fi
 project=$(curl --fail --silent --show-error --max-time 5 --noproxy '*' -H 'Metadata-Flavor: Google' \
   http://metadata.google.internal/computeMetadata/v1/project/project-id)
-[[ "$project" == fagi-omega-staging ]] || { echo 'Wrong qualification project.' >&2; exit 2; }
+expected="${SDK_TEST_GCP_PROJECT:-}"
+[[ -n "$expected" && "$project" == "$expected" ]] || { echo 'Wrong or unset qualification project (set SDK_TEST_GCP_PROJECT).' >&2; exit 2; }
 export PATH="$HOME/.local/bin:$PATH"
 SDK_ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 TRACEAI_ROOT="${1:?Pass the synced traceAI integration worktree}"

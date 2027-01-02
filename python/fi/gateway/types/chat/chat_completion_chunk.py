@@ -22,8 +22,15 @@ class ToolCallDelta(BaseModel):
 
 
 class Delta(BaseModel):
+    """What one chunk adds to a message. Fields that are not named here (``reasoning``,
+    ``reasoning_details``, ``audio``, ``images``) are kept as the gateway sent them."""
+
+    model_config = ConfigDict(extra="allow")
+
     role: str | None = None
     content: str | None = None
+    refusal: str | None = None
+    reasoning_content: str | None = None
     tool_calls: list[ToolCallDelta] | None = None
 
 

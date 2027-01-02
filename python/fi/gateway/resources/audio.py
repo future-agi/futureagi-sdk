@@ -11,11 +11,19 @@ from fi.gateway._agentcc_params import (
 )
 from fi.gateway._base_client import RequestOptions
 from fi.gateway._constants import NOT_GIVEN
+from fi.gateway._uploads import open_upload
 from fi.gateway.types.audio import Transcription, Translation
 
 # ---------------------------------------------------------------------------
 # Transcriptions
 # ---------------------------------------------------------------------------
+
+
+def _granularities(value: Any) -> Any:
+    """The values of ``timestamp_granularities[]``, the form field the gateway reads."""
+    if value is None or value is NOT_GIVEN:
+        return NOT_GIVEN
+    return [value] if isinstance(value, str) else list(value)
 
 
 class Transcriptions:
@@ -57,7 +65,7 @@ class Transcriptions:
             "prompt": prompt,
             "response_format": response_format,
             "temperature": temperature,
-            "timestamp_granularities": timestamp_granularities,
+            "timestamp_granularities[]": _granularities(timestamp_granularities),
         }.items():
             if val is not NOT_GIVEN:
                 body[key] = val
@@ -76,7 +84,7 @@ class Transcriptions:
             extra_headers=extra_headers, properties=properties,
             user_id=user_id, request_id=request_id,
         )
-        extra_hdrs = merge_session_headers(self._client, extra_hdrs)
+        extra_hdrs = merge_session_headers(self._client, extra_hdrs, agentcc_params)
 
         from fi.gateway._utils import parse_timeout
 
@@ -88,7 +96,8 @@ class Transcriptions:
             headers=extra_hdrs,
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )
-        return self._client._get_base_client()._request_with_retry(opts, Transcription, agentcc_params)
+        with open_upload(opts):
+            return self._client._get_base_client()._request_with_retry(opts, Transcription, agentcc_params)
 
 
 class AsyncTranscriptions:
@@ -130,7 +139,7 @@ class AsyncTranscriptions:
             "prompt": prompt,
             "response_format": response_format,
             "temperature": temperature,
-            "timestamp_granularities": timestamp_granularities,
+            "timestamp_granularities[]": _granularities(timestamp_granularities),
         }.items():
             if val is not NOT_GIVEN:
                 body[key] = val
@@ -149,7 +158,7 @@ class AsyncTranscriptions:
             extra_headers=extra_headers, properties=properties,
             user_id=user_id, request_id=request_id,
         )
-        extra_hdrs = merge_session_headers(self._client, extra_hdrs)
+        extra_hdrs = merge_session_headers(self._client, extra_hdrs, agentcc_params)
 
         from fi.gateway._utils import parse_timeout
 
@@ -161,7 +170,8 @@ class AsyncTranscriptions:
             headers=extra_hdrs,
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )
-        return await self._client._get_base_client()._request_with_retry(opts, Transcription, agentcc_params)
+        with open_upload(opts):
+            return await self._client._get_base_client()._request_with_retry(opts, Transcription, agentcc_params)
 
 
 # ---------------------------------------------------------------------------
@@ -218,7 +228,7 @@ class Speech:
             extra_headers=extra_headers, properties=properties,
             user_id=user_id, request_id=request_id,
         )
-        extra_hdrs = merge_session_headers(self._client, extra_hdrs)
+        extra_hdrs = merge_session_headers(self._client, extra_hdrs, agentcc_params)
 
         from fi.gateway._utils import parse_timeout
 
@@ -281,7 +291,7 @@ class AsyncSpeech:
             extra_headers=extra_headers, properties=properties,
             user_id=user_id, request_id=request_id,
         )
-        extra_hdrs = merge_session_headers(self._client, extra_hdrs)
+        extra_hdrs = merge_session_headers(self._client, extra_hdrs, agentcc_params)
 
         from fi.gateway._utils import parse_timeout
 
@@ -357,7 +367,7 @@ class Translations:
             extra_headers=extra_headers, properties=properties,
             user_id=user_id, request_id=request_id,
         )
-        extra_hdrs = merge_session_headers(self._client, extra_hdrs)
+        extra_hdrs = merge_session_headers(self._client, extra_hdrs, agentcc_params)
 
         from fi.gateway._utils import parse_timeout
 
@@ -369,7 +379,8 @@ class Translations:
             headers=extra_hdrs,
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )
-        return self._client._get_base_client()._request_with_retry(opts, Translation, agentcc_params)
+        with open_upload(opts):
+            return self._client._get_base_client()._request_with_retry(opts, Translation, agentcc_params)
 
 
 class AsyncTranslations:
@@ -429,7 +440,7 @@ class AsyncTranslations:
             extra_headers=extra_headers, properties=properties,
             user_id=user_id, request_id=request_id,
         )
-        extra_hdrs = merge_session_headers(self._client, extra_hdrs)
+        extra_hdrs = merge_session_headers(self._client, extra_hdrs, agentcc_params)
 
         from fi.gateway._utils import parse_timeout
 
@@ -441,7 +452,8 @@ class AsyncTranslations:
             headers=extra_hdrs,
             timeout=parse_timeout(timeout) if timeout is not NOT_GIVEN else None,
         )
-        return await self._client._get_base_client()._request_with_retry(opts, Translation, agentcc_params)
+        with open_upload(opts):
+            return await self._client._get_base_client()._request_with_retry(opts, Translation, agentcc_params)
 
 
 # ---------------------------------------------------------------------------

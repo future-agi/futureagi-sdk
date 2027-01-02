@@ -7,7 +7,8 @@
  *
  * const client = new AnnotationQueue({ fiApiKey: '...', fiSecretKey: '...' });
  *
- * const queue = await client.create({ name: 'Review Queue' });
+ * const label = await client.createLabel({ name: 'Helpful', type: 'thumbs_up_down' });
+ * const queue = await client.create({ name: 'Review Queue', labelIds: [label.id] });
  * await client.activate(queue.id);
  * await client.addItems(queue.id, [{ sourceType: 'trace', sourceId: 'abc' }]);
  * const progress = await client.getProgress(queue.id);
@@ -151,13 +152,8 @@ class LabelResponseHandler extends ResponseHandler<AnnotationLabel> {
     }
 }
 
-class LabelListResponseHandler extends ResponseHandler<AnnotationLabel[]> {
-    static _parseSuccess(response: ApiResponse): AnnotationLabel[] {
-        const data = unwrap(response.data);
-        if (Array.isArray(data)) return data;
-        return data?.results ?? data?.data ?? [];
-    }
-}
+const LABEL_PAGE_SIZE = 100;
+const MAX_LABEL_PAGES = 1000;
 
 // ---------------------------------------------------------------------------
 // URL helper
@@ -218,6 +214,7 @@ export class AnnotationQueue extends APIKeyAuth {
         }
 
         const body: Record<string, any> = { name: config.name };
+        if (config.labelIds != null) body.label_ids = config.labelIds;
         if (config.description != null) body.description = config.description;
         if (config.instructions != null) body.instructions = config.instructions;
         if (config.assignmentStrategy != null) body.assignment_strategy = config.assignmentStrategy;
@@ -358,7 +355,7 @@ export class AnnotationQueue extends APIKeyAuth {
     // ------------------------------------------------------------------
 
     private async _getQueueIdFromName(queueName: string): Promise<string> {
-        const queues = await this.list({ search: queueName });
+        const queues = await this.list({ search: queueName, pageSize: 100 });
         const matches = queues.filter((q) => q.name.toLowerCase() === queueName.toLowerCase());
         if (matches.length === 0) {
             throw new SDKException(`Queue with name '${queueName}' not found.`);
@@ -423,18 +420,28 @@ export class AnnotationQueue extends APIKeyAuth {
         projectId?: string;
         timeout?: number;
     }): Promise<AnnotationLabel[]> {
-        const params: Record<string, any> = {};
-        if (options?.projectId != null) params.project_id = options.projectId;
+        // By id: a label created while the pages are read moves another one to the next page.
+        const labels = new Map<string, AnnotationLabel>();
+        for (let page = 1; page <= MAX_LABEL_PAGES; page++) {
+            const params: Record<string, any> = { page, limit: LABEL_PAGE_SIZE };
+            if (options?.projectId != null) params.project_id = options.projectId;
 
-        return this.request(
-            {
-                method: HttpMethod.GET,
-                url: buildUrl(this._baseUrl, Routes.ANNOTATIONS_LABELS),
-                params,
-                timeout: options?.timeout,
-            },
-            LabelListResponseHandler,
-        ) as Promise<AnnotationLabel[]>;
+            const data = await this.request(
+                {
+                    method: HttpMethod.GET,
+                    url: buildUrl(this._baseUrl, Routes.ANNOTATIONS_LABELS),
+                    params,
+                    timeout: options?.timeout,
+                },
+                DictResponseHandler,
+            ) as any;
+            const rows: AnnotationLabel[] = Array.isArray(data) ? data : data?.results ?? data?.data ?? [];
+            const known = labels.size;
+            for (const label of rows) labels.set(label.id, label);
+            // A page without a new label ends the list, also when its `next` never ends.
+            if (!data?.next || labels.size === known) return [...labels.values()];
+        }
+        throw new SDKException(`The list of labels has more than ${MAX_LABEL_PAGES} pages.`);
     }
 
     async getLabel(options: {
@@ -648,7 +655,11 @@ export class AnnotationQueue extends APIKeyAuth {
             {
                 method: HttpMethod.POST,
                 url: buildUrl(this._baseUrl, Routes.QUEUE_ITEMS_ASSIGN, { queue_id: queueId }),
-                json: { item_ids: itemIds, user_id: userId },
+                json: {
+                    item_ids: itemIds,
+                    user_ids: userId != null ? [userId] : [],
+                    action: 'set',
+                },
                 timeout: options?.timeout,
             },
             DictResponseHandler,

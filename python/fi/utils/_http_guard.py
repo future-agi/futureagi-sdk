@@ -1,10 +1,11 @@
 """Which requests that carry API keys may be sent over plain ``http://``.
 
 A request carries a key when its final headers (client defaults merged with per-call headers, after
-authentication hooks and cookies ran) hold ``X-Api-Key``, ``X-Secret-Key`` or an ``Authorization`` header
-with a Bearer or Basic value.
+authentication hooks and cookies ran) hold ``X-Api-Key``, ``X-Secret-Key`` or an ``Authorization``
+header with a Bearer, Basic or Context value.
 
-* ``https://`` and requests without a key are left as they are.
+* ``https://`` and requests without a key are left as they are. An ``Authorization`` header with
+  another kind of token, sent over plain ``http://``, gives one warning for each host.
 * Plain ``http://`` to a loopback host is sent directly, through no proxy.
 * Plain ``http://`` to any other host is refused before a connection is made, unless
   ``FI_ALLOW_INSECURE_HTTP=1`` or ``allow_insecure_http=True`` is set. With the opt-in the request is
@@ -13,9 +14,9 @@ with a Bearer or Basic value.
 
 from __future__ import annotations
 
-import base64
 import importlib
 import ipaddress
+import logging
 import os
 import re
 from typing import Any, Callable, Dict, Optional, Tuple
@@ -26,6 +27,10 @@ INSECURE_HTTP_ENV = "FI_ALLOW_INSECURE_HTTP"
 ERROR_CODE = "insecure_http_origin"
 
 _KEY_HEADERS = frozenset({"x-api-key", "x-secret-key"})
+_KEY_KIND = re.compile(r"(bearer|basic|context)\b", re.IGNORECASE)  # Context: the credential of fi.platform.ContextAuth
+_GATEWAY_KEY = "sk-agentcc-"
+_KEY_VARIABLES = ("FI_API_KEY", "FI_SECRET_KEY", "FI_GATEWAY_API_KEY", "AGENTCC_API_KEY", "OMEGA_API_KEY", "FUTUREAGI_OMEGA_API_KEY")
+_TOKEN_PARTS = re.compile(r"[\s,;:=|/.&\"']+")
 _SCHEME = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*):")
 _CONTROL = re.compile(r"[\x00-\x20\x7f]")
 
@@ -47,17 +52,16 @@ def _items(headers: Any):
 
 
 def _authorization_holds_key(value: str) -> bool:
-    parts = value.split(None, 1)
-    scheme = parts[0].lower() if parts else ""
-    rest = parts[1].strip() if len(parts) > 1 else ""
-    if scheme == "bearer":
-        return bool(rest)
-    if scheme == "basic":
-        try:
-            return bool(base64.b64decode(rest + "=" * (-len(rest) % 4)).strip(b":"))
-        except Exception:
-            return bool(rest)
-    return False
+    """Whether ``value`` is a Bearer, Basic or Context value, or holds one of our keys in another form. A token of
+    another kind is one that the caller's own server asks for: it is sent, with a warning (:func:`warn_other_token`).
+
+    Our keys are the values of ``_KEY_VARIABLES``. One with 16 or more characters counts wherever it stands. A shorter
+    one, which could be a part of another token by chance, counts when it stands between separators."""
+    if _KEY_KIND.match(value) or _GATEWAY_KEY in value:
+        return True
+    own_keys = {os.environ.get(name, "").strip() for name in _KEY_VARIABLES} - {""}
+    parts = _TOKEN_PARTS.split(value)
+    return any(key in value if len(key) >= 16 else key in parts for key in own_keys)
 
 
 def carries_key(headers: Any) -> bool:
@@ -188,6 +192,23 @@ def requires_direct(
         f"{INSECURE_HTTP_ENV}=1 (or pass allow_insecure_http=True where the client accepts it) to send over http:// "
         "without a proxy.",
     )
+
+
+_other_token_hosts: set = set()
+
+
+def warn_other_token(url: Any, headers: Any, allow_insecure_http: Any = None) -> None:
+    """Warn, once for each host in a process, when a request without a key of ours sends an ``Authorization`` header
+    over plain ``http://``. Loopback and the opt-in give no warning."""
+    plain, host = _target(url)
+    if not plain or host in _other_token_hosts or (host and is_loopback_host(host)) or insecure_http_allowed(allow_insecure_http):
+        return
+    if any(header_name(name) == "authorization" and _text(value).strip() for name, value in _items(headers)):
+        _other_token_hosts.add(host)
+        logging.getLogger("fi").warning(
+            "The Authorization header is sent to %s over plain http://, where others can read it. Use https:// where you can.",
+            host or "this host",
+        )
 
 
 # --- redirects of ``requests`` calls ------------------------------------------------------------
@@ -334,9 +355,26 @@ def _url_origin(url: str) -> tuple[str, str, int]:
 
 
 def _is_loopback_url(url: str) -> bool:
+    """Names under ``.localhost`` do not count: a resolver may map them to another machine."""
     from urllib.parse import urlsplit
-    host = (urlsplit(url).hostname or "").lower().rstrip(".")
-    return host in ("localhost", "127.0.0.1", "::1") or host.endswith(".localhost")
+    return (urlsplit(url).hostname or "").lower() in ("localhost", "127.0.0.1", "::1")
+
+
+def _is_upgrade_to_https(url: str, target: str) -> bool:
+    """Whether ``target`` is ``https://`` on the host name of the ``http://`` address ``url``, on any port."""
+    scheme, host, _ = _url_origin(url)
+    target_scheme, target_host, _ = _url_origin(target)
+    return (scheme, target_scheme) == ("http", "https") and bool(host) and host == target_host
+
+
+def _changes_write(response: Any) -> bool:
+    """Whether ``requests`` would follow ``response`` with another request than the write that was sent: it keeps the
+    body only for 307 and 308, and sends a GET after 302 and 303, and after 301 for a POST."""
+    method = (response.request.method or "").upper()
+    if method in ("GET", "HEAD", "OPTIONS") or response.status_code in (307, 308):
+        return False
+    # The clients send ``{}`` for a write without data, so a DELETE after 301 stays the same without it.
+    return response.status_code != 301 or method == "POST" or response.request.body not in (None, "", b"", "{}", b"{}")
 
 
 def requests_redirect_check(
@@ -346,7 +384,10 @@ def requests_redirect_check(
 ) -> Callable[..., Any]:
     """A ``requests`` response hook that refuses to follow a redirect of a keyed request to plain ``http://`` that
     may not be sent (see :func:`requires_direct`), through a proxy, through a custom adapter, or to a different origin
-    (which would forward custom ``X-Api-Key`` / ``X-Secret-Key`` headers to a third party)."""
+    (which would forward custom ``X-Api-Key`` / ``X-Secret-Key`` headers to a third party). With the opt-in, a
+    redirect from ``http://`` to ``https://`` on the same host name is followed; the opt-in allows no other change of
+    origin. A redirect from one loopback address to another is followed. A redirect from ``http://`` to ``https://``
+    that would change a write (see :func:`_changes_write`) is refused."""
 
     def check(response, *args, **kwargs):
         if not getattr(response, "is_redirect", False):
@@ -374,18 +415,27 @@ def requests_redirect_check(
                 "API keys are not sent to a redirect target whose Location is (unreadable).",
             ) from exc
         requires_direct(joined, True, allow_insecure_http, ValueError)
-        # Refuse cross-origin redirects for keyed requests unless insecure HTTP
-        # opt-in was explicitly set or both endpoints are loopback (matching
-        # existing loopback redirect-hop contracts).
         if (
-            not allow_insecure_http
-            and response.url
-            and _url_origin(response.url) != _url_origin(joined)
-            and not (_is_loopback_url(response.url) and _is_loopback_url(joined))
+            response.url
+            and _url_origin(response.url) != _url_origin(target)
+            and not (_is_loopback_url(response.url) and _is_loopback_url(target))
+            and not (insecure_http_allowed(allow_insecure_http) and _is_upgrade_to_https(response.url, target))
         ):
+            address = redirect_origin_or_unreadable(target)
             raise refuse(
                 ValueError,
-                "API keys are not sent across origins on redirect.",
+                f"The redirect to {address} was not followed: API keys are not sent across origins on redirect. If that "
+                "is your server, use this address as the base URL.",
+            )
+        schemes = (_url_origin(response.url or "")[0], _url_origin(target)[0])
+        if schemes == ("http", "https") and _changes_write(response):
+            from fi.utils.errors import ChangedWriteError
+
+            address = redirect_origin_or_unreadable(target)
+            raise refuse(
+                ChangedWriteError,
+                f"The redirect of this {request.method} request to {address} with HTTP {response.status_code} was not "
+                "followed, because it does not pass on the request as it was sent. Use this address as the base URL.",
             )
         if requires_direct(target, True, allow_insecure_http, ValueError) is None:
             return response
@@ -612,3 +662,59 @@ def refuse_proxied_client(client: Any, url: Any, error: Callable[[str], Exceptio
             error,
             "API keys are not sent over http:// through a proxy. Send without a proxy, or use an https:// base URL.",
         )
+
+
+# --- clients of a self-hosted server: the fleet client and the token-authenticated sandbox client -----
+
+
+_PRIVATE_NETWORKS = tuple(
+    ipaddress.ip_network(network) for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")
+)
+_PRIVATE_SUFFIXES = (".svc.cluster.local", ".internal", ".home.arpa")
+_HOST_LABEL = re.compile(r"[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?")  # with "_", as in Docker Compose service names
+_warned_hosts: set = set()
+
+
+def is_private_host(host: str) -> bool:
+    """Whether ``host``, as written and in lower case, is a private host, judged without DNS: an address in one of
+    ``_PRIVATE_NETWORKS``, a name of one label, a name under one of ``_PRIVATE_SUFFIXES``, or a cluster name such as
+    ``console.team.svc``."""
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        return any(address.version == network.version and address in network for network in _PRIVATE_NETWORKS)
+    labels = host.split(".")
+    if not all(_HOST_LABEL.fullmatch(label) for label in labels) or _NUMERIC_HOST.match(host):
+        return False
+    return len(labels) == 1 or (len(labels) == 3 and labels[2] == "svc") or host.endswith(_PRIVATE_SUFFIXES)
+
+
+def judge_self_hosted_send(
+    client: Any, url: Any, headers: Any, allow_insecure_http: Any, error: Callable[[str], Exception]
+) -> None:
+    """Refuse a request that carries a key over plain ``http://`` to a public host, unless opted in. Loopback and
+    private hosts are allowed, private ones with one warning for each host in a process. How the request is routed
+    is left to ``client``. A client that answers in the process makes no connection and is not judged."""
+    if not carries_key(headers) or in_process_transport(client, url):
+        return
+    plain, host = _target(url)
+    if not plain or (host and is_loopback_host(host)):
+        return
+    allowed = insecure_http_allowed(allow_insecure_http)
+    if host and is_private_host(host):
+        if not allowed and host not in _warned_hosts:
+            _warned_hosts.add(host)
+            logging.getLogger("fi").warning(
+                "The API key is sent to %s over plain http://. Use https:// where you can, or set %s=1 to stop this "
+                "warning.", host, INSECURE_HTTP_ENV,
+            )
+        return
+    if host and host.isascii() and not _ambiguous_host(host) and not allowed:
+        raise refuse(
+            error,
+            f"API keys are not sent over http:// to {host}, which is not a private host. Use an https:// URL, or set "
+            f"{INSECURE_HTTP_ENV}=1 to allow it.",
+        )
+    requires_direct(url, True, allow_insecure_http, error)  # refuses a host that cannot be read safely

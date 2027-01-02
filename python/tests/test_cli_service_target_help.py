@@ -1,4 +1,4 @@
-"""Verify `futureagi` CLI help names the target service and credentials."""
+"""Verify `futureagi-py` help names the target service and credentials."""
 
 from __future__ import annotations
 

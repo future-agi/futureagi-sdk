@@ -12,7 +12,7 @@ check_scopes): today `sql` (the four SQL tools) and `epoch` (every product MCP
 tool in group epoch), and `skills` (including its SDK-only routes). Every scoped
 tool is mapped exactly once, with group, access, open-world,
 method, path, operationId, inputs, page caps and unwrap matching the product
-tool, and epoch descriptions equal to product tools.yaml byte for byte.
+tool.
 
 On top of that, each scope's operations and every definition they reach must
 project identically (sync_contract.project) from the product contract and from
@@ -130,7 +130,7 @@ def check(product: Path, sha: str) -> tuple[list[str], dict]:
     problems = []
     try:
         _names, in_scope, _unscoped = sync_scoped_contract.check_scopes(
-            product_spec, raw[SWAGGER], manifest, raw[TOOLS_YAML], entries)
+            product_spec, raw[SWAGGER], manifest, entries)
     except (ValueError, CatalogError, KeyError, TypeError, yaml.YAMLError) as exc:
         problems.append(f"scoped catalog check: {exc}")
         in_scope = None
@@ -149,7 +149,7 @@ BUCKETS = {"a", "b", "c"}
 
 def live_coverage(entries: list) -> tuple[dict | None, list[str]]:
     """The committed live coverage table, and what is wrong with it: it must name exactly
-    the catalog's epoch-group operations, each in bucket a, b or c; a b entry carries the
+    the catalog's epoch-group operations with an SDK method, each in bucket a, b or c; a b entry carries the
     "refusal-only" status, the table names what the b entries wait for (`tracking`), and a c
     entry carries its reason."""
     try:
@@ -164,6 +164,7 @@ def live_coverage(entries: list) -> tuple[dict | None, list[str]]:
         entry["id"]
         for entry in entries
         if isinstance(((entry.get("surfaces") or {}).get("mcp")), dict) and entry["surfaces"]["mcp"].get("group") == "epoch"
+        and entry["surfaces"].get("sdk") is not False
     }
     problems = []
     if set(operations) != epoch:

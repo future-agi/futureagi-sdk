@@ -326,3 +326,59 @@ def test_redacted_errors_and_retries_omit_provider_text_from_logs(tmp_path, capl
     assert marker in str(async_exc.value)
     assert async_cap.errors[0].status_code == 400
     assert marker not in str(async_cap.errors[0])
+
+
+def test_redacted_raw_responses_do_not_hand_response_bytes_to_callbacks(tmp_path) -> None:
+    marker = "RAW-REPLY-MARKER-7"
+    file_bytes = json.dumps(
+        {"response": {"body": {"choices": [{"message": {"role": "assistant", "content": marker}}]}}}
+    ).encode() + b"\n"
+    headers = {"x-agentcc-request-id": "req-raw-redact", "x-agentcc-provider": "openai"}
+
+    def _check(cap: _CaptureCallback, recorder: RequestRecorder) -> None:
+        assert [r.status_code for r in cap.responses] == [200, 200]
+        for resp in cap.responses:
+            assert resp.body is None
+            assert resp.agentcc is not None and resp.agentcc.http_response is None
+            assert resp.agentcc.request_id == "req-raw-redact"
+        recorder.save()
+        saved = (tmp_path / "rec.json").read_text()
+        assert marker not in saved
+        assert "AUDIO-BYTES" not in saved
+
+    with respx.mock:
+        respx.get(f"{BASE}/v1/files/file-1/content").mock(
+            return_value=httpx.Response(200, content=file_bytes, headers=headers)
+        )
+        respx.post(f"{BASE}/v1/audio/speech").mock(
+            return_value=httpx.Response(200, content=b"AUDIO-BYTES", headers=headers)
+        )
+
+        cap = _CaptureCallback()
+        recorder = RequestRecorder(str(tmp_path / "rec.json"))
+        gw = Gateway(api_key=KEY, base_url=BASE, max_retries=0, redact_messages=True, callbacks=[cap, recorder])
+        assert gw.files.content("file-1") == file_bytes
+        assert gw.audio.speech.create(model="tts-1", input="hello", voice="alloy") == b"AUDIO-BYTES"
+        _check(cap, recorder)
+
+        async_cap = _CaptureCallback()
+        async_recorder = RequestRecorder(str(tmp_path / "rec.json"))
+
+        async def _run() -> None:
+            agw = AsyncGateway(
+                api_key=KEY, base_url=BASE, max_retries=0, redact_messages=True, callbacks=[async_cap, async_recorder]
+            )
+            assert await agw.files.content("file-1") == file_bytes
+            assert await agw.audio.speech.create(model="tts-1", input="hello", voice="alloy") == b"AUDIO-BYTES"
+
+        asyncio.run(_run())
+        _check(async_cap, async_recorder)
+
+    # Without redaction the raw bytes are still delivered as the callback body.
+    with respx.mock:
+        respx.get(f"{BASE}/v1/files/file-1/content").mock(
+            return_value=httpx.Response(200, content=file_bytes, headers=headers)
+        )
+        plain = _CaptureCallback()
+        Gateway(api_key=KEY, base_url=BASE, max_retries=0, callbacks=[plain]).files.content("file-1")
+        assert plain.responses[0].body == file_bytes

@@ -89,11 +89,13 @@ def test_changed_modules_and_tests_are_in_the_lint_and_typescript_gates():
         "python/consumer/context_consumer.py",
     ):
         assert path in lint
-    # Retain the target platform test job *and* run Skills suites after building
-    # (the no-OTel fixture packs dist). Do not widen the target's frozen test scope.
+    # Together the three steps run every TypeScript suite: those outside src/__tests__, its
+    # subdirectories after building (the no-OTel fixture packs dist), and its top level.
     ts = commands(jobs["typescript"])
-    assert "pnpm test -- src/platform" in ts
-    assert ts.index("pnpm run build") < ts.index("pnpm exec jest --runInBand src/__tests__/r3_l10 src/__tests__/telemetry")
+    subdirectories = "pnpm exec jest --runInBand --testPathPattern 'src/__tests__/[^/]+/'"
+    assert "pnpm exec jest --testPathIgnorePatterns '/src/__tests__/'" in ts
+    assert ts.index("pnpm run build") < ts.index(subdirectories)
+    assert r"pnpm exec jest --runInBand --testPathPattern 'src/__tests__/[^/]+\.test\.ts$'" in ts
 
 
 def test_installed_package_gate_exercises_cli_action_and_public_types():
@@ -112,11 +114,16 @@ def test_public_pr_jobs_stay_on_github_hosted_isolated_runners():
 
 
 @pytest.mark.parametrize(
-    ("project", "transport_status", "allowed"),
-    [("fagi-omega-staging", 0, True), ("other-project", 0, False), ("", 7, False)],
+    ("expected_project", "project", "transport_status", "allowed"),
+    [
+        ("example-sdk-test-project", "example-sdk-test-project", 0, True),
+        ("example-sdk-test-project", "other-project", 0, False),
+        ("example-sdk-test-project", "", 7, False),
+        ("", "example-sdk-test-project", 0, False),
+    ],
 )
 def test_cloud_guard_checks_metadata_and_fails_closed(
-    tmp_path, project, transport_status, allowed
+    tmp_path, expected_project, project, transport_status, allowed
 ):
     action = yaml.safe_load(
         (ROOT / ".github/actions/require-sdk-test-vm/action.yml").read_text()
@@ -132,6 +139,7 @@ def test_cloud_guard_checks_metadata_and_fails_closed(
         env={
             **os.environ,
             "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "SDK_TEST_GCP_PROJECT": expected_project,
             "SYNTHETIC_PROJECT": project,
             "SYNTHETIC_STATUS": str(transport_status),
         },

@@ -10,7 +10,17 @@
 //     }
 //   }
 
-import { ModelsResource } from "./base";
+import type { ModelListResponse } from "../models";
+import type { RequestOptions } from "../transport";
+import { ModelsResource, type ModelsListParams } from "./base";
 
 /** `client.models`: every generated `models.*` method, plus the hand-written additions in this file. */
-export class Models extends ModelsResource {}
+export class Models extends ModelsResource {
+  /**
+   * List the LLM models available to prompts and evaluations, with their providers. The request options are the second
+   * argument; without one, they are also read from the first, where they were in 0.4.0.
+   */
+  override list(params?: ModelsListParams | RequestOptions, options?: RequestOptions): Promise<ModelListResponse> {
+    return super.list((params ?? {}) as ModelsListParams, options ?? (params as RequestOptions));
+  }
+}

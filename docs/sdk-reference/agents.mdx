@@ -237,6 +237,9 @@ client.agents.connect(
     subfolder: str | None | NotGiven = NOT_GIVEN,
     entry: str | None | NotGiven = NOT_GIVEN,
     env_values: dict[str, Any] | None | NotGiven = NOT_GIVEN,
+    required_env_names: list[str] | None | NotGiven = NOT_GIVEN,
+    required_env_choices: list[list[str]] | None | NotGiven = NOT_GIVEN,
+    files: list[dict[str, Any]] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -263,6 +266,9 @@ export interface AgentsConnectParams {
   subfolder?: string | null;
   entry?: string | null;
   env_values?: Record<string, unknown> | null;
+  required_env_names?: Array<string> | null;
+  required_env_choices?: Array<Array<string>> | null;
+  files?: Array<Record<string, unknown>> | null;
 }
 ```
 
@@ -286,6 +292,9 @@ export interface AgentsConnectParams {
 <ParamField body="subfolder" type="string" optional />
 <ParamField body="entry" type="string" optional />
 <ParamField body="env_values" type="object" optional />
+<ParamField body="required_env_names" type="string[]" optional />
+<ParamField body="required_env_choices" type="string[][]" optional />
+<ParamField body="files" type="object[]" optional />
 
 #### Returns
 
@@ -399,6 +408,7 @@ client.agents.create(
     livekit_agent_name: str | None | NotGiven = NOT_GIVEN,
     livekit_config_json: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     livekit_max_concurrency: int | None | NotGiven = NOT_GIVEN,
+    vapi_public_key: str | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
     options: RequestOptions | None = None,
@@ -440,6 +450,7 @@ export interface AgentsCreateParams {
   livekit_agent_name?: string | null;
   livekit_config_json?: Record<string, unknown> | null;
   livekit_max_concurrency?: number | null;
+  vapi_public_key?: string | null;
 }
 ```
 
@@ -478,6 +489,7 @@ export interface AgentsCreateParams {
 <ParamField body="livekit_agent_name" type="string" optional />
 <ParamField body="livekit_config_json" type="object" optional />
 <ParamField body="livekit_max_concurrency" type="integer" optional />
+<ParamField body="vapi_public_key" type="string" optional />
 
 #### Returns
 
@@ -620,10 +632,10 @@ for await (const item of client.agents.list()) {
 client.agents.list(
     *,
     search: str | None | NotGiven = NOT_GIVEN,
-    agent_type: list[Literal['voice', 'text']] | None | NotGiven = NOT_GIVEN,
-    source: list[Literal['github', 'archive', 'livekit', 'vapi', 'retell', 'bland', 'eleven_labs', 'phone']] | None | NotGiven = NOT_GIVEN,
-    environments: list[Literal['with', 'without']] | None | NotGiven = NOT_GIVEN,
-    observe: list[Literal['linked', 'not_linked']] | None | NotGiven = NOT_GIVEN,
+    agent_type: Literal['voice', 'text'] | list[Literal['voice', 'text']] | None | NotGiven = NOT_GIVEN,
+    source: Literal['github', 'archive', 'livekit', 'vapi', 'retell', 'bland', 'eleven_labs', 'phone'] | list[Literal['github', 'archive', 'livekit', 'vapi', 'retell', 'bland', 'eleven_labs', 'phone']] | None | NotGiven = NOT_GIVEN,
+    environments: Literal['with', 'without'] | list[Literal['with', 'without']] | None | NotGiven = NOT_GIVEN,
+    observe: Literal['linked', 'not_linked'] | list[Literal['linked', 'not_linked']] | None | NotGiven = NOT_GIVEN,
     agent_definition_id: str | None | NotGiven = NOT_GIVEN,
     limit: int | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
@@ -636,10 +648,10 @@ client.agents.list(params: AgentsListParams = {}, options?: RequestOptions): Pag
 
 export interface AgentsListParams {
   search?: string | null;
-  agent_type?: Array<"voice" | "text"> | null;
-  source?: Array<"github" | "archive" | "livekit" | "vapi" | "retell" | "bland" | "eleven_labs" | "phone"> | null;
-  environments?: Array<"with" | "without"> | null;
-  observe?: Array<"linked" | "not_linked"> | null;
+  agent_type?: "voice" | "text" | Array<"voice" | "text"> | null;
+  source?: "github" | "archive" | "livekit" | "vapi" | "retell" | "bland" | "eleven_labs" | "phone" | Array<"github" | "archive" | "livekit" | "vapi" | "retell" | "bland" | "eleven_labs" | "phone"> | null;
+  environments?: "with" | "without" | Array<"with" | "without"> | null;
+  observe?: "linked" | "not_linked" | Array<"linked" | "not_linked"> | null;
   agent_definition_id?: string | null;
   limit?: number | null;
 }
@@ -718,6 +730,7 @@ client.agents.update(
     livekit_agent_name: str | None | NotGiven = NOT_GIVEN,
     livekit_config_json: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     livekit_max_concurrency: int | None | NotGiven = NOT_GIVEN,
+    vapi_public_key: str | None | NotGiven = NOT_GIVEN,
     epoch_constraints: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     extra_query: dict[str, Any] | None = None,
     extra_body: dict[str, Any] | None = None,
@@ -758,6 +771,7 @@ export interface AgentsUpdateParams {
   livekit_agent_name?: string | null;
   livekit_config_json?: Record<string, unknown> | null;
   livekit_max_concurrency?: number | null;
+  vapi_public_key?: string | null;
   epoch_constraints?: Record<string, unknown> | null;
 }
 ```
@@ -798,6 +812,7 @@ export interface AgentsUpdateParams {
 <ParamField body="livekit_agent_name" type="string" optional />
 <ParamField body="livekit_config_json" type="object" optional />
 <ParamField body="livekit_max_concurrency" type="integer" optional />
+<ParamField body="vapi_public_key" type="string" optional />
 <ParamField body="epoch_constraints" type="object" optional />
 
 #### Returns
@@ -1174,6 +1189,7 @@ client.agents.versions.create(
     livekit_agent_name: str | None | NotGiven = NOT_GIVEN,
     livekit_config_json: dict[str, Any] | None | NotGiven = NOT_GIVEN,
     livekit_max_concurrency: int | None | NotGiven = NOT_GIVEN,
+    vapi_public_key: str | None | NotGiven = NOT_GIVEN,
     source_version_id: str | None | NotGiven = NOT_GIVEN,
     commit_message: str | None | NotGiven = NOT_GIVEN,
     observability_enabled: bool | None | NotGiven = NOT_GIVEN,
@@ -1208,6 +1224,7 @@ export interface AgentsVersionsCreateParams {
   livekit_agent_name?: string | null;
   livekit_config_json?: Record<string, unknown> | null;
   livekit_max_concurrency?: number | null;
+  vapi_public_key?: string | null;
   source_version_id?: string | null;
   commit_message?: string | null;
   observability_enabled?: boolean | null;
@@ -1242,6 +1259,7 @@ export interface AgentsVersionsCreateParams {
 <ParamField body="livekit_agent_name" type="string" optional />
 <ParamField body="livekit_config_json" type="object" optional />
 <ParamField body="livekit_max_concurrency" type="integer" optional />
+<ParamField body="vapi_public_key" type="string" optional />
 <ParamField body="source_version_id" type="string" optional />
 <ParamField body="commit_message" type="string" optional />
 <ParamField body="observability_enabled" type="boolean" optional />

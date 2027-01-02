@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 import os
+import random
 import threading as _threading
 import time
 from abc import ABC, abstractmethod
@@ -22,15 +25,75 @@ from fi.utils.constants import (
     DEFAULT_MAX_QUEUE,
     DEFAULT_MAX_WORKERS,
     DEFAULT_TIMEOUT,
+    MAX_CONNECT_TIMEOUT,
     SECRET_KEY_ENVVAR_NAME,
 )
-from fi.utils.errors import MissingAuthError
+from fi.utils.errors import EmptyBaseURLError as _EmptyBaseURLError, MissingAuthError
 from fi.utils.executor import BoundedExecutor
 from fi.utils import _http_guard as _guard
+from fi.utils._header_values import trimmed as _trimmed, unusable_header_text as _unusable_header_text
+from fi.utils._retry_after import retry_after_seconds as _retry_after_seconds
 from fi.utils._user_agent import merge_headers as _merge_headers
 from fi.utils.utils import ApiKeyName
 
 _redirect_origin = _guard.redirect_origin_or_unreadable
+
+_MAX_RETRY_AFTER_SECONDS = 60.0
+
+# Held while a client is renewed in a forked process, so that no other thread sends on it halfway.
+_RENEW_LOCK = _threading.Lock()
+
+
+def _refuse_unusable_header(exc: Exception, headers) -> None:
+    """Raise ``InvalidHeader`` without the header value when ``exc`` quotes one that cannot be sent."""
+    text = _unusable_header_text(exc, headers) if isinstance(exc, ValueError) else None
+    if text is not None:
+        raise _requests.exceptions.InvalidHeader(text) from None
+
+
+def _limit_connect(timeout, client_timeout):
+    """``timeout`` as ``requests`` takes it, with opening the connection limited to ``MAX_CONNECT_TIMEOUT`` seconds.
+    A caller's own ``(connect, read)`` pair and ``None`` (no limit) are kept. When the client has one of these as its
+    ``client_timeout``, its connect limit also holds for a request with a number of its own. Only for a request
+    without a body: ``urllib3`` keeps the connect limit on the socket until the whole body is written."""
+    if not isinstance(timeout, (int, float)):
+        return timeout
+    if isinstance(client_timeout, (int, float)):
+        limit = MAX_CONNECT_TIMEOUT
+    else:
+        limit = client_timeout[0] if isinstance(client_timeout, (tuple, list)) else None
+    return (timeout if limit is None else min(timeout, limit), timeout)
+
+
+class EmptyBaseURLError(_EmptyBaseURLError, _requests.exceptions.MissingSchema):
+    """``fi.utils.errors.EmptyBaseURLError`` from the clients that send with ``requests``. It is also the error that
+    0.9.0 raised here, so ``except requests.exceptions.RequestException`` and ``except OSError`` still catch it. It
+    is not in ``fi.utils.errors``, because ``fi.Client`` imports that module and does not load ``requests``."""
+
+
+def _explain_missing_address(exc: Exception, url: str) -> None:
+    """Raise ``EmptyBaseURLError`` when ``exc`` says that ``url`` is only a path: the base URL in front of it is blank."""
+    if isinstance(exc, _requests.exceptions.MissingSchema) and url.startswith("/"):
+        raise EmptyBaseURLError() from None
+
+
+def _parse_retry_after_seconds(header_value: str | None) -> float | None:
+    """Parse an HTTP Retry-After header (seconds or HTTP-date) clamped to [0, 60]s."""
+    seconds = _retry_after_seconds(header_value, past=0.0)
+    return None if seconds is None else min(seconds, _MAX_RETRY_AFTER_SECONDS)
+
+
+def _rate_limit_delay(response: Response, attempt: int, base_delay: float) -> float:
+    """Compute sleep seconds before retrying a 429 response."""
+    retry_after = _parse_retry_after_seconds(
+        response.headers.get("Retry-After") if response.headers is not None else None
+    )
+    if retry_after is not None:
+        return retry_after
+    base = max(float(base_delay), 0.1)
+    jitter = random.uniform(0.0, base * 0.25)
+    return min(base * (2**attempt) + jitter, _MAX_RETRY_AFTER_SECONDS)
+
 
 T = TypeVar("T")
 U = TypeVar("U")
@@ -147,6 +210,7 @@ class HttpClient:
     ):
         self._allow_insecure_http = allow_insecure_http
         self._base_url = base_url.rstrip("/") if base_url else get_base_url().rstrip("/")
+        self._owns_session = not session
         self._session = session or FuturesSession(
             executor=BoundedExecutor(
                 bound=kwargs.get("max_queue", DEFAULT_MAX_QUEUE),
@@ -156,6 +220,7 @@ class HttpClient:
         self._default_headers = dict(default_headers) if default_headers else {}
         self._user_agent = user_agent
         self._default_timeout = kwargs.get("timeout", DEFAULT_TIMEOUT)
+        self._pid = os.getpid()
         _judge_session_chain(self._session)
 
     def _request_headers(
@@ -178,11 +243,25 @@ class HttpClient:
             session = inner
         return session if isinstance(session, _requests.Session) else None
 
+    def _renew_after_fork(self) -> None:
+        """Leave the parent process its worker threads, which do not exist here, and its open connections, on which
+        both processes would read each other's answers. A session passed in is left as it is."""
+        with _RENEW_LOCK:
+            if self._pid == os.getpid():
+                return  # another thread did it
+            if self._owns_session:
+                self._session.executor.renew()
+                for adapter in self._session.adapters.values():
+                    adapter.close()
+            self._pid = os.getpid()
+
     def _send(self, method: str, url: str, headers: Dict[str, str], params: Dict, json, data, files, timeout) -> Response:
         """Send one attempt. With a ``requests`` session, the session's authentication runs once, while the session
         prepares the request, and the prepared request is judged right after it, on the object that is sent. An
         exception raised after a response was received in this attempt (a redirect hop that failed, for example) is
         marked so that the request is not sent again (see :func:`_never_sent`)."""
+        if self._pid != os.getpid():
+            self._renew_after_fork()
         session = self._session_for_headers()
         _judge_session_chain(self._session)
         kwargs: Dict
@@ -215,12 +294,14 @@ class HttpClient:
                 json=json,
                 data=data,
                 files=files,
-                timeout=timeout,
+                timeout=timeout if json or data or files else _limit_connect(timeout, self._default_timeout),
                 **kwargs,
             ).result()
         except Exception as exc:
             if judging is not None and judging.answered:
                 _mark_answered(exc)
+            _refuse_unusable_header(exc, headers)
+            _explain_missing_address(exc, url)
             raise
 
     def request(
@@ -248,6 +329,10 @@ class HttpClient:
         sending, a chunked-encoding or protocol error, an error raised by
         session authentication or by a response hook), because the server may
         already be running the request and would run it twice.
+
+        One status is an exception: after HTTP 429 a GET waits (``Retry-After``,
+        at most 60 seconds) and is sent again, unless
+        ``config.wait_on_rate_limit`` is False. A write is sent only once.
         """
 
         url = config.url
@@ -263,10 +348,20 @@ class HttpClient:
         for attempt in range(config.retry_attempts):
             try:
                 response = self._send(config.method.value, url, headers, params, json, data, files, timeout)
+                if (
+                    response is not None
+                    and getattr(response, "status_code", None) == 429
+                    and config.method == HttpMethod.GET
+                    and config.wait_on_rate_limit
+                    and attempt < config.retry_attempts - 1
+                ):
+                    time.sleep(_rate_limit_delay(response, attempt, config.retry_delay))
+                    continue
                 break
             except Exception as exc:
                 if (
                     getattr(exc, "code", None) == _guard.ERROR_CODE
+                    or isinstance(exc, EmptyBaseURLError)
                     or attempt == config.retry_attempts - 1
                     or not _may_resend(config.method.value, exc, url, params)
                 ):
@@ -302,6 +397,7 @@ class APIKeyAuth(HttpClient):
         secret_key = fi_secret_key or os.environ.get(SECRET_KEY_ENVVAR_NAME)
         if api_key is None or secret_key is None:
             raise MissingAuthError(api_key, secret_key)
+        api_key, secret_key = _trimmed(api_key), _trimmed(secret_key)
         self._fi_api_key = api_key
         self._fi_secret_key = secret_key
 
@@ -360,23 +456,33 @@ class APIKeyManager(APIKeyAuth):
         self._api_keys: Dict[ApiKeyName, Optional[str]] = {
             key: os.getenv(key.value) for key in ApiKeyName
         }
+        self._set_here: set[ApiKeyName] = set()
+
+    def _key(self, provider: ApiKeyName) -> Optional[str]:
+        """The key of ``provider``, an ``ApiKeyName`` or its text. One that was not set when this process-wide
+        manager was created is looked up again; a value given to ``set_api_key`` stays, also an empty one."""
+        key = self._api_keys.get(provider)
+        if key or provider in self._set_here:
+            return key
+        return os.getenv(getattr(provider, "value", provider), key)
 
     def get_api_key(self, provider: ApiKeyName) -> Optional[str]:
         if provider not in self._api_keys:
             raise ValueError(f"Provider {provider} not found in API keys")  # noqa: E713
-        return self._api_keys[provider]
+        return self._key(provider)
 
     def set_api_key(self, provider: ApiKeyName, key: str) -> None:
         self._api_keys[provider] = key
+        self._set_here.add(provider)
 
     def validate_required_keys(self, required_providers: list[ApiKeyName]) -> bool:
         if not required_providers:
             return True
 
         missing_keys = [
-            provider.value
+            str(getattr(provider, "value", provider))
             for provider in required_providers
-            if provider not in self._api_keys
+            if not self._key(provider)
         ]
 
         if missing_keys:
@@ -391,6 +497,12 @@ def _prepare(session: _requests.Session, request: _requests.Request, allow_insec
         return session.prepare_request(request)
     except _requests.exceptions.InvalidURL:
         _guard.requires_direct(request.url, True, allow_insecure_http, ValueError)
+        raise
+    except _requests.exceptions.InvalidHeader as exc:
+        _refuse_unusable_header(exc, request.headers or {})
+        raise
+    except _requests.exceptions.MissingSchema as exc:
+        _explain_missing_address(exc, request.url)
         raise
 
 
@@ -500,6 +612,8 @@ def _judge_prepared(
     mode = _guard.requires_direct(prepared.url, keyed, allow_insecure_http, ValueError)
     if mode is not None and type(session.get_adapter(prepared.url)) is not HTTPAdapter:
         raise _guard.refuse(ValueError, "API keys are not sent over http:// through a custom adapter. Use an https:// base URL.")
+    if not keyed:
+        _guard.warn_other_token(prepared.url, prepared.headers, allow_insecure_http)
     return keyed, mode
 
 
@@ -528,7 +642,11 @@ def _send_prepared(
     _judge_session_sends(session)
     hooks.insert(0, _guard.requests_redirect_check(keyed, allow_insecure_http, session))
     hooks.insert(0, _judged_connection_hook(allow_insecure_http))
-    return session.send(prepared, timeout=timeout, allow_redirects=True, **settings)
+    try:
+        return session.send(prepared, timeout=timeout, allow_redirects=True, **settings)
+    except ValueError as exc:
+        _refuse_unusable_header(exc, prepared.headers)
+        raise
 
 
 def _may_add_key_later(session: _requests.Session, url: str, hooks=None) -> bool:
@@ -725,6 +843,7 @@ def _unprepared_kwargs(url: str, headers: Dict[str, str], allow_insecure_http: O
     """Extra arguments for a session object that is not a ``requests`` session: judged on ``headers`` alone."""
     keyed = _guard.carries_key(headers)
     if not keyed:
+        _guard.warn_other_token(url, headers, allow_insecure_http)
         return {}
     kwargs: Dict = {"hooks": {"response": _guard.requests_redirect_check(keyed, allow_insecure_http)}}
     if _guard.requires_direct(url, keyed, allow_insecure_http, ValueError):

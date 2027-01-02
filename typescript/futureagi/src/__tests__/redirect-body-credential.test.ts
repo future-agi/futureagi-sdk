@@ -441,7 +441,7 @@ describe("ProviderAPIKeyClient.setApiKey", () => {
     const signIn = await target(() => ok("text/html", "<html>Sign in</html>"));
     const site = await target(() => redirect(302, `https://${SHIM}:${signIn.port}/login`));
 
-    await expect(setAt(site)).rejects.toThrow("Provider key write was not acknowledged");
+    await expect(setAt(site)).rejects.toThrow("answered with a web page (after a redirect to");
     expect(site.requests.map((head) => head.split("\r\n")[0])).toEqual(["POST /model-hub/api-keys/ HTTP/1.1"]);
     expect(signIn.requests.map((head) => head.split("\r\n")[0])).toEqual(["GET /login HTTP/1.1"]);
   });

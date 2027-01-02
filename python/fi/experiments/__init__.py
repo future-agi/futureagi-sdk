@@ -38,7 +38,22 @@ _DATASET_EXPORTS = frozenset(
 )
 
 
+_REPORTER_EXPORTS = frozenset(
+    {
+        "ExperimentReport",
+        "ExperimentTestRecord",
+        "ExperimentTestReporter",
+        "PytestExperimentReporter",
+        "ScoreInput",
+    }
+)
+
+
 def __getattr__(name: str):
+    if name in _REPORTER_EXPORTS:
+        from fi.experiments import reporter as _rep
+
+        return getattr(_rep, name)
     if name in _EXPERIMENT_EXPORTS:
         from fi.platform.resources import experiments as _exp
 
@@ -50,4 +65,35 @@ def __getattr__(name: str):
     raise AttributeError(f"module 'fi.experiments' has no attribute {name!r}")
 
 
-__all__ = sorted(_EXPERIMENT_EXPORTS | _DATASET_EXPORTS)
+__all__ = [
+    "COLUMN_TERMINAL",
+    "EXPERIMENT_TERMINAL",
+    "A2ASource",
+    "AgentSource",
+    "ApiSource",
+    "AsyncExperimentRun",
+    "AsyncExperiments",
+    "ClassifySource",
+    "CodeSource",
+    "ConditionalSource",
+    "EvalMetric",
+    "ExperimentEvalInput",
+    "ExperimentReport",
+    "ExperimentRun",
+    "ExperimentSource",
+    "ExperimentTestRecord",
+    "ExperimentTestReporter",
+    "ExperimentType",
+    "Experiments",
+    "ExtractEntitiesSource",
+    "ExtractJsonSource",
+    "HarnessSource",
+    "HttpSource",
+    "InlineMessagesSource",
+    "McpToolSource",
+    "PromptSource",
+    "PytestExperimentReporter",
+    "ScoreInput",
+    "VectorDBSource",
+    "VoiceSource",
+]

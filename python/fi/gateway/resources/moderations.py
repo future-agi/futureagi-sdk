@@ -1,4 +1,9 @@
-"""Moderations resource."""
+"""Moderations resource.
+
+The Future AGI gateway serves no ``/v1/moderations`` route, so ``create`` raises ``NotFoundError`` there. It
+works with a server that has the OpenAI route. On the gateway, a content moderation guardrail checks requests
+and answers.
+"""
 
 from __future__ import annotations
 
@@ -10,7 +15,7 @@ from fi.gateway.types.moderation import ModerationResponse
 
 
 class Moderations:
-    """Sync moderations resource."""
+    """Sync moderations resource. The Future AGI gateway has no such route: ``create`` raises ``NotFoundError``."""
 
     def __init__(self, client: Any) -> None:
         self._client = client
@@ -43,7 +48,7 @@ class Moderations:
 
 
 class AsyncModerations:
-    """Async moderations resource."""
+    """Async moderations resource. The Future AGI gateway has no such route: ``create`` raises ``NotFoundError``."""
 
     def __init__(self, client: Any) -> None:
         self._client = client

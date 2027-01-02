@@ -40,4 +40,49 @@ export {
   type ExtractEntitiesSource,
   type ExtractJsonSource,
   type VectorDBSource,
+  type DatasetExample,
+  type DatasetExamplesResult,
+  type GetExamplesOptions,
 } from "../platform/resources/datasets";
+
+export {
+  runExperiment,
+  type EvaluatorFn,
+  type EvaluatorOutput,
+  type EvaluatorResult,
+  type ExperimentDatasetRow,
+  type ExperimentEvaluator,
+  type LocalExperimentResult,
+  type LocalExperimentRowResult,
+  type LocalExperimentSummary,
+  type NamedEvaluator,
+  type RunExperimentParams,
+} from "./runner";
+
+export {
+  clearExperimentAttachments,
+  createJestExperimentReporter,
+  createVitestExperimentReporter,
+  ExperimentTestReporter,
+  getExperimentAttachment,
+  JestExperimentReporter,
+  recordExperimentResult,
+  VitestExperimentReporter,
+  type ExperimentAttachment,
+  type ExperimentReport,
+  type ExperimentReporterOptions,
+  type ExperimentReportSummary,
+  type ExperimentRunProvenance,
+  type ExperimentScoreInput,
+  type ExperimentTestProvenance,
+  type ExperimentTestRecord,
+  type ExperimentTestScore,
+  type ExperimentTestStatus,
+  type JestAssertionResultLike,
+  type JestTestResultLike,
+  type RecordTestInput,
+  type VitestTaskLike,
+  type VitestTestCaseLike,
+} from "./reporter";
+
+export { type VerdictWord } from "./verdict";

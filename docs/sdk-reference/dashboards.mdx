@@ -333,6 +333,7 @@ client.dashboards.query(
     workflow: Literal['observability', 'dataset', 'simulation'] | None | NotGiven = NOT_GIVEN,
     project_ids: list[str] | None | NotGiven = NOT_GIVEN,
     granularity: Literal['minute', 'hour', 'day', 'week', 'month'] | None | NotGiven = NOT_GIVEN,
+    query_mode: Literal['time_series', 'distribution'] | None | NotGiven = NOT_GIVEN,
     filters: list[dict[str, Any]] | None | NotGiven = NOT_GIVEN,
     breakdowns: list[dict[str, Any]] | None | NotGiven = NOT_GIVEN,
     allow_sampled: bool | None | NotGiven = NOT_GIVEN,
@@ -352,6 +353,7 @@ export interface DashboardsQueryParams {
   workflow?: "observability" | "dataset" | "simulation" | null;
   project_ids?: Array<string> | null;
   granularity?: "minute" | "hour" | "day" | "week" | "month" | null;
+  query_mode?: "time_series" | "distribution" | null;
   filters?: Array<Record<string, unknown>> | null;
   breakdowns?: Array<Record<string, unknown>> | null;
   allow_sampled?: boolean | null;
@@ -369,6 +371,7 @@ export interface DashboardsQueryParams {
 <ParamField body="workflow" type="string" optional enum={["observability", "dataset", "simulation"]} />
 <ParamField body="project_ids" type="string[]" optional />
 <ParamField body="granularity" type="string" optional enum={["minute", "hour", "day", "week", "month"]} />
+<ParamField body="query_mode" type="string" optional enum={["time_series", "distribution"]} />
 <ParamField body="filters" type="object[]" optional />
 <ParamField body="breakdowns" type="object[]" optional />
 <ParamField body="allow_sampled" type="boolean" optional />

@@ -472,6 +472,8 @@ Set the value of a single dataset cell. Use this to correct one value; add_datas
 
 **MCP tool**: `update_dataset_cell`
 
+`new_value` is required.
+
 <CodeGroup>
 
 ```python Python
@@ -479,6 +481,7 @@ result = client.datasets.cells.update(
     "your-dataset-id",
     row_id="your-row-id",
     column_id="your-column-id",
+    new_value="Corrected answer",
 )
 ```
 
@@ -486,6 +489,7 @@ result = client.datasets.cells.update(
 const result = await client.datasets.cells.update("your-dataset-id", {
   row_id: "your-row-id",
   column_id: "your-column-id",
+  new_value: "Corrected answer",
 });
 ```
 

@@ -3,6 +3,9 @@
 Executes a full dataset lifecycle round-trip against a live Future AGI
 workspace (`FI_BASE_URL`): create dataset -> add columns -> add rows ->
 run evaluation & wait -> read per-row results & dataset table -> delete cleanup.
+
+`FI_STAGING_EVAL_TEMPLATE_ID` must name an evaluator that reads "input",
+"output" or both.
 """
 from __future__ import annotations
 
@@ -64,13 +67,18 @@ def run_staging_dataset_gate(
         )
         dataset_id = _extract_dataset_id(created)
 
-        client.datasets.columns.add(
+        added_columns = client.datasets.columns.add(
             dataset_id,
             new_columns_data=[
                 {"name": "input", "data_type": "text"},
                 {"name": "output", "data_type": "text"},
             ],
         )
+        # The platform maps evaluator inputs to column IDs, not names.
+        column_ids = {
+            _field(column, "name"): _field(column, "id")
+            for column in _field(added_columns, "data")
+        }
 
         # `datasets.rows.add` emits BetaWarning; catch it locally so `-W error`
         # still rejects unexpected warnings in dependencies or SDK code.
@@ -92,6 +100,7 @@ def run_staging_dataset_gate(
             dataset_id,
             name="staging-gate-eval",
             template_id=eval_template_id,
+            config={"mapping": {"input": column_ids["input"], "output": column_ids["output"]}},
             run=True,
             wait=True,
             timeout=timeout,

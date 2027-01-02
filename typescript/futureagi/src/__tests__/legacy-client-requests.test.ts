@@ -112,6 +112,31 @@ describe('Dataset.download', () => {
         });
     });
 
+    test.each(['json', 'jsonl'] as const)('writes requested %s format with structured values', async format => {
+        await withApi(req => {
+            const page = Number(new URL(req.url!, 'http://localhost').searchParams.get('current_page_index'));
+            return { result: {
+                column_config: [{ id: 'payload', name: 'payload', data_type: 'json' }],
+                table: page === 0 ? [{ row_id: 'row-1', payload: { cell_value: { x: [1] } } }] : [],
+                metadata: { has_more: false },
+            } };
+        }, async fiBaseUrl => {
+            const ds = new Dataset({ ...credentials, fiBaseUrl, datasetConfig, retryAttempts: 1 });
+            const dir = mkdtempSync(join(tmpdir(), 'dataset-download-format-'));
+            const file = join(dir, `rows.${format}`);
+            try {
+                await ds.download(file, false, format);
+                const parsed = format === 'json'
+                    ? JSON.parse(readFileSync(file, 'utf8'))
+                    : readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+                expect(parsed).toEqual([{ payload: { x: [1] } }]);
+            } finally {
+                await ds.close();
+                rmSync(dir, { recursive: true, force: true });
+            }
+        });
+    });
+
     const largeMarkers = Array.from({ length: 2500 }, (_, i) => `large-row-${i}`);
 
     test.each([
@@ -246,6 +271,46 @@ test('createNewVersion sends one draft after a committed write returns 504', asy
     });
 });
 
+test.each([
+    [undefined, 60_000, 300_000],
+    [5_000, 60_000, 300_000],
+    [400_000, 400_000, 400_000],
+    [Infinity, 2 ** 31 - 1, 2 ** 31 - 1],
+])('with a timeout of %s, prompt writes wait %s ms and uploads %s ms', async (timeout, write, upload) => {
+    const limits: Array<number | undefined> = [];
+    const watch = (client: APIKeyAuth, answer: unknown) => {
+        (client as any).request = async (config: { timeout?: number }) => {
+            limits.push(config.timeout);
+            return answer;
+        };
+        return client as any;
+    };
+    const folder = mkdtempSync(join(tmpdir(), 'kb-timeout-'));
+    try {
+        const file = join(folder, 'notes.txt');
+        writeFileSync(file, 'text');
+        const template = () => new PromptTemplate({ id: 'prompt-id', version: 'v1', messages: [new UserMessage('Hello')] });
+        const options = { ...credentials, fiBaseUrl: 'http://127.0.0.1:9', timeout };
+        const history = { results: [{ template_version: 'v1', is_draft: true }] };
+        await watch(new Prompt(template(), options), history).saveCurrentDraft();
+        await watch(new Prompt(template(), options), {}).commitCurrentVersion();
+        await watch(new Prompt(template(), options), history).listTemplateVersions();
+        await watch(new Prompt(template(), options), {})._createNewDraft();
+        await watch(new Prompt(template(), options), {}).delete();
+        expect(limits.splice(0)).toEqual([write, write, write, write, write, write]);
+
+        const library = { id: 'kb-id', name: 'library', kb_id: 'kb-id', kb_name: 'library', file_ids: ['file-id'], files: ['file-id'] };
+        const kb = () => watch(new KnowledgeBase(undefined, options), { ...library, result: { ...library, table_data: [library] } });
+        // The upload is the last request of a call.
+        await kb().createKb('library', [file]).catch(() => undefined);
+        expect(limits.splice(0).filter(limit => limit !== undefined)).toEqual([upload]);
+        await kb().updateKb({ kbName: 'library', newName: 'books' }).catch(() => undefined);
+        expect(limits.splice(0).filter(limit => limit !== undefined)).toEqual([upload]);
+    } finally {
+        rmSync(folder, { recursive: true });
+    }
+});
+
 test.each([undefined, 2])('PATCH retries only with a per-request attempt count (%s)', async attempts => {
     let calls = 0;
     await withApi((_req, _body, res) => {
@@ -264,14 +329,14 @@ test.each([undefined, 2])('PATCH retries only with a per-request attempt count (
     });
 });
 
+/** The answer to the lookup of the name "library". */
+const LIBRARY = { result: { table_data: [{ id: 'kb-id', name: 'library' }] } };
+
 describe('KnowledgeBase.updateKb', () => {
-    test.each(['cached IDs', 'count only', 'after deletion'])('accepts new IDs when an earlier file disappears (%s)', async source => {
+    test.each(['cached IDs', 'count only'])('accepts new IDs when an earlier file disappears (%s)', async source => {
         const pages: number[] = [];
         await withApi((req, body) => {
-            if (req.method === 'DELETE') {
-                expect(req.url).toBe(`/${Routes.knowledge_base_files}`);
-                return {};
-            }
+            if (req.method === 'GET') return LIBRARY;
             if (req.method === 'POST') {
                 expect(req.url).toBe(`/${Routes.knowledge_base_files}`);
                 const { kb_id, page_number } = JSON.parse(body.toString());
@@ -288,12 +353,7 @@ describe('KnowledgeBase.updateKb', () => {
             const dir = mkdtempSync(join(tmpdir(), 'kb-update-'));
             try {
                 kb.kb = { name: 'library', id: 'kb-id', files_uploaded: 2 };
-                if (source !== 'count only') kb.kb.files = ['kept', 'removed'];
-                if (source === 'after deletion') {
-                    await kb.deleteFilesFromKb({ kbName: 'library', fileNames: ['old.txt'] });
-                    expect(kb.kb.files).toBeUndefined();
-                    expect(kb.kb.files_uploaded).toBeUndefined();
-                }
+                if (source === 'cached IDs') kb.kb.files = ['kept', 'removed'];
                 const file = join(dir, 'new.txt');
                 writeFileSync(file, 'replacement');
                 await kb.updateKb({ kbName: 'library', filePaths: [file] });
@@ -304,6 +364,108 @@ describe('KnowledgeBase.updateKb', () => {
                 rmSync(dir, { recursive: true, force: true });
             }
         });
+    });
+
+    // A deleted file stays in the answer to an upload until the server has removed it; the listing leaves it out at once.
+    async function withDeletingFile(run: (kb: KnowledgeBase, file: string, stored: Map<string, string>) => Promise<void>, options: { losesUploads?: boolean; listing?: number } = {}) {
+        const stored = new Map([['id-a', 'Completed'], ['id-b', 'Completed']]);
+        await withApi((req, _body, res) => {
+            if (req.method === 'GET') return LIBRARY;
+            if (req.method === 'DELETE') {
+                stored.set('id-a', 'Deleting');
+                return { status: true, result: 'Deleting selected files' };
+            }
+            if (req.method === 'POST') {
+                res.statusCode = options.listing ?? 200;
+                const listed = [...stored].filter(([, status]) => status !== 'Deleting').map(([id]) => ({ id }));
+                return { result: { table_data: listed, total_rows: listed.length } };
+            }
+            if (!options.losesUploads) stored.set(`id-${stored.size}`, 'Processing');
+            return { result: { id: 'kb-id', name: 'library', files: [...stored.keys()] } };
+        }, async fiBaseUrl => {
+            const kb = new KnowledgeBase(undefined, { ...credentials, fiBaseUrl });
+            const dir = mkdtempSync(join(tmpdir(), 'kb-delete-'));
+            try {
+                kb.kb = { name: 'library', id: 'kb-id', files: ['id-a', 'id-b'] };
+                const file = join(dir, 'new.txt');
+                writeFileSync(file, 'new');
+                await run(kb, file, stored);
+            } finally {
+                await kb.close();
+                rmSync(dir, { recursive: true, force: true });
+            }
+        });
+    }
+
+    test('a file can be added right after another one was deleted, and kb.files stays the list of the files', async () => {
+        await withDeletingFile(async (kb, file) => {
+            await kb.deleteFilesFromKb({ kbName: 'library', fileNames: ['a.txt'] });
+            expect(kb.kb).toMatchObject({ files: ['id-b'], files_uploaded: 1 });
+            await kb.updateKb({ kbName: 'library', filePaths: [file] });
+            expect(kb.kb).toMatchObject({ files: ['id-b', 'id-2'], files_uploaded: 2 });
+        });
+    });
+
+    test('a file can be added while another client deletes one', async () => {
+        await withDeletingFile(async (kb, file, stored) => {
+            stored.set('id-a', 'Deleting');
+            delete kb.kb!.files;
+            await kb.updateKb({ kbName: 'library', filePaths: [file] });
+            expect(kb.kb).toMatchObject({ files: ['id-b', 'id-2'], files_uploaded: 2 });
+        });
+    });
+
+    test('files can be added after another program added some', async () => {
+        await withDeletingFile(async (kb, file, stored) => {
+            stored.set('id-other-1', 'Completed').set('id-other-2', 'Completed');
+            await kb.updateKb({ kbName: 'library', filePaths: [file] });
+            expect(kb.kb).toMatchObject({ files: ['id-a', 'id-b', 'id-other-1', 'id-other-2', 'id-4'], files_uploaded: 5 });
+            await kb.updateKb({ kbName: 'library', filePaths: [file] });
+            expect(kb.kb!.files_uploaded).toBe(6);
+        });
+    });
+
+    test('files can be added after another program added some, also when the files cannot be listed', async () => {
+        const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+        try {
+            await withDeletingFile(async (kb, file, stored) => {
+                stored.set('id-other', 'Completed');
+                await kb.updateKb({ kbName: 'library', filePaths: [file] });
+                expect(kb.kb!.files).toEqual(['id-a', 'id-b', 'id-other', 'id-3']);
+                expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^\[futureagi\] The files were added, but kb\.files may still have deleted files: /));
+            }, { listing: 400 });
+        } finally {
+            warn.mockRestore();
+        }
+    });
+
+    test('a rename right after a delete does not bring the deleted file back into kb.files', async () => {
+        await withDeletingFile(async kb => {
+            await kb.deleteFilesFromKb({ kbName: 'library', fileNames: ['a.txt'] });
+            await kb.updateKb({ kbName: 'library', newName: 'archive' });
+            expect(kb.kb).toMatchObject({ files: ['id-b'], files_uploaded: 1 });
+        }, { losesUploads: true });
+    });
+
+    test.each([false, true])('an upload that the server does not confirm is still an error (right after a delete: %s)', async afterDelete => {
+        await withDeletingFile(async (kb, file) => {
+            if (afterDelete) await kb.deleteFilesFromKb({ kbName: 'library', fileNames: ['a.txt'] });
+            await expect(kb.updateKb({ kbName: 'library', filePaths: [file] })).rejects.toThrow('expected 1 file IDs, received 0');
+        }, { losesUploads: true });
+    });
+
+    test('a delete succeeds when the files cannot be listed afterwards', async () => {
+        const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+        try {
+            await withDeletingFile(async (kb, file) => {
+                await kb.deleteFilesFromKb({ kbName: 'library', fileNames: ['a.txt'] });
+                expect(kb.kb!.files).toEqual(['id-a', 'id-b']);
+                expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^\[futureagi\] The files were deleted, but kb\.files still has them: /));
+                await kb.updateKb({ kbName: 'library', filePaths: [file] });
+            }, { listing: 400 });
+        } finally {
+            warn.mockRestore();
+        }
     });
 
     test.each([
@@ -335,6 +497,151 @@ describe('KnowledgeBase.updateKb', () => {
     });
 });
 
+describe('KnowledgeBase that holds an open Knowledge Base', () => {
+    type Sent = { method?: string; url?: string; body: any };
+    /** A client whose open Knowledge Base is "library" (old-id), and a server with the given rows. */
+    async function withOpenKb(rows: { id: string; name: string }[], run: (kb: KnowledgeBase, sent: Sent[]) => Promise<void>) {
+        const sent: Sent[] = [];
+        await withApi((req, body) => {
+            sent.push({ method: req.method, url: req.url, body: body.length ? JSON.parse(body.toString()) : undefined });
+            if (req.method !== 'GET') return { status: true, result: {} };
+            const search = new URL(req.url!, 'http://localhost').searchParams.get('search') ?? '';
+            return { result: { table_data: rows.filter(row => row.name.includes(search)) } };
+        }, async fiBaseUrl => {
+            const kb = new KnowledgeBase(undefined, { ...credentials, fiBaseUrl });
+            kb.kb = { name: 'library', id: 'old-id', files: ['file-a'] };
+            try {
+                await run(kb, sent);
+            } finally {
+                await kb.close();
+            }
+        });
+    }
+
+    test.each([
+        [undefined], [null], [{}], [{ kbIds: undefined }], [{ kbNames: undefined }], [{ kbIds: null }], [{ kb_ids: ['other-id'] }],
+        [{ kbIds: [] }], [{ kbIds: '' }], [{ kbIds: ' ' }], [{ kbIds: [''] }], [{ kbIds: [undefined] }], [{ kbIds: ['other-id', ''] }],
+        [{ kbNames: [] }], [{ kbNames: '' }], [{ kbNames: [''] }], [{ kbNames: ['other', ' '] }], [{ kbIds: [], kbNames: [] }],
+    ])('deleteKb(%j) names no Knowledge Base and sends nothing', async target => {
+        await withOpenKb([{ id: 'other-id', name: 'other' }], async (kb, sent) => {
+            await expect(kb.deleteKb(target as any)).rejects.toThrow(/No Knowledge Base was given to delete.*Nothing was deleted/);
+            expect(sent).toEqual([]);
+            expect(kb.kb?.id).toBe('old-id');
+        });
+    });
+
+    test('deleteKb() without an argument deletes the open one', async () => {
+        await withOpenKb([], async (kb, sent) => {
+            await kb.deleteKb();
+            expect(sent.map(({ method, body }) => [method, body])).toEqual([['DELETE', { kb_ids: ['old-id'] }]]);
+            expect(kb.kb).toBeUndefined();
+        });
+    });
+
+    test.each([
+        [{ kbNames: 'other', kbIds: [] }], [{ kbNames: '', kbIds: 'other-id' }], [{ kbNames: undefined, kbIds: ['other-id'] }],
+    ])('deleteKb(%j) deletes only the one that is named', async target => {
+        await withOpenKb([{ id: 'other-id', name: 'other' }], async (kb, sent) => {
+            await kb.deleteKb(target);
+            expect(sent.filter(({ method }) => method === 'DELETE').map(({ body }) => body)).toEqual([{ kb_ids: ['other-id'] }]);
+            expect(kb.kb?.id).toBe('old-id');
+        });
+    });
+
+    const operations: [string, (kb: KnowledgeBase) => Promise<unknown>][] = [
+        ['updateKb', kb => kb.updateKb({ kbName: 'library', newName: 'archive' })],
+        ['deleteFilesFromKb', kb => kb.deleteFilesFromKb({ kbName: 'library', fileNames: ['a.txt'] })],
+    ];
+
+    test.each(operations)('%s asks the server who has the name now', async (_name, operation) => {
+        await withOpenKb([{ id: 'new-id', name: 'library' }, { id: 'old-id', name: 'library-old' }], async (kb, sent) => {
+            await operation(kb);
+            expect(sent.filter(({ method }) => method === 'PATCH' || method === 'DELETE').map(({ body }) => body.kb_id)).toEqual(['new-id']);
+            expect(kb.kb?.id).toBe('new-id');
+        });
+    });
+
+    test.each(operations)('%s changes nothing when the name is gone or belongs to two', async (_name, operation) => {
+        for (const rows of [[], [{ id: 'old-id', name: 'library' }, { id: 'new-id', name: 'library' }]]) {
+            await withOpenKb(rows, async (kb, sent) => {
+                await expect(operation(kb)).rejects.toBeInstanceOf(SDKException);
+                expect(sent.map(({ method }) => method)).toEqual(['GET']);
+            });
+        }
+    });
+
+    test.each([
+        [new Set(['other-id'])], [{ id: 'other-id' }], [{}], [7], [0], [false], [[7]], [[{ id: 'other-id' }]],
+    ])('deleteKb({ kbIds: %p }) is refused before a request', async kbIds => {
+        await withOpenKb([{ id: 'other-id', name: 'other' }], async (kb, sent) => {
+            await expect(kb.deleteKb({ kbIds } as any)).rejects.toThrow('kb_ids must be a string or a list of strings.');
+            expect(sent).toEqual([]);
+        });
+    });
+
+    const rowsOfTwo = [{ id: 'old-id', name: 'library' }, { id: 'other-id', name: 'other' }];
+    const failing: [string, (kb: KnowledgeBase) => Promise<unknown>][] = [
+        ['createKb', kb => kb.createKb('temporary', ['/does/not/exist.txt'])],
+        ['createKb with the name of the open one', kb => kb.createKb('library', ['/does/not/exist.txt'])],
+        ['updateKb', kb => kb.updateKb({ kbName: 'other', filePaths: ['/does/not/exist.txt'] })],
+        ['updateKb, no such name', kb => kb.updateKb({ kbName: 'gone', newName: 'new' })],
+        ['deleteFilesFromKb', kb => kb.deleteFilesFromKb({ kbName: 'other', fileNames: [] })],
+        ['deleteFilesFromKb, no such name', kb => kb.deleteFilesFromKb({ kbName: 'gone', fileNames: ['a.txt'] })],
+    ];
+
+    test.each(failing)('deleteKb() stops after a failed %s for another one, until a call succeeds', async (_name, fail) => {
+        await withOpenKb(rowsOfTwo, async (kb, sent) => {
+            await expect(fail(kb)).rejects.toBeInstanceOf(SDKException);
+            const isOpen = kb.kb;
+            expect(isOpen?.id).toBeDefined();
+            sent.length = 0;
+            for (let i = 0; i < 2; i++) {
+                await expect(kb.deleteKb()).rejects.toThrow(/Nothing was deleted.*Give the ID or the exact name.*open or create/);
+            }
+            expect(sent).toEqual([]);
+            expect(kb.kb).toBe(isOpen);
+
+            await kb.updateKb({ kbName: 'library', newName: 'library' });
+            await kb.deleteKb();
+            expect(sent[sent.length - 1]).toMatchObject({ method: 'DELETE', body: { kb_ids: ['old-id'] } });
+        });
+    });
+
+    test('a failed call for the open one, or a delete by ID, does not stop deleteKb()', async () => {
+        await withOpenKb(rowsOfTwo, async (kb, sent) => {
+            await expect(kb.updateKb({ kbName: 'library', filePaths: ['/does/not/exist.txt'] })).rejects.toBeInstanceOf(SDKException);
+            await expect(kb.deleteFilesFromKb({ kbName: 'library', fileNames: [] })).rejects.toBeInstanceOf(SDKException);
+            await kb.deleteKb();
+            expect(sent[sent.length - 1]!.body).toEqual({ kb_ids: ['old-id'] });
+        });
+        await withOpenKb(rowsOfTwo, async (kb, sent) => {
+            await expect(kb.createKb('temporary', ['/does/not/exist.txt'])).rejects.toBeInstanceOf(SDKException);
+            await kb.deleteKb({ kbIds: 'other-id' });
+            expect(sent[sent.length - 1]!.body).toEqual({ kb_ids: ['other-id'] });
+        });
+    });
+
+    test('a name that belongs to two says how to go on by ID', async () => {
+        await withOpenKb([{ id: 'id-1', name: 'race' }, { id: 'id-2', name: 'race' }], async kb => {
+            await expect(kb.updateKb({ kbName: 'race', newName: 'new' })).rejects.toThrow(
+                /Nothing was changed.*id-1, id-2.*deleteKb\(\{ kbIds \}\).*files\.delete\(\{ kb_id/
+            );
+        });
+    });
+
+    test('a name is looked up among all matches, also when there are many', async () => {
+        const rows = Array.from({ length: 250 }, (_, i) => ({ id: `id-${i}`, name: `docs-${i}` }));
+        await withOpenKb(rows, async (kb, sent) => {
+            await kb.deleteKb({ kbNames: 'docs-249' });
+            expect(sent[sent.length - 1]!.body).toEqual({ kb_ids: ['id-249'] });
+        });
+        await withOpenKb([{ id: 'first', name: 'docs' }, ...rows, { id: 'last', name: 'docs' }], async (kb, sent) => {
+            await expect(kb.deleteKb({ kbNames: 'docs' })).rejects.toThrow(/Multiple Knowledge Bases/);
+            expect(sent.map(({ method }) => method)).toEqual(['GET']);
+        });
+    });
+});
+
 test('deleteKb sends no DELETE if a requested name is ambiguous', async () => {
     const methods: (string | undefined)[] = [];
     await withApi(req => {
@@ -359,6 +666,7 @@ describe.each(['create', 'update'])('KnowledgeBase %s', operation => {
         const names = ['first.txt', 'second.txt'];
         const ids = ['file-a', 'file-b'];
         await withApi(async (req, body) => {
+            if (operation === 'update' && req.method === 'GET') return LIBRARY;
             expect(req.method).toBe(operation === 'create' ? 'POST' : 'PATCH');
             const form = await new Response(new Uint8Array(body), {
                 headers: { 'Content-Type': req.headers['content-type']! },

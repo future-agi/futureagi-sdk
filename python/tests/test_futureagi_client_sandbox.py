@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import subprocess
 import sys
@@ -34,6 +35,19 @@ def test_public_exports_and_namespace_extension():
     assert issubclass(SandboxConnectionError, SandboxError)
     assert issubclass(CommandIncompleteError, SandboxError)
     assert issubclass(CommandFailedError, SandboxError)
+
+
+@pytest.mark.parametrize("client_class", [FutureAGIClient, AsyncFutureAGIClient])
+def test_a_client_can_be_copied(client_class):
+    client = client_class(api_key="k", secret_key="s", base_url="http://127.0.0.1:9")
+    found = copy.copy(client)
+    assert found.datasets is client.datasets
+    assert found._transport is client._transport  # `Sandboxes(client)` reads it
+    assert copy.copy(client.sandboxes).list == client.sandboxes.list
+    token_client = copy.copy(client_class(platform_token="t", platform_base_url="http://127.0.0.1:9"))
+    for copied in (found, token_client):
+        with pytest.raises(AttributeError, match="no attribute 'nope'"):
+            copied.nope
 
 
 def test_sync_futureagi_client_hosted_sandboxes_create_run_delete():

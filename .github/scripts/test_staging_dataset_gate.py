@@ -65,12 +65,12 @@ class _RecordingDatasets:
         self.calls.append(("datasets.rows.add", (dataset_id,), {"rows": rows}))
         return "added"
 
-    def run_evaluation(self, dataset_id, *, name, template_id, run=True, wait=False, timeout=600.0):
+    def run_evaluation(self, dataset_id, *, name, template_id, config=None, run=True, wait=False, timeout=600.0):
         self.calls.append(
             (
                 "datasets.run_evaluation",
                 (dataset_id,),
-                {"name": name, "template_id": template_id, "run": run, "wait": wait, "timeout": timeout},
+                {"name": name, "template_id": template_id, "config": config, "run": run, "wait": wait, "timeout": timeout},
             )
         )
         if self._fail_run is not None:
@@ -133,6 +133,16 @@ class StagingDatasetGateTests(unittest.TestCase):
         self.assertEqual(create_kwargs["new_dataset_name"], "sdk-staging-gate-fixed")
         delete_kwargs = ds.calls[5][2]
         self.assertEqual(delete_kwargs["dataset_ids"], ["ds-gate-123"])
+
+    def test_evaluation_inputs_are_mapped_to_the_ids_of_the_added_columns(self) -> None:
+        ds = _RecordingDatasets()
+        staging_dataset_gate.run_staging_dataset_gate(
+            _FakeClient(ds),
+            eval_template_id="tpl-1",
+            beta_warning=_FakeBetaWarning,
+        )
+        run_kwargs = next(kwargs for name, _, kwargs in ds.calls if name == "datasets.run_evaluation")
+        self.assertEqual(run_kwargs["config"], {"mapping": {"input": "c1", "output": "c2"}})
 
     def test_fails_when_eval_status_failed_and_still_cleans_up(self) -> None:
         ds = _RecordingDatasets(eval_result={"status": "failed", "rows": [{"row_id": "r1"}]})

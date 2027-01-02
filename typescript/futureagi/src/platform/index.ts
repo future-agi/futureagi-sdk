@@ -20,6 +20,7 @@ export {
   PaymentRequiredError,
   PermissionDeniedError,
   RateLimitError,
+  RedirectNotFollowedError,
   ResponseValidationError,
   UnprocessableEntityError,
 } from "./errors";
@@ -29,7 +30,27 @@ export { Auth, FileInput, JsonValue, Operation, RequestArgs, RequestOptions, Tra
 // The resource classes behind `client.<name>` (subclass them to add methods), their generated base
 // classes, every method's `params` type, and the `Resources` map that lists them.
 export * from "./resources";
-export { EvalRunError, type EvalRunParams, type EvalRunResult, type EvalRunSummary, type EvalRowScore } from "./resources/dataset-evals";
+export {
+  UsageEndpointUnavailableError,
+  UsageOverviewUnavailableError,
+  type BillingAutoTopup,
+  type BillingBalance,
+  type BillingBalanceRemaining,
+  type BillingEntriesPage,
+  type BillingGatewayBalance,
+  type BillingInvoicesPage,
+  type BillingUsageReport,
+  type ExtraQueryParams,
+  type LedgerEntriesParams,
+  type LedgerExportFormat,
+  type LedgerInvoicesParams,
+  type LedgerUsageParams,
+  type UsageOverviewParams,
+  type UsagePeriodParams,
+} from "./resources/usage";
+export { type EvalsTasksCreateParams } from "./resources/eval-tasks";
+export { Insights, type InsightListRunUnitsParams } from "./resources/insights";
+export { type EvalRunCounts, EvalRunError, type EvalRunParams, type EvalRunResult, type EvalRunStatus, type EvalRunSummary, type EvalRowScore } from "./resources/dataset-evals";
 // client.evals.scoreTraces: its params, results, task handle and error.
 export { type ScoreTracesParams, ScoreTracesError, type ScoreTracesTask, type TraceScore, type TraceScoreStatus } from "./resources/evals";
 // client.simulation's wait helpers: their options, timeout error and the open-question reader.
@@ -65,6 +86,9 @@ export {
 } from "./resources/experiments";
 export {
   COLUMN_TERMINAL,
+  type DatasetExample,
+  type DatasetExamplesResult,
+  type GetExamplesOptions,
   type ApiSource,
   type ClassifySource,
   type CodeSource,
