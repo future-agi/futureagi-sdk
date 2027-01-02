@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import inspect
 import json
 import logging
@@ -86,6 +87,28 @@ class RequestOptions:
     idempotent: bool = True  # False: resent only when the server did not act on it
     may_answer_html: bool = False  # True: a web page can be the answer itself, such as a stored file
     answers_json: bool = False  # True for a raw call whose answer, if it has one, is JSON
+
+
+# A `threading.Event` that a sync batch helper gives the requests it starts, in the context each of them runs in. It is
+# set when the helper returns: from then on nobody waits for their answers, and the caller may have closed the client.
+helper_returned: contextvars.ContextVar[Any] = contextvars.ContextVar("helper_returned", default=None)
+
+
+def _refuse_after_helper() -> None:
+    returned = helper_returned.get()
+    if returned is not None and returned.is_set():
+        from fi.gateway._exceptions import AgentCCError
+
+        raise AgentCCError("The request was not sent: the batch helper that started it has returned")
+
+
+def _wait_to_resend(delay: float) -> bool:
+    """Wait before a request is sent again. False, at once, when the batch helper that started it returns."""
+    returned = helper_returned.get()
+    if returned is None:
+        time.sleep(delay)
+        return True
+    return not returned.wait(delay)
 
 
 def _callback_response(
@@ -727,10 +750,12 @@ class SyncBaseClient(BaseClient):
         agentcc_params: dict[str, Any] | None = None,
     ) -> tuple[T, httpx.Response]:
         """Execute a single HTTP request and return ``(parsed_response, http_response)``."""
+        _refuse_after_helper()  # before the client: one that was closed makes new connections
         url = self._build_url(options.url)
         headers = self._build_headers(options, agentcc_params)
         timeout = for_call(options.timeout, self._timeout) or self._timeout
         client = self._ensure_client()
+        _refuse_after_helper()
         self._guard_send(url, headers, client)
         request = client.build_request(
             method=options.method,
@@ -825,8 +850,8 @@ class SyncBaseClient(BaseClient):
                         )
                         delay = self._calculate_delay(attempt, resp_headers)
                         self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
-                        time.sleep(delay)
-                        continue
+                        if _wait_to_resend(delay):
+                            continue
                     raise
                 except APITimeoutError as exc:
                     last_exc = exc
@@ -836,8 +861,8 @@ class SyncBaseClient(BaseClient):
                     if attempt < effective_max and self._prepare_resend(options, exc, marks):
                         delay = self._calculate_delay(attempt)
                         self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
-                        time.sleep(delay)
-                        continue
+                        if _wait_to_resend(delay):
+                            continue
                     raise
                 except APIConnectionError as exc:
                     last_exc = exc
@@ -849,8 +874,8 @@ class SyncBaseClient(BaseClient):
                     if attempt < effective_max and self._prepare_resend(options, exc, marks):
                         delay = self._calculate_delay(attempt)
                         self._dispatch_callback("on_retry", cb, self._for_callback_error(exc), attempt + 1, delay)
-                        time.sleep(delay)
-                        continue
+                        if _wait_to_resend(delay):
+                            continue
                     raise
 
             if last_exc is not None:
@@ -995,10 +1020,12 @@ class SyncBaseClient(BaseClient):
         agentcc_params: dict[str, Any] | None = None,
     ) -> httpx.Response:
         """Execute a streaming request and return the raw response."""
+        _refuse_after_helper()
         url = self._build_url(options.url)
         headers = self._build_headers(options, agentcc_params, stream=True)
         timeout = for_call(options.timeout, self._timeout) or self._timeout
         client = self._ensure_client()
+        _refuse_after_helper()
         self._guard_send(url, headers, client)
         request = client.build_request(
             method=options.method,

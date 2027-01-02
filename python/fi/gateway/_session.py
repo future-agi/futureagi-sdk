@@ -4,12 +4,28 @@ from __future__ import annotations
 
 import contextvars
 import math
+import os
+import threading
 import uuid
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from fi.gateway._client import AsyncAgentCC, AgentCC
+
+# The sync batch helpers count in one session from several threads. One lock for all sessions, not a field: a
+# Session can be copied and pickled, a lock cannot.
+_counters_lock = threading.Lock()
+
+
+def _renew_counters_lock() -> None:
+    global _counters_lock
+    _counters_lock = threading.Lock()
+
+
+# A thread of the parent process can hold the lock at a fork; the child has no such thread to release it.
+if hasattr(os, "register_at_fork"):  # not on Windows
+    os.register_at_fork(after_in_child=_renew_counters_lock)
 
 
 @dataclass
@@ -94,10 +110,11 @@ class Session:
             cost: Cost of the request in dollars. Non-finite or negative values are ignored.
             tokens: Number of tokens consumed.
         """
-        if not isinstance(cost, bool) and math.isfinite(cost) and cost >= 0:
-            self._total_cost += cost
-        self._total_tokens += tokens
-        self._request_count += 1
+        with _counters_lock:
+            if not isinstance(cost, bool) and math.isfinite(cost) and cost >= 0:
+                self._total_cost += cost
+            self._total_tokens += tokens
+            self._request_count += 1
 
     @property
     def total_cost(self) -> float:
